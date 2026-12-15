@@ -216,7 +216,7 @@ function parse80211(f: FrameExt, d: Uint8Array) {
   else if (toDS && fromDS) { f.dir = 'ds'; f.addr4 = MAC(d, 24); hdr = 30; f.staMac = f.addr4; f.apMac = f.addr3; }
   else { f.dir = 'unknown'; f.staMac = f.addr2; f.apMac = f.addr1; }
   if (f.fcsError) f.status.push('bad-fcs');
-  if (type === 0 && (subtype === 12 || subtype === 11)) {
+  if (type === 0 && (subtype === 12 || subtype === 13)) {
     f.status.push('deauth');
     if (d.length >= hdr + 2) f.statusReason = d[hdr] | (d[hdr + 1] << 8); // Reason Code
     f.serviceHint = subtype === 12 ? '802.11 Deauthenticate' : '802.11 Disassociate';
@@ -224,6 +224,7 @@ function parse80211(f: FrameExt, d: Uint8Array) {
   if (type === 0 && subtype === 11) {
     // Authentication：body 起为 Algorithm(2)+Seq(2)+Status(2)
     if (d.length >= hdr + 6) {
+      f.authAlgo = d[hdr] | (d[hdr + 1] << 8);
       const st = d[hdr + 4] | (d[hdr + 5] << 8);
       f.statusReason = st;
       if (st !== 0) f.status.push('assoc-fail');
@@ -244,7 +245,22 @@ function parse80211(f: FrameExt, d: Uint8Array) {
     }
   }
   if (type === 0 && subtype === 4) { f.probeReq = true; f.serviceHint = '802.11 Probe Request'; }
-  if (type === 0 && subtype === 5) { f.serviceHint = '802.11 Probe Response'; }
+  if (type === 0 && subtype === 5) {
+    f.serviceHint = '802.11 Probe Response';
+    if (d.length > hdr + 12) {
+      const elems = d.subarray(hdr + 12);
+      let q = 0;
+      while (q + 2 <= elems.length) {
+        const id = elems[q], len = elems[q + 1];
+        if (id === 48 && len >= 4 && q + 2 + len <= elems.length) {
+          const cap = elems[q + 2 + len - 2] | (elems[q + 3 + len - 2] << 8);
+          f.pmfCapable = !!(cap & 0x0080);
+          f.pmfRequired = !!(cap & 0x0100);
+        }
+        q += 2 + len;
+      }
+    }
+  }
   if (type === 0 && subtype === 13) { f.serviceHint = '802.11 Action'; }
   if (type === 0 && subtype === 14) { f.actionCategory = d[hdr]; f.serviceHint = `802.11 Action · cat ${d[hdr]}`; }
   if (type === 0 && ![0, 1, 2, 3, 4, 5, 8, 11, 12, 13, 14].includes(subtype)) f.status.push('unknown-mgmt');
@@ -259,6 +275,12 @@ function parse80211(f: FrameExt, d: Uint8Array) {
           f.ssid = new TextDecoder().decode(elems.subarray(p + 2, p + 2 + len));
         }
         if (id === 3 && len >= 1) f.channel = elems[p + 2]; // DS set
+        if (id === 48 && len >= 4 && p + 2 + len <= elems.length) {
+          // RSN IE：ver(2)+groupCipher(4)+pairwiseCount(2)... 简化取 cap 位于固定套件布局末尾
+          const cap = elems[p + 2 + len - 2] | (elems[p + 3 + len - 2] << 8);
+          f.pmfCapable = !!(cap & 0x0080);
+          f.pmfRequired = !!(cap & 0x0100); // MFPC + MFPR ⇒ PMF 强制（WPA3 要求）
+        }
         if (id === 0 && len > 0) break;
         p += 2 + len;
       }
@@ -376,16 +398,29 @@ function parseDnsName(p: Uint8Array): string | undefined {
   return labels.length ? labels.join('.') : undefined;
 }
 
-/** 主入口：解析 + 聚合 STA-AP 流 + 异常检测 */
+/** 主入口：解析 + 聚合 STA-AP 流 + 异常检测（可运行于 Web Worker） */
 export function analyzePcap(buf: ArrayBuffer, fileName: string, fileSize: number): AnalysisSummary {
   const { frames, linktype, warnings } = parsePcap(buf);
+  // 逐帧容错：单帧统计/检测异常不中断整体分析，错误按类型聚合上报
+  let skipped = 0;
+  const errAgg = new Map<string, number>();
+  const safe = <T,>(fn: () => T, fallback: T): T => {
+    try { return fn(); } catch (e) {
+      skipped++;
+      const k = e instanceof Error ? e.message : String(e);
+      errAgg.set(k, (errAgg.get(k) ?? 0) + 1);
+      return fallback;
+    }
+  };
   const flowMap = new Map<string, number[]>();
   for (const f of frames) {
-    if (!f.staMac || !f.apMac) continue;
-    if (f.fcType === 0 && f.subtype !== 8 && f.subtype !== 12 && f.subtype !== 11) continue; // 只留数据帧+关键管理帧
-    const key = `${f.staMac}>${f.apMac}`;
-    if (!flowMap.has(key)) flowMap.set(key, []);
-    flowMap.get(key)!.push(f.index);
+    safe(() => {
+      if (!f.staMac || !f.apMac) return;
+      if (f.fcType === 0 && f.subtype !== 8 && f.subtype !== 12 && f.subtype !== 11) return; // 只留数据帧+关键管理帧
+      const key = `${f.staMac}>${f.apMac}`;
+      if (!flowMap.has(key)) flowMap.set(key, []);
+      flowMap.get(key)!.push(f.index);
+    }, undefined);
   }
   const byIdx = new Map(frames.map((f) => [f.index, f]));
   const flows: StaApFlow[] = [];
@@ -420,13 +455,16 @@ export function analyzePcap(buf: ArrayBuffer, fileName: string, fileSize: number
     });
   }
   flows.sort((a, b) => b.frames.length - a.frames.length);
-  const anomalies = detectAnomalies(frames, flows, byIdx, buf);
+  const anomalies = safe(() => detectAnomalies(frames, flows, byIdx, buf), []);
+  if (skipped) warnings.push(`已跳过 ${skipped} 个处理异常的统计单元（详见解析诊断）`);
   return {
     fileName, fileSize, linktype,
     captureStart: frames[0]?.tsMs ?? 0,
     captureEnd: frames[frames.length - 1]?.tsMs ?? 0,
     totalFrames: frames.length, parsedFrames: frames.length,
     frames, flows, anomalies, warnings,
+    skippedFrames: skipped,
+    parseErrors: [...errAgg.entries()].map(([message, count]) => ({ message, count })).sort((a, b) => b.count - a.count).slice(0, 10),
   };
 }
 

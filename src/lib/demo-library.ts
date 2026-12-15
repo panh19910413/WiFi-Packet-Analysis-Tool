@@ -22,6 +22,7 @@ const scenarioLoaders = {
   appLayer: () => import('./demo-scenarios/app-layer'),
   rf: () => import('./demo-scenarios/rf'),
   sixGhz: () => import('./demo-scenarios/six-ghz'),
+  wpa3: () => import('./demo-scenarios/wpa3'),
 } as const;
 
 const groupCache = new Map<string, ScenarioBuilders>();
@@ -50,6 +51,8 @@ export const DEMO_SCENARIOS: DemoScenario[] = [
   { id: 'wifi6e-6g-deauth', name: '6GHz Deauth 攻击风暴（WiFi 6E）', desc: '6GHz 频段 AP（信道 37 / 5950+ MHz）连续发送 Deauthenticate 踢站，终端被迫重连。验证 6G 环境下的管理帧攻击识别与频段归属。', fileName: 'demo_wifi6e_deauth.pcap', highlights: ['deauth'], hint: '载入后在「AP 资源利用率」查看 6G 频段徽标；空口层过滤看连续 Deauth 帧。', group: 'sixGhz' },
   { id: 'wifi7-6g-mlo-stall', name: '6GHz 高重传与窗口停滞（WiFi 7）', desc: 'WiFi 7 6GHz 宽频链路（信道 93）边缘覆盖下 retry 位密集、TCP 窗口收缩为 0，吞吐塌方。验证 6G 数据面异常与频段统计。', fileName: 'demo_wifi7_6g_stall.pcap', highlights: ['retry-bit', 'zero-window', 'window-update-stall'], hint: '传输层查看 window=0 序列；AP 视图确认该 BSSID 归属 6G 频段。', group: 'sixGhz' },
   { id: 'wifi6e-6g-assoc-reject', name: '6GHz 关联拒绝（WiFi 6E）', desc: '终端向 6GHz SSID 发起认证与关联，AP 返回非零 status code（12/17），反复重试无法入网。验证 6G 管理/认证层故障定位。', fileName: 'demo_wifi6e_assoc_reject.pcap', highlights: ['assoc-fail'], hint: '管理/认证层展开 Assoc Response 的 statusReason；AP 视图显示 6G 徽标。', group: 'sixGhz' },
+  { id: 'wpa3-sae-reject', name: 'WPA3 SAE 认证被拒（6GHz）', desc: '终端以 SAE(algo=3) 反复认证，AP 返回 status=1（口令错误/anti-clogging），无法入网；对照另一台正常终端跑流量。', fileName: 'demo_wpa3_sae_reject.pcap', highlights: ['sae-reject'], hint: '空口层查看 Authentication 帧的 algo/status 字段与 sae-reject 标注。', group: 'wpa3' },
+  { id: 'owe-transition', name: 'OWE 增强开放过渡（6GHz）', desc: '开放网络启用 OWE(algo=4)，旧终端前两次认证被拒(status=12)后降级成功，验证 OWE 过渡兼容行为。', fileName: 'demo_owe_transition.pcap', highlights: ['sae-reject'], hint: '空口层对比同一 STA 的 Auth 序列：先拒绝后成功的状态码变化。', group: 'wpa3' },
 ];
 
 /** 按场景 id 异步生成 pcap ArrayBuffer（首次调用触发对应场景组 chunk 的增量下载） */

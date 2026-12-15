@@ -97,6 +97,14 @@ function UtilCard({ u, active, onClick }: { u: ApUtilization; active: boolean; o
             {u.band}
           </span>
         )}
+        {(u.pmfRequired || u.pmfCapable) && (
+          <span
+            className={`rounded px-1 py-px font-mono text-[9.5px] font-bold ring-1 ${u.pmfRequired ? 'bg-rose-500/15 text-rose-300 ring-rose-500/40' : 'bg-teal-500/15 text-teal-300 ring-teal-500/40'}`}
+            title={u.pmfRequired ? 'RSN IE 宣告 PMF required（管理帧保护强制，WPA3 特征）' : 'RSN IE 宣告 PMF capable（管理帧保护可选）'}
+          >
+            {u.pmfRequired ? 'PMF 强制' : 'PMF 可选'}
+          </span>
+        )}
         <span className="inline-flex items-center gap-1"><SignalHigh size={11} />在线 STA {u.assocStas}</span>
         <span className="font-hex">吞吐 {(u.throughputKbps / 1000).toFixed(2)} Mbps</span>
         <span className={u.coChannelBssids > 3 ? 'text-amber-400' : ''}>同频 BSS {u.coChannelBssids}</span>

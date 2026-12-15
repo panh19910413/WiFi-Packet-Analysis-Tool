@@ -1,8 +1,10 @@
-// ============ 当前流异常点表格：严重度色条 / 类型 / 时间 / 证据摘要，行点击选中 ============
-import { useMemo, useState } from 'react';
-import { AlertTriangle, Filter, ShieldAlert, ShieldCheck } from 'lucide-react';
+// ============ 当前流异常点表格：严重度色条 / 类型 / 时间 / 证据摘要，行点击选中 + 过滤表达式 + ↑↓/Enter 键盘导航 ============
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, Filter, ShieldAlert, ShieldCheck, X } from 'lucide-react';
 import { useAnalysis } from '@/lib/analysis-store';
 import { FRAME_STATUS_META, type AnomalyPoint } from '@/types/pcap';
+import { VirtualList } from '@/components/VirtualList';
+import { compileFilter } from '@/lib/anomaly-filter';
 
 const SEV_META = {
   critical: { label: '严重', bar: 'bg-red-500', text: 'text-red-400' },
@@ -22,17 +24,25 @@ function fmtClock(tsMs: number) {
 export function AnomalyTable() {
   const { state, dispatch } = useAnalysis();
   const [sev, setSev] = useState<SevFilter>('all');
+  const [filterSrc, setFilterSrc] = useState(() => {
+    try { return typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('filter') ?? '' : ''; } catch { return ''; }
+  });
   const s = state.summary;
+  const listRef = useRef<HTMLDivElement>(null);
+
+  // 过滤表达式编译（失败时保留旧结果并展示错误）
+  const compiled = useMemo(() => compileFilter(filterSrc), [filterSrc]);
 
   const list = useMemo(() => {
     if (!s) return [];
     let arr = s.anomalies;
     if (state.selectedFlowId) arr = arr.filter((a) => a.flowId === state.selectedFlowId);
     if (sev !== 'all') arr = arr.filter((a) => a.severity === sev);
+    if (compiled.ok && compiled.test) arr = arr.filter(compiled.test);
     // 严重度优先排序，保证「严重」异常点不被海量提示淹没
     const rank = { critical: 0, warning: 1, info: 2 } as const;
     return [...arr].sort((x, y) => rank[x.severity] - rank[y.severity] || x.tsMs - y.tsMs);
-  }, [s, state.selectedFlowId, sev]);
+  }, [s, state.selectedFlowId, sev, compiled]);
 
   const flowLabel = useMemo(() => {
     const f = s?.flows.find((x) => x.id === state.selectedFlowId);
@@ -45,19 +55,63 @@ export function AnomalyTable() {
     return c;
   }, [list]);
 
+  // ↑↓/Enter 键盘导航：在过滤输入框或列表容器聚焦时移动选中项
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!list.length) return;
+      const t = e.target as HTMLElement | null;
+      const inInput = !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA');
+      if (inInput && e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Enter') return;
+      const cur = list.findIndex((a) => a.id === state.selectedAnomalyId);
+      if (e.key === 'Enter') {
+        if (cur >= 0) return; // 已选中则不重复触发
+        e.preventDefault();
+        dispatch({ type: 'SELECT_ANOMALY', id: list[0].id });
+        return;
+      }
+      e.preventDefault();
+      const next = e.key === 'ArrowDown' ? Math.min(list.length - 1, cur + 1) : Math.max(0, cur < 0 ? 0 : cur - 1);
+      dispatch({ type: 'SELECT_ANOMALY', id: list[next].id });
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [list, state.selectedAnomalyId, dispatch]);
+
+  // 选中项滚出可视区时滚动定位
+  useEffect(() => {
+    const el = listRef.current?.querySelector('[data-selected="true"]');
+    if (el) el.scrollIntoView({ block: 'nearest' });
+  }, [state.selectedAnomalyId]);
+
   if (!s) return null;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-background">
+    <div ref={listRef} className="flex min-h-0 flex-1 flex-col bg-background">
       {/* 工具条 */}
-      <div className="flex shrink-0 items-center gap-2 border-b border-border/60 px-3 py-2">
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border/60 px-3 py-2">
         <ShieldAlert size={14} className="text-primary" />
         <h2 className="text-[12px] font-bold tracking-wide">异常点定位</h2>
         <span className="truncate font-hex text-[11px] text-muted-foreground" title={flowLabel}>
           · {flowLabel}
         </span>
-        <div className="ml-auto flex items-center gap-1">
+        <div className="relative ml-auto flex items-center gap-1">
           <Filter size={12} className="mr-0.5 text-muted-foreground" />
+          <input
+            value={filterSrc}
+            onChange={(e) => setFilterSrc(e.target.value)}
+            placeholder='过滤：sev=critical type=dns time>12:00:00'
+            aria-label="异常过滤表达式"
+            spellCheck={false}
+            className={`h-6 w-52 rounded border bg-card/70 px-2 font-hex text-[11px] text-foreground outline-none transition-colors placeholder:text-muted-foreground/60 focus:ring-1 ${
+              filterSrc && !compiled.ok ? 'border-red-500/70 ring-red-500/40' : 'border-border/60 focus:border-primary/60 focus:ring-primary/40'
+            }`}
+          />
+          {filterSrc && (
+            <button onClick={() => setFilterSrc('')} aria-label="清除过滤" className="rounded p-0.5 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground">
+              <X size={12} />
+            </button>
+          )}
           {(['all', 'critical', 'warning', 'info'] as SevFilter[]).map((k) => (
             <button
               key={k}
@@ -72,6 +126,9 @@ export function AnomalyTable() {
             </button>
           ))}
         </div>
+        {filterSrc && !compiled.ok && (
+          <p className="w-full font-hex text-[10.5px] text-red-400">✕ {compiled.error}</p>
+        )}
       </div>
 
       {/* 表头 */}
@@ -84,18 +141,20 @@ export function AnomalyTable() {
         <span className="text-right">上下文帧</span>
       </div>
 
-      {/* 列表 */}
-      <div className="thin-scroll min-h-0 flex-1 overflow-y-auto">
-        {list.length === 0 ? (
+      {/* 列表（定高虚拟滚动，万级异常点仅渲染可视窗口行；↑↓ 键移动选中） */}
+      <VirtualList
+        items={list}
+        itemHeight={57}
+        className="thin-scroll min-h-0 flex-1 overflow-y-auto"
+        empty={
           <div className="flex h-full min-h-40 flex-col items-center justify-center gap-2 text-muted-foreground">
             <ShieldCheck size={28} className="text-emerald-400/70" />
-            <p className="text-[12px]">当前筛选下未发现异常点</p>
-            <p className="text-[11px] opacity-70">切换严重度或选择其他 STA-AP 流查看</p>
+            <p className="text-[12px]">{filterSrc && compiled.ok ? '过滤条件下无匹配异常点' : '当前筛选下未发现异常点'}</p>
+            <p className="text-[11px] opacity-70">调整过滤表达式、严重度或选择其他 STA-AP 流查看</p>
           </div>
-        ) : (
-          list.map((a) => <AnomalyRow key={a.id} a={a} selected={state.selectedAnomalyId === a.id} onSelect={(id) => dispatch({ type: 'SELECT_ANOMALY', id })} />)
-        )}
-      </div>
+        }
+        renderItem={(a) => <AnomalyRow key={a.id} a={a} selected={state.selectedAnomalyId === a.id} onSelect={(id) => dispatch({ type: 'SELECT_ANOMALY', id })} />}
+      />
     </div>
   );
 }
@@ -105,8 +164,9 @@ function AnomalyRow({ a, selected, onSelect }: { a: AnomalyPoint; selected: bool
   const sev = SEV_META[a.severity];
   return (
     <button
+      data-selected={selected ? 'true' : undefined}
       onClick={() => onSelect(a.id)}
-      className={`group grid w-full grid-cols-[8px_72px_110px_120px_minmax(0,1fr)_88px] items-center gap-2 border-b border-border/25 px-3 py-2 text-left transition-colors duration-150 ${
+      className={`group grid h-[56px] w-full grid-cols-[8px_72px_110px_120px_minmax(0,1fr)_88px] items-center gap-2 border-b border-border/25 px-3 text-left transition-colors duration-150 ${
         selected ? 'bg-primary/12 ring-1 ring-inset ring-primary/40' : 'hover:bg-secondary/60'
       }`}
     >

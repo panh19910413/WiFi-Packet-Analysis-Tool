@@ -294,12 +294,22 @@ function dissectMqtt(p: Uint8Array, layers: string[], fields: Fields) {
 }
 const MQTT_TYPE: Record<number, string> = { 1: 'CONNECT', 2: 'CONNACK', 3: 'PUBLISH', 4: 'PUBACK', 8: 'SUBSCRIBE', 9: 'SUBACK', 12: 'PINGREQ', 14: 'DISCONNECT' };
 
+/** 已解码协议树的帧队列（按解码顺序），用于 LRU 淘汰，防止超大抓包常驻内存膨胀 */
+const dissectedQueue: PcapFrame[] = [];
+const DISSECT_MAX = 4000;
+
 /** 批量填充：对关心的帧建协议树（懒执行，UI 展开时才调用） */
 export function ensureDissect(f: PcapFrame, readBytes: (f: PcapFrame) => Uint8Array | null): DissectInfo | null {
   if (f.dissect) return f.dissect;
   const b = readBytes(f);
   if (!b) return null;
   f.dissect = dissectFrame(f, b);
+  dissectedQueue.push(f);
+  if (dissectedQueue.length > DISSECT_MAX) {
+    // 淘汰最旧一半，避免逐条 shift 抖动；保留最近使用的部分
+    const drop = dissectedQueue.splice(0, Math.floor(DISSECT_MAX / 2));
+    for (const old of drop) if (old !== f) old.dissect = undefined;
+  }
   return f.dissect;
 }
 

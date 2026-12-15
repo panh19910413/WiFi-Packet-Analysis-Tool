@@ -68,7 +68,13 @@ export interface PcapFrame {
   mcsIndex?: number;        // MCS 索引
   channelFreqMHz?: number;  // 中心频点 MHz
   /** 管理帧细节 */
-  statusReason?: number;    // Auth/Assoc/Deauth reason code
+  statusReason?: number;
+  /** Authentication 帧算法号：0=Open 3=SAE(WPA3) 4=OWE */
+  authAlgo?: number;
+  /** RSN IE：PMF capable (MFPC) */
+  pmfCapable?: boolean;
+  /** RSN IE：PMF required (MFPC+MFPR，WPA3 强制管理帧保护) */
+  pmfRequired?: boolean;    // Auth/Assoc/Deauth reason code
   probeReq?: boolean;       // Probe Request
   actionCategory?: number;  // Action 帧类别（0=Spectrum Mgmt 1=QoS 3=BlockAck …）
 }
@@ -82,6 +88,7 @@ export interface DissectInfo {
 }
 
 export type FrameStatus =
+  | 'sae-reject'
   | 'retransmit'   // 重传
   | 'dup-ack'      // 重复ACK
   | 'zero-window'  // 零窗口
@@ -125,6 +132,7 @@ export const FRAME_STATUS_META: Record<FrameStatus, { label: string; color: stri
   'frag':        { label: 'IP分片',    color: '#a78bfa', bg: 'rgba(167,139,250,.14)' },
   'tls-alert':   { label: 'TLS告警',   color: '#f472b6', bg: 'rgba(244,114,182,.16)' },
   'deauth':      { label: 'Deauth',    color: '#ff5c5c', bg: 'rgba(255,92,92,.2)' },
+  'sae-reject':  { label: 'SAE认证拒绝', color: '#f97316', bg: 'rgba(249,115,22,.16)' },
   'weak-signal': { label: '弱信号',     color: '#38bdf8', bg: 'rgba(56,189,248,.14)' },
   'retry-bit':   { label: '空口重传',   color: '#facc15', bg: 'rgba(250,204,21,.14)' },
   'slow-resp':   { label: '响应缓慢',   color: '#fb923c', bg: 'rgba(251,146,60,.14)' },
@@ -154,7 +162,7 @@ export const FRAME_STATUS_META: Record<FrameStatus, { label: string; color: stri
 /** 状态标签分组（供 UI 过滤） */
 export const STATUS_GROUPS: Record<'radio' | 'mgmt' | 'transport' | 'app', FrameStatus[]> = {
   radio: ['weak-signal', 'retry-bit', 'bad-fcs', 'truncated'],
-  mgmt: ['deauth', 'assoc-fail', 'eapol-retry', 'gtk-rekey-fail', 'ps-poll-timeout', 'unknown-mgmt'],
+  mgmt: ['deauth', 'sae-reject', 'assoc-fail', 'eapol-retry', 'gtk-rekey-fail', 'ps-poll-timeout', 'unknown-mgmt'],
   transport: ['retransmit', 'dup-ack', 'fast-retransmit', 'out-of-order', 'zero-window', 'window-update-stall', 'rst', 'fin-wait', 'keepalive', 'frag', 'slow-resp', 'timeout', 'no-response', 'icmp-unreachable'],
   app: ['tls-alert', 'tls-handshake-fail', 'http-error', 'dns-error', 'dhcp-nak', 'radius-reject', 'amsdu-anomaly'],
 };
@@ -208,6 +216,10 @@ export interface AnalysisSummary {
   flows: StaApFlow[];
   anomalies: AnomalyPoint[];
   warnings: string[];
+  /** 逐帧容错：处理失败被跳过的统计单元数 */
+  skippedFrames?: number;
+  /** 解析错误按消息聚合（Top10） */
+  parseErrors?: Array<{ message: string; count: number }>;
 }
 
 /** 上下文窗口导出任务状态 */
@@ -258,6 +270,10 @@ export interface ApUtilization {
   channel?: number;
   /** AP 主导工作频段（由中心频点推导） */
   band?: '2.4G' | '5G' | '6G';
+  /** RSN IE：该 AP 广播 PMF required（WPA3 强制管理帧保护） */
+  pmfRequired?: boolean;
+  /** RSN IE：该 AP 广播 PMF capable（管理帧保护可选） */
+  pmfCapable?: boolean;
   /** 空口占用率估算 %：所有帧 airtime 之和 / 捕获时长 */
   airtimeUtilPct: number;
   /** 重试占比 %：retry 位置位帧 / 总帧 */

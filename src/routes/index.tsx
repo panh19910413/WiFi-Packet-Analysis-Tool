@@ -1,7 +1,7 @@
 // ============ pcap 分析工作台首页装配 ============
 import { useEffect, useState } from 'react';
 import { createFileRoute } from '@tanstack/react-router';
-import { Activity, GaugeCircle, KeyRound, RadioTower, ShieldAlert, UploadCloud, Waves } from 'lucide-react';
+import { Activity, GaugeCircle, GitCommitHorizontal, KeyRound, RadioTower, ShieldAlert, UploadCloud, Waves } from 'lucide-react';
 import { AnalysisProvider, useAnalysis, loadDemo, loadDemoScenario } from '@/lib/analysis-store';
 import { DropZone } from '@/components/DropZone';
 import { FlowList } from '@/components/FlowList';
@@ -11,6 +11,8 @@ import { BatchExportBar } from '@/components/BatchExportBar';
 import { KeyPanel } from '@/components/KeyPanel';
 import { ApUtilizationPanel } from '@/components/ApUtilizationPanel';
 import { DecryptedViewer } from '@/components/DecryptedViewer';
+import { ParseDiagnostics } from '@/components/ParseDiagnostics';
+import { TimeSequenceView } from '@/components/TimeSequenceView';
 
 const autoDemo = typeof window!=='undefined' && new URLSearchParams(window.location.search).get('autoDemo')==='1' || new URLSearchParams(window.location.search).get('demo')!==null;
 
@@ -36,7 +38,7 @@ function StatChip({ Icon, label, value, tone }: { Icon: typeof Activity; label: 
   );
 }
 
-type CenterView = 'anomaly' | 'utilization' | 'decrypted';
+type CenterView = 'anomaly' | 'utilization' | 'decrypted' | 'sequence';
 
 function Workbench() {
   return (
@@ -50,7 +52,7 @@ function WorkbenchInner() {
   const { state, dispatch } = useAnalysis();
   const [view, setView] = useState<CenterView>(() => {
     const v = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('view') : null;
-    return v === 'utilization' || v === 'decrypted' ? v : 'anomaly';
+    return v === 'utilization' || v === 'decrypted' || v === 'sequence' ? v : 'anomaly';
   });
   const s = state.summary;
   const dec = state.decryption;
@@ -61,6 +63,17 @@ function WorkbenchInner() {
     const dm = q.get('demo');
     if (dm) loadDemoScenario(dm, dispatch, q.get('sel') ?? undefined); else if (autoDemo) loadDemo(dispatch, q.get('sel') ?? undefined);
   }, [dispatch]);
+
+  // URL 分享态：view / sel / filter 变化时静默写回查询串，便于复制地址还原现场
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const q = new URLSearchParams(window.location.search);
+    q.set('view', view);
+    if (state.selectedAnomalyId) q.set('sel', state.selectedAnomalyId); else q.delete('sel');
+    const f = q.get('filter');
+    if (!f) q.delete('filter');
+    window.history.replaceState(null, '', `${window.location.pathname}?${q.toString()}`);
+  }, [view, state.selectedAnomalyId]);
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-background text-foreground">
@@ -81,7 +94,6 @@ function WorkbenchInner() {
           <div className="ml-4 hidden items-center gap-2 lg:flex">
             <StatChip Icon={RadioTower} label="文件" value={`${s.fileName} · ${fmtBytes(s.fileSize)}`} />
             <StatChip Icon={Activity} label="帧数" value={String(s.totalFrames)} />
-            <StatChip Icon={Waves} label="链路层" value={LINKTYPE_LABEL[s.linktype] ?? `linktype ${s.linktype}`} />
             <StatChip
               Icon={ShieldAlert}
               label="异常点"
@@ -105,6 +117,9 @@ function WorkbenchInner() {
         )}
       </header>
 
+      {/* 解析诊断（仅当存在跳过帧/错误聚合/警告时出现） */}
+      <ParseDiagnostics />
+
       {/* 主体 */}
       <main className="min-h-0 flex-1 overflow-hidden">
         {!s ? (
@@ -120,11 +135,12 @@ function WorkbenchInner() {
                 <KeyPanel />
               </div>
             </section>
-            {/* 中列：异常表 / 资源利用率 双视图 */}
+            {/* 中列：异常表 / 资源利用率 / 解密明文 / 时序图 四视图 */}
             <section className="flex min-h-0 flex-col bg-background xl:overflow-hidden">
               <div className="flex shrink-0 items-center gap-1 border-b border-border/60 bg-card/40 px-3 py-1.5">
                 {([
                     ['anomaly', '异常事件', ShieldAlert],
+                    ['sequence', '时序分布', GitCommitHorizontal],
                     ['utilization', 'AP 资源利用率', GaugeCircle],
                     ['decrypted', '解密明文', KeyRound],
                   ] as const).map(([k, label, Icon]) => (
@@ -144,6 +160,8 @@ function WorkbenchInner() {
                   <AnomalyTable />
                   <BatchExportBar />
                 </>
+              ) : view === 'sequence' ? (
+                <TimeSequenceView />
               ) : view === 'utilization' ? (
                 <ApUtilizationPanel />
               ) : (

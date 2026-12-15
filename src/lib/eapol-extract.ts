@@ -101,6 +101,26 @@ function parseEapol(d: Uint8Array, off: number): EapolInfo | null {
   return { descVer, keyInfo, replay, nonce, mic, keyData };
 }
 
+/** WPA3 认证事务集识别：Authentication 帧 body = Algo(2)+Seq(2)+Status(2)+elements
+ *  algo 3=SAE(WPA3-Personal) 4=OWE(Enhanced Open)；status!=0 → 认证被拒（含 anti-clogging token 缺失等） */
+export function detectSaeAuth(frames: PcapFrame[], readBytes: FrameBytesReader): Array<{ staMac: string; apMac: string; frameIndex: number; algo: 'SAE' | 'OWE'; seq: number; status: number }> {
+  const out: Array<{ staMac: string; apMac: string; frameIndex: number; algo: 'SAE' | 'OWE'; seq: number; status: number }> = [];
+  for (const f of frames) {
+    if (f.fcType !== 0 || f.subtype !== 11 || !f.staMac || !f.apMac) continue;
+    const bytes = readBytes(f);
+    if (!bytes || bytes.length < 24 + 6) continue;
+    const fc = bytes[0] | (bytes[1] << 8);
+    const toDS = !!(fc & 0x0100), fromDS = !!(fc & 0x0200);
+    const hdr = toDS && fromDS ? 30 : 24;
+    const algo = bytes[hdr] | (bytes[hdr + 1] << 8);
+    if (algo !== 3 && algo !== 4) continue;
+    const seq = bytes[hdr + 2] | (bytes[hdr + 3] << 8);
+    const status = bytes[hdr + 4] | (bytes[hdr + 5] << 8);
+    out.push({ staMac: f.staMac, apMac: f.apMac, frameIndex: f.index, algo: algo === 3 ? 'SAE' : 'OWE', seq, status });
+  }
+  return out;
+}
+
 /** 主入口：扫描全部帧，聚合 STA↔AP 的 4-way handshake */
 export function extractHandshakes(frames: PcapFrame[], readBytes: FrameBytesReader): HandshakeRecord[] {
   const map = new Map<string, HandshakeRecord>();

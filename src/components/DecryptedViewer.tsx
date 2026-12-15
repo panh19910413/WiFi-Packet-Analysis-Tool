@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, EyeOff, LockKeyholeOpen, ShieldQuestion } from 'lucide-react';
 import type { PcapFrame } from '@/types/pcap';
 import { useAnalysis } from '@/lib/analysis-store';
+import { VirtualList } from '@/components/VirtualList';
 
 type Mode = 'ascii' | 'hex';
 
@@ -106,8 +107,11 @@ export function DecryptedViewer() {
         <span className="ml-auto text-[10.5px] text-muted-foreground">点击行展开 hex / ascii</span>
       </header>
 
-      <div className="thin-scroll min-h-0 flex-1 space-y-1.5 overflow-y-auto p-2.5">
-        {decrypted.length === 0 ? (
+      <VirtualList
+        items={decrypted}
+        itemHeight={45}
+        className="thin-scroll min-h-0 flex-1 overflow-y-auto p-2.5"
+        empty={
           <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
             <EyeOff size={22} className="text-muted-foreground/60" />
             <p className="text-[12px] text-muted-foreground">
@@ -117,10 +121,13 @@ export function DecryptedViewer() {
               加密帧总数：{state.decryption.encryptedTotal} · 已安装密钥对：{state.decryption.installed.length}
             </p>
           </div>
-        ) : (
-          decrypted.map((f) => <FrameRow key={f.index} frame={f} />)
+        }
+        renderItem={(f) => (
+          <div className="mb-1.5">
+            <FrameRow frame={f} />
+          </div>
         )}
-      </div>
+      />
     </div>
   );
 }

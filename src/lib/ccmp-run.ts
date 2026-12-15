@@ -21,10 +21,11 @@ export function cacheTemporalKey(staMac: string, apMac: string, pmk: Uint8Array,
 
 export function clearTkCache(): void { tkCache.clear(); }
 
-/** 主入口：返回成功解密的帧数 */
-export function ccmpDecryptFrames(frames: PcapFrame[], source: ArrayBuffer, pairs: InstalledPair[]): number {
+/** 主入口：返回成功解密的帧数（limit>0 时本轮最多解密 limit 帧，供分片调度） */
+export function ccmpDecryptFrames(frames: PcapFrame[], source: ArrayBuffer, pairs: InstalledPair[], limit = 0): number {
   let n = 0;
   for (const f of frames) {
+    if (limit > 0 && n >= limit) break;
     if (!f.encrypted || f.fcType !== 2 || !f.staMac || !f.apMac) continue;
     const ok = pairs.some((p) => p.staMac === f.staMac && p.apMac === f.apMac);
     if (!ok) continue;

@@ -128,6 +128,8 @@ export function analyzeApUtilization(frames: PcapFrame[], apFilter?: Set<string>
       ssid: [...a.ssids][0],
       channel,
       band,
+      pmfRequired: frames.some((f) => f.pmfRequired),
+      pmfCapable: frames.some((f) => f.pmfCapable && !f.pmfRequired),
       airtimeUtilPct: Math.round(util * 10) / 10,
       retryPct: Math.round(retryPct * 10) / 10,
       fairnessIndex: Math.round(fairness * 1000) / 1000,

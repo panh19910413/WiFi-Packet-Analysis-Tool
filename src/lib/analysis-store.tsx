@@ -1,7 +1,9 @@
 // ============ 分析会话全局状态（Context + reducer）============
-import { createContext, useContext, useMemo, useReducer, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useMemo, useReducer, type ReactNode } from 'react';
 import type { AnalysisSummary, PcapFrame, AnomalyPoint, DecryptionState, HandshakeRecord, KeyInput, ApUtilization } from '@/types/pcap';
-import { analyzePcap, parsePcap, getFrameBytes } from './pcap-parser';
+import { parsePcap, getFrameBytes } from './pcap-parser';
+import { analyzePcapAsync } from './analyze-worker';
+import { downloadBlob } from './pcap-export';
 import { buildSamplePcap } from './sample-data';
 import { DEMO_SCENARIOS, buildDemoPcap } from './demo-library';
 import { extractHandshakes, makeFrameReader } from './eapol-extract';
@@ -24,6 +26,10 @@ export interface AppState {
 
 const emptyDec: DecryptionState = { handshakes: [], keys: [], installed: [], decryptedCount: 0, encryptedTotal: 0 };
 
+// 分片解密续跑调度：由 Provider 注入 dispatch，reducer 保持纯函数
+let decryptPump: ((a: Action) => void) | null = null;
+export function setDecryptPump(d: ((a: Action) => void) | null) { decryptPump = d; }
+
 type Action =
   | { type: 'PARSE_START' }
   | { type: 'PARSE_DONE'; summary: AnalysisSummary; frames: PcapFrame[]; source: ArrayBuffer }
@@ -32,7 +38,8 @@ type Action =
   | { type: 'SELECT_ANOMALY'; id: string | null }
   | { type: 'ADD_KEY'; key: KeyInput }
   | { type: 'REMOVE_KEY'; index: number }
-  | { type: 'MERGE_HANDSHAKES'; extra: HandshakeRecord[] };
+  | { type: 'MERGE_HANDSHAKES'; extra: HandshakeRecord[] }
+  | { type: 'DECRYPT_CONTINUE' };
 
 function reducer(s: AppState, a: Action): AppState {
   switch (a.type) {
@@ -55,6 +62,18 @@ function reducer(s: AppState, a: Action): AppState {
       return runKeys({ ...s, decryption: { ...s.decryption, handshakes: merged } });
     }
     case 'ADD_KEY': return runKeys({ ...s, decryption: { ...s.decryption, keys: [...s.decryption.keys, a.key], lastError: undefined } });
+    case 'DECRYPT_CONTINUE': {
+      // 分片续跑：每拍最多解 1200 帧，直到无新增或全部完成
+      if (!s.source || !s.decryption.installed.length) return s;
+      const added = ccmpDecryptFrames(s.frames, s.source, s.decryption.installed, 1200);
+      const total = s.frames.filter((f) => f.decrypted).length;
+      if (s.summary) for (const fl of s.summary.flows) fl.decryptedFrames = fl.frames.filter((i) => s.byIdx.get(i)?.decrypted).length;
+      const next = { ...s, decryption: { ...s.decryption, decryptedCount: total } };
+      const pump = decryptPump;
+      if (added > 0 && total < s.decryption.encryptedTotal && pump) queueMicrotask(() => pump({ type: 'DECRYPT_CONTINUE' }));
+      else console.info('[decrypt] chunked pass done', { total, encryptedTotal: s.decryption.encryptedTotal });
+      return next;
+    }
     case 'REMOVE_KEY': {
       clearTkCache();
       return runKeys({ ...s, decryption: { ...s.decryption, keys: s.decryption.keys.filter((_, i) => i !== a.index) } });
@@ -113,9 +132,12 @@ function runKeys(s: AppState): AppState {
       }
     }
   }
-  // 清空旧解密标记后重新解密
+  // 清空旧解密标记后重新解密（首轮同步解前 800 帧保证即时反馈，其余分片续跑）
   for (const f of s.frames) { if (f.encrypted) { f.decrypted = false; f.decSummary = undefined; f.decHex = undefined; f.decAscii = undefined; } }
-  const decryptedCount = pairs.length ? ccmpDecryptFrames(s.frames, s.source, pairs) : 0;
+  const firstPass = 0; // 首轮不阻塞：统一交给 DECRYPT_CONTINUE 分片泵
+  let decryptedCount = firstPass;
+  const pump = decryptPump;
+  if (pairs.length && pump) queueMicrotask(() => pump({ type: 'DECRYPT_CONTINUE' }));
   if (s.summary) {
     for (const fl of s.summary.flows) {
       fl.decryptedFrames = fl.frames.filter((i) => s.byIdx.get(i)?.decrypted).length;
@@ -151,6 +173,7 @@ export function AnalysisProvider({ children }: { children: ReactNode }) {
     selectedFlowId: null, selectedAnomalyId: null, parsing: false, parseError: null,
     decryption: emptyDec, utilization: [],
   });
+  useEffect(() => { setDecryptPump(dispatch); return () => setDecryptPump(null); }, [dispatch]);
   const value = useMemo(() => ({ state, dispatch }), [state]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
@@ -161,14 +184,24 @@ export function useAnalysis() {
   return v;
 }
 
+/** 统一载入入口：Worker 解析（大文件不阻塞主线程），完成后一次性派发结果 */
+async function runAnalyze(buf: ArrayBuffer, name: string, dispatch: (a: Action) => void, selAnomalyId?: string) {
+  const t0 = performance.now();
+  const summary = await analyzePcapAsync(buf, name, buf.byteLength);
+  console.info('[analyze] worker done', name, `frames=${summary.totalFrames} skipped=${summary.skippedFrames ?? 0}`, Math.round(performance.now() - t0) + 'ms');
+  dispatch({ type: 'PARSE_DONE', summary, frames: summary.frames, source: buf });
+  if (selAnomalyId && summary.anomalies.some((a) => a.id === selAnomalyId)) {
+    console.info('[analyze] auto-select anomaly for verification', selAnomalyId);
+    dispatch({ type: 'SELECT_ANOMALY', id: selAnomalyId });
+  }
+}
+
 /** 读取并解析用户文件 */
 export async function parseFile(file: File, dispatch: (a: Action) => void) {
   dispatch({ type: 'PARSE_START' });
   try {
     const buf = await file.arrayBuffer();
-    const summary = analyzePcap(buf, file.name, file.size);
-    const frames = parsePcap(buf).frames as PcapFrame[];
-    dispatch({ type: 'PARSE_DONE', summary, frames, source: buf });
+    await runAnalyze(buf, file.name, dispatch);
   } catch (e) {
     dispatch({ type: 'PARSE_ERROR', message: e instanceof Error ? e.message : String(e) });
   }
@@ -177,26 +210,15 @@ export async function parseFile(file: File, dispatch: (a: Action) => void) {
 /** 演示数据（selAnomalyId 用于验收复现「点击异常行→检查器渲染」路径） */
 export function loadDemo(dispatch: (a: Action) => void, selAnomalyId?: string) {
   dispatch({ type: 'PARSE_START' });
-  try {
-    const buf = buildSamplePcap();
-    const summary = analyzePcap(buf, 'demo_office_5g.pcap', buf.byteLength);
-    const frames = parsePcap(buf).frames as PcapFrame[];
-    dispatch({ type: 'PARSE_DONE', summary, frames, source: buf });
-    if (selAnomalyId && summary.anomalies.some((a) => a.id === selAnomalyId)) {
-      console.info('[loadDemo] auto-select anomaly for verification', selAnomalyId);
-      dispatch({ type: 'SELECT_ANOMALY', id: selAnomalyId });
-    }
-  } catch (e) {
+  runAnalyze(buildSamplePcap(), 'demo_office_5g.pcap', dispatch, selAnomalyId).catch((e) => {
     dispatch({ type: 'PARSE_ERROR', message: e instanceof Error ? e.message : String(e) });
-  }
+  });
 }
 
 /** 下载内置典型测试 pcap（供用户体验） */
 export function downloadDemoPcap(): void {
-  import('./pcap-export').then(({ downloadBlob }) => {
-    const buf = buildSamplePcap();
-    downloadBlob(new Blob([buf], { type: 'application/vnd.tcpdump.pcap' }), 'packetscope_demo_office_5g.pcap');
-  });
+  const buf = buildSamplePcap();
+  downloadBlob(new Blob([buf], { type: 'application/vnd.tcpdump.pcap' }), 'packetscope_demo_office_5g.pcap');
 }
 
 /** 载入指定典型异常场景 demo pcap 并进入分析（首次使用会增量下载该场景组 chunk；selAnomalyId 用于验收复现选中路径） */
@@ -209,13 +231,7 @@ export async function loadDemoScenario(id: string, dispatch: (a: Action) => void
     const buf = await buildDemoPcap(id); // 动态 import 场景组 chunk → 按需增量下载
     if (!buf) throw new Error('未知场景 id: ' + id);
     console.info('[loadDemoScenario] chunk+build done', id, Math.round(performance.now() - t0) + 'ms');
-    const summary = analyzePcap(buf, sc.fileName, buf.byteLength);
-    const frames = parsePcap(buf).frames as PcapFrame[];
-    dispatch({ type: 'PARSE_DONE', summary, frames, source: buf });
-    if (selAnomalyId && summary.anomalies.some((a) => a.id === selAnomalyId)) {
-      console.info('[loadDemoScenario] auto-select anomaly for verification', id, selAnomalyId);
-      dispatch({ type: 'SELECT_ANOMALY', id: selAnomalyId });
-    }
+    await runAnalyze(buf, sc.fileName, dispatch, selAnomalyId);
   } catch (e) {
     dispatch({ type: 'PARSE_ERROR', message: e instanceof Error ? e.message : String(e) });
   }
@@ -225,7 +241,7 @@ export async function loadDemoScenario(id: string, dispatch: (a: Action) => void
 export function downloadDemoScenarioPcap(id: string): void {
   const sc = DEMO_SCENARIOS.find((s) => s.id === id);
   if (!sc) return;
-  Promise.all([buildDemoPcap(id), import('./pcap-export')] as const).then(([buf, { downloadBlob }]) => {
+  buildDemoPcap(id).then((buf) => {
     if (!buf) return;
     downloadBlob(new Blob([buf], { type: 'application/vnd.tcpdump.pcap' }), sc.fileName);
   });

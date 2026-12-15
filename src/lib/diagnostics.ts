@@ -224,7 +224,7 @@ export function annotateApp(frames: Ext[]): void {
 }
 
 const SEV: Record<FrameStatus, 'critical' | 'warning' | 'info'> = {
-  'rst': 'critical', 'deauth': 'critical', 'zero-window': 'critical', 'timeout': 'critical',
+  'rst': 'critical', 'deauth': 'critical', 'sae-reject': 'critical', 'zero-window': 'critical', 'timeout': 'critical',
   'assoc-fail': 'critical', 'dhcp-nak': 'critical', 'radius-reject': 'critical', 'fast-retransmit': 'critical',
   'retransmit': 'warning', 'dup-ack': 'warning', 'tls-alert': 'warning', 'frag': 'warning',
   'weak-signal': 'warning', 'retry-bit': 'warning', 'slow-resp': 'warning',
@@ -242,6 +242,7 @@ const CONCLUSION: Record<FrameStatus, { title: string; why: string }> = {
   'rst':         { title: '连接被 RST 重置', why: '一端强制断开连接，常见原因：端口未监听、防火墙拦截、服务端异常终止会话。' },
   'frag':        { title: 'IP 分片传输', why: 'MTU 偏小或路径 MTU 黑洞导致分片；任一分片丢失即整包重传，显著降低有效吞吐。' },
   'tls-alert':   { title: 'TLS Alert 告警', why: 'TLS 握手或会话被协议层中止，多为证书校验失败、版本不匹配或被安全设备干预。' },
+  'sae-reject':  { title: 'SAE/OWE 认证被拒', why: 'WPA3 认证事务（SAE 或 OWE）返回非零 status code，常见于口令错误、anti-clogging token 缺失或终端不支持 6G 强制 SAE；反复出现说明无法入网。' },
   'deauth':      { title: '802.11 Deauth/Disassoc', why: 'STA 被 AP 主动踢出或异常断开；短时间高频出现需排查认证失败、强干扰或伪 AP 攻击。' },
   'weak-signal': { title: '弱信号覆盖', why: 'radiotap 显示 RSSI 低于 -70dBm，边缘覆盖下 MCS 降级、重传率上升，速率骤降。' },
   'retry-bit':   { title: '空口重传位', why: '802.11 retry 标志置位，该帧在无线介质上至少第二次发送，反映信道质量或隐藏节点问题。' },
@@ -270,6 +271,19 @@ const CONCLUSION: Record<FrameStatus, { title: string; why: string }> = {
 };
 
 /** 主检测：返回按时间排序的异常点列表；source 提供时先懒解码协议树（窗口/DNS/HTTP 等标注依赖 dissect） */
+/** WPA3 SAE/OWE 认证拒绝标注：Auth 帧（subtype 11）算法为 SAE(3)/OWE(4) 且 status≠0 */
+export function annotateSae(frames: Ext[]): void {
+  for (const f of frames) {
+    if (f.fcType !== 0 || f.subtype !== 11) continue;
+    if (f.statusReason !== undefined && f.statusReason !== 0 && (f.authAlgo === 3 || f.authAlgo === 4)) {
+      // SAE/OWE 认证事务被拒：同时移除通用 assoc-fail，避免同一帧双重计数
+      const i = f.status.indexOf('assoc-fail');
+      if (i >= 0) f.status.splice(i, 1);
+      if (!f.status.includes('sae-reject')) f.status.push('sae-reject');
+    }
+  }
+}
+
 export function detectAnomalies(frames: Ext[], flows: StaApFlow[], byIdx: Map<number, Ext>, source?: ArrayBuffer | null): AnomalyPoint[] {
   if (source) {
     const read = (f: PcapFrame) => getFrameBytes(source, f);
@@ -279,6 +293,7 @@ export function detectAnomalies(frames: Ext[], flows: StaApFlow[], byIdx: Map<nu
   annotateSlowResp(frames);
   annotateNoResponse(frames);
   annotateEapol(frames);
+  annotateSae(frames);
   annotateAmsdu(frames);
   annotateSignal(frames);
   annotateApp(frames);
