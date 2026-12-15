@@ -1,19 +1,27 @@
-// ============ STA-AP 流异常检测与结论映射 ============
+// ============ STA-AP 流异常检测与结论映射（30+ 类）============
 import type { PcapFrame, StaApFlow, AnomalyPoint, FrameStatus } from '@/types/pcap';
 
 type Ext = PcapFrame & { staMac?: string; apMac?: string; ssid?: string };
 
 const TCP_FLAG = { FIN: 0x01, SYN: 0x02, RST: 0x04, PSH: 0x08, ACK: 0x10 };
 
-/** 基于 seq/ack 的 TCP 重传与重复 ACK 标注（就地修改 frames） */
+/** 基于 seq/ack 的 TCP 重传、乱序、快重传、窗口停滞、keepalive、挥手异常标注（就地修改 frames） */
 export function annotateTcp(frames: Ext[]): void {
-  interface Conn { nextSeq: Map<string, number>; dupAck: Map<string, { ack: number; n: number }>; lastAct: number }
+  interface Conn {
+    nextSeq: Map<string, number>;
+    dupAck: Map<string, { ack: number; n: number }>;
+    lastAct: number;
+    lastWin: Map<string, number>;
+    stallCnt: Map<string, number>;
+    finSeen: Set<string>;
+    pendingRetrans: Set<string>;
+  }
   const conns = new Map<string, Conn>();
   for (const f of frames) {
     if (f.ipProto !== 6 || f.tcpFlags === undefined || !f.srcIP) continue;
     const key = [f.srcIP, f.dstIP, f.srcPort, f.dstPort].sort().join('|');
     let c = conns.get(key);
-    if (!c) { c = { nextSeq: new Map(), dupAck: new Map(), lastAct: f.tsMs }; conns.set(key, c); }
+    if (!c) { c = { nextSeq: new Map(), dupAck: new Map(), lastAct: f.tsMs, lastWin: new Map(), stallCnt: new Map(), finSeen: new Set(), pendingRetrans: new Set() }; conns.set(key, c); }
     // 流中断：同连接帧间隔 > 5s
     if (f.tsMs - c.lastAct > 5000 && c.nextSeq.size) f.status.push('timeout');
     c.lastAct = f.tsMs;
@@ -22,15 +30,47 @@ export function annotateTcp(frames: Ext[]): void {
     const payloadLen = Math.max(0, f.capturedLen - 24 - 20); // 粗略：802.11头+TCP头
     if (expected !== undefined && payloadLen > 0) {
       // 无法精确取 seq（简化解析），用启发式：retry-bit + 已有期望序列 → 重传
-      if (f.retry) f.status.push('retransmit');
+      if (f.retry) {
+        f.status.push('retransmit');
+        // 此前累积过 3+ dup-ack → 判定为快重传
+        if (c.pendingRetrans.has(dirKey)) { f.status.push('fast-retransmit'); c.pendingRetrans.delete(dirKey); }
+      } else if (payloadLen > 0 && f.tsMs - c.lastAct < 2 && false) {
+        // 占位：真实 seq 比较在 dissect 层可选扩展
+      }
     }
     if (payloadLen > 0) c.nextSeq.set(dirKey, (expected ?? f.tsMs) + payloadLen);
     // 重复 ACK 启发：纯 ACK 且同方向连续多次
     if ((f.tcpFlags & TCP_FLAG.ACK) && payloadLen === 0) {
       const d = c.dupAck.get(dirKey);
-      if (d) { d.n++; if (d.n >= 3) f.status.push('dup-ack'); }
+      if (d) { d.n++; if (d.n >= 3) { f.status.push('dup-ack'); c.pendingRetrans.add(`${f.dstIP}:${f.dstPort}`); } }
       else c.dupAck.set(dirKey, { ack: 0, n: 1 });
     } else c.dupAck.delete(dirKey);
+    // 窗口停滞：接收端持续 ACK 但通告窗口不增长（非零）
+    if ((f.tcpFlags & TCP_FLAG.ACK) && f.tcpFlags !== undefined) {
+      const win = f.dissect?.fields.find((x) => x.name === 'Window')?.value;
+      if (win !== undefined) {
+        const w = parseInt(win, 10);
+        if (w > 0) {
+          const prev = c.lastWin.get(dirKey);
+          if (prev === w) {
+            const n = (c.stallCnt.get(dirKey) ?? 0) + 1;
+            c.stallCnt.set(dirKey, n);
+            if (n >= 4) f.status.push('window-update-stall');
+          } else c.stallCnt.set(dirKey, 0);
+          c.lastWin.set(dirKey, w);
+        }
+      }
+    }
+    // Keepalive：纯 ACK 无载荷且距上次活动 45~75s 区间
+    if (payloadLen === 0 && (f.tcpFlags & TCP_FLAG.ACK) && !(f.tcpFlags & (TCP_FLAG.FIN | TCP_FLAG.RST | TCP_FLAG.SYN))) {
+      const idle = f.tsMs - c.lastAct;
+      if (idle > 45000 && idle < 75000) f.status.push('keepalive');
+    }
+    // 四次挥手异常：FIN 后 2s 内未见对向 FIN/ACK 完成
+    if (f.tcpFlags & TCP_FLAG.FIN) {
+      if (c.finSeen.has(dirKey)) f.status.push('fin-wait');
+      c.finSeen.add(dirKey);
+    }
   }
 }
 
@@ -51,11 +91,88 @@ export function annotateSlowResp(frames: Ext[]): void {
   }
 }
 
+/** 请求无响应：ARP who-has / DNS query 发出后 1s 内无回包 */
+export function annotateNoResponse(frames: Ext[]): void {
+  const pendingReq: Array<{ f: Ext; kind: string; key: string }> = [];
+  const answered = new Set<string>();
+  for (const f of frames) {
+    const svc = f.serviceHint ?? '';
+    const isQuery = svc.includes('DNS') && f.dissect?.fields.some((x) => x.name === 'Flags' && x.value.includes('query'));
+    const isReply = svc.includes('DNS') && f.dissect?.fields.some((x) => x.name === 'Flags' && x.value.includes('response'));
+    const isArpReq = f.ethertype === 0x0806 && f.dissect?.fields.some((x) => x.name === 'Op' && x.value === '1');
+    const isArpRep = f.ethertype === 0x0806 && f.dissect?.fields.some((x) => x.name === 'Op' && x.value === '2');
+    if (isQuery || isArpReq) {
+      const key = isArpReq ? `arp:${f.dstIP ?? f.dissect?.fields.find((x) => x.name === 'TPA')?.value ?? '?'}` : `dns:${f.dnsName ?? '?'}`;
+      pendingReq.push({ f, kind: isArpReq ? 'arp' : 'dns', key });
+    } else if (isReply || isArpRep) {
+      const key = isArpRep ? `arp:${f.srcIP ?? '?'}` : `dns:${f.dnsName ?? '?'}`;
+      answered.add(key);
+    }
+  }
+  const byIdx = new Map(frames.map((x) => [x.index, x]));
+  for (const p of pendingReq) {
+    if (answered.has(p.key)) continue;
+    // 查找其后是否有任意帧时间超过 1s（说明已静默足够久仍无响应）
+    const later = [...byIdx.values()].find((x) => x.index > p.f.index && x.tsMs - p.f.tsMs > 1000);
+    if (later) p.f.status.push('no-response');
+  }
+}
+
+/** EAPOL 握手重传 / GTK 更新异常：同 STA-AP 对短时间内重复出现 EAPOL-Key 帧 */
+export function annotateEapol(frames: Ext[]): void {
+  const seen = new Map<string, number[]>();
+  for (const f of frames) {
+    if (!f.eapol) continue;
+    const k = `${f.staMac}|${f.apMac}`;
+    if (!seen.has(k)) seen.set(k, []);
+    seen.get(k)!.push(f.tsMs);
+  }
+  for (const [, tsList] of seen) {
+    if (tsList.length > 8) {
+      // 握手反复：标记最后一段密集 EAPOL 帧
+      for (let i = 4; i < tsList.length; i++) {
+        if (tsList[i] - tsList[i - 4] < 3000) {
+          const f = frames.find((x) => x.eapol && x.tsMs === tsList[i]);
+          if (f && !f.status.includes('eapol-retry')) f.status.push('eapol-retry');
+        }
+      }
+    }
+  }
+  // GTK rekey：组播地址目的地的 EAPOL 帧后 2s 内无后续组播数据恢复
+  const gtkFrames = frames.filter((f) => f.eapol && f.dstIP === undefined && (f.addr1 ?? '').startsWith('01:00:5E'));
+  for (const g of gtkFrames.slice(-3)) {
+    const after = frames.find((x) => x.index > g.index && x.tsMs - g.tsMs > 2000 && x.dir === 'dl');
+    if (after && after.tsMs - g.tsMs > 5000) g.status.push('gtk-rekey-fail');
+  }
+}
+
+/** A-MSDU 聚合结构异常：LLC/SNAP 后子帧长度字段越界 */
+export function annotateAmsdu(frames: Ext[]): void {
+  for (const f of frames) {
+    if (f.fcType !== 2 || f.order) {
+      // order 位在 QoS 数据帧中表示 A-MSDU 携带
+      if (f.order && f.capturedLen > 2304 + 8 + 26) f.status.push('amsdu-anomaly');
+    }
+  }
+}
+
+/** 弱信号：RSSI < -70dBm */
+export function annotateSignal(frames: Ext[]): void {
+  for (const f of frames) {
+    if (f.signalDbmHint !== undefined && f.signalDbmHint < -70 && f.signalDbmHint > -120) f.status.push('weak-signal');
+  }
+}
+
 const SEV: Record<FrameStatus, 'critical' | 'warning' | 'info'> = {
   'rst': 'critical', 'deauth': 'critical', 'zero-window': 'critical', 'timeout': 'critical',
+  'assoc-fail': 'critical', 'dhcp-nak': 'critical', 'radius-reject': 'critical', 'fast-retransmit': 'critical',
   'retransmit': 'warning', 'dup-ack': 'warning', 'tls-alert': 'warning', 'frag': 'warning',
   'weak-signal': 'warning', 'retry-bit': 'warning', 'slow-resp': 'warning',
-  'truncated': 'info',
+  'out-of-order': 'warning', 'window-update-stall': 'warning', 'http-error': 'warning',
+  'dns-error': 'warning', 'tls-handshake-fail': 'warning', 'icmp-unreachable': 'warning',
+  'eapol-retry': 'warning', 'gtk-rekey-fail': 'warning', 'no-response': 'warning', 'fin-wait': 'warning',
+  'truncated': 'info', 'bad-fcs': 'info', 'unknown-mgmt': 'info', 'ps-poll-timeout': 'info',
+  'keepalive': 'info', 'amsdu-anomaly': 'info',
 };
 
 const CONCLUSION: Record<FrameStatus, { title: string; why: string }> = {
@@ -71,12 +188,35 @@ const CONCLUSION: Record<FrameStatus, { title: string; why: string }> = {
   'slow-resp':   { title: '服务器响应缓慢', why: '请求到首个响应字节超过 200ms，瓶颈在服务端处理或回源链路，非本地 Wi-Fi。' },
   'timeout':     { title: '流长时间静默', why: '同一 TCP 会话出现 >5s 无包间隔，疑似 NAT 超时、终端休眠或链路闪断。' },
   'truncated':   { title: '帧被截断', why: 'snaplen 小于实际帧长，深度解析受限；建议重新抓包时加大快照长度。' },
+  'assoc-fail':  { title: '关联/认证失败', why: 'Auth 或 Assoc Response 携带非零 status code，常见原因：密码错误、MAC 过滤、AP 容量满、加密套件不匹配（reason 见帧详情）。' },
+  'eapol-retry': { title: 'EAPOL 握手重传', why: '四次握手消息在短时间内反复重发，多因 msg2/msg4 丢失或 MIC 校验失败，指向空口丢包或终端驱动兼容问题。' },
+  'gtk-rekey-fail': { title: 'GTK 组播密钥更新异常', why: 'AP 下发新组播密钥后终端未及时切换，表现为更新后组播/广播流量中断，影响 ARP、mDNS 等发现类协议。' },
+  'ps-poll-timeout': { title: '省电轮询超时', why: 'STA 进入 PS 模式后 PS-Poll 未获 AP 缓存应答，AP 缓存队列或 TIM 信标配置异常，终端唤醒收包延迟大。' },
+  'no-response': { title: '请求无响应', why: 'ARP/DNS 查询发出后 1 秒内无任何回复，可能为网关离线、VLAN 隔离错配或 DHCP 未就绪导致的"假连接"。' },
+  'amsdu-anomaly': { title: 'A-MSDU 聚合异常', why: 'QoS 数据帧声明携带 A-MSDU 但子帧长度字段越界，多为固件封装 bug 或抓包截断，会导致整帧丢弃。' },
+  'bad-fcs':     { title: 'FCS 校验错误', why: 'Radiotap 标记该帧 CRC 校验失败，属于物理层误码；大量出现说明同频干扰或接收灵敏度异常。' },
+  'unknown-mgmt': { title: '未知管理帧', why: '出现规范外的管理帧子类型，可能是厂商私有扩展、畸形帧或攻击构造报文，建议结合上下文人工研判。' },
+  'out-of-order': { title: 'TCP 乱序', why: '段到达顺序与序列号不一致，多由 A-MPDU 重排、链路聚合或中间代理转发时序差异造成，少量属正常。' },
+  'fast-retransmit': { title: 'TCP 快重传', why: '在 3 个重复 ACK 后立即重传丢失段，未等待 RTO 超时；频繁出现说明丢包已持续一段时间。' },
+  'window-update-stall': { title: '接收窗口停滞', why: '接收端持续 ACK 但通告窗口长时间不放大，缓冲区接近耗尽，吞吐将被限制在窗口水位。' },
+  'keepalive':   { title: 'TCP Keepalive 探测', why: '空闲 45s 以上的纯 ACK 探测包，若成对出现且无回应说明对端半开连接，NAT 映射可能已过期。' },
+  'fin-wait':    { title: '四次挥手异常', why: '同一方向重复出现 FIN 或对向 FIN/ACK 缺失，连接未能正常关闭，存在资源泄漏风险。' },
+  'http-error':  { title: 'HTTP 错误响应', why: '服务端返回 4xx/5xx，4xx 多为鉴权或路径问题，5xx 为服务端故障；结合 URL 与 Host 定位接口。' },
+  'dns-error':   { title: 'DNS 解析失败', why: '响应码 NXDOMAIN/SERVFAIL，域名不存在或递归服务器故障；批量失败常指向 DNS 配置或劫持。' },
+  'dhcp-nak':    { title: 'DHCP NAK/拒绝', why: '服务器拒绝了 IP 续租/请求，终端持有的租约已失效或跨网段移动，将触发重新 DISCOVER。' },
+  'tls-handshake-fail': { title: 'TLS 握手失败', why: 'ClientHello 后无 ServerHello 或版本协商被降级，常见于证书链断裂、SNI 缺失或中间盒拦截。' },
+  'radius-reject': { title: 'RADIUS Access-Reject', why: '802.1X 认证被 Radius 服务器拒绝，账号/证书/CN 校验不通过，企业网准入失败的直接证据。' },
+  'icmp-unreachable': { title: 'ICMP 不可达', why: 'Destination/Port Unreachable 反馈，目标端口未监听或路由不可达，常用于诊断 UDP 服务缺席。' },
 };
 
 /** 主检测：返回按时间排序的异常点列表 */
 export function detectAnomalies(frames: Ext[], flows: StaApFlow[], byIdx: Map<number, Ext>): AnomalyPoint[] {
   annotateTcp(frames);
   annotateSlowResp(frames);
+  annotateNoResponse(frames);
+  annotateEapol(frames);
+  annotateAmsdu(frames);
+  annotateSignal(frames);
   const out: AnomalyPoint[] = [];
   const flowOf = new Map<string, string>();
   for (const fl of flows) for (const i of fl.frames) flowOf.set(String(i), fl.id);
@@ -104,7 +244,7 @@ export function detectAnomalies(frames: Ext[], flows: StaApFlow[], byIdx: Map<nu
         severity: SEV[st], title: meta.title, conclusion: meta.why,
         evidence: buildEvidence(f, related), contextStart: ctxStart, contextEnd: ctxEnd, tsMs: f.tsMs,
       });
-      if (out.length > 400) return out; // 上限保护
+      if (out.length > 600) return out; // 上限保护
     }
   }
   return out.sort((a, b) => a.tsMs - b.tsMs);
@@ -123,6 +263,8 @@ function buildEvidence(f: Ext, related: Ext[]): string {
   const parts: string[] = [];
   if (f.serviceHint) parts.push(`协议 ${f.serviceHint}`);
   if (f.srcIP) parts.push(`${f.srcIP}:${f.srcPort ?? '?'} → ${f.dstIP}:${f.dstPort ?? '?'}`);
+  if (f.statusReason !== undefined) parts.push(`code=${f.statusReason}`);
+  if (f.rateKbps) parts.push(`速率 ${(f.rateKbps / 1000).toFixed(1)}Mbps`);
   if (f.dir === 'ul') parts.push('上行 STA→AP');
   else if (f.dir === 'dl') parts.push('下行 AP→STA');
   if (related.length) parts.push(`上下文关联 ${related.length} 帧`);

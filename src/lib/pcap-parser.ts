@@ -16,6 +16,16 @@ export function getFrameBytes(source: ArrayBuffer, f: PcapFrame): Uint8Array | n
 
 const ip4 = (b: Uint8Array, o: number) => `${b[o]}.${b[o + 1]}.${b[o + 2]}.${b[o + 3]}`;
 
+/** 频点(MHz) → 802.11 信道号 */
+export function channelToFreq(mhz: number): number {
+  if (mhz === 2484) return 14;
+  if (mhz >= 2407 && mhz <= 2472) return (mhz - 2407) / 5;
+  if (mhz >= 4910 && mhz <= 4990) return (mhz - 4000) / 5;
+  if (mhz >= 5160 && mhz <= 5885) return (mhz - 5000) / 5;
+  if (mhz >= 5950 && mhz <= 7115) return (mhz - 5950) / 5 + 1; // 6GHz
+  return mhz; // 原样返回，UI 侧按频点显示
+}
+
 function readU16(dv: DataView, off: number, le: boolean) { return dv.getUint16(off, le); }
 function readU32(dv: DataView, off: number, le: boolean) { return dv.getUint32(off, le); }
 
@@ -117,17 +127,37 @@ function decodeFrame(data: Uint8Array, origLen: number, index: number, ts: numbe
   let payload = data;
   let lt = linktype;
 
-  // Radiotap：跳过头并估算信号
+  // Radiotap：按 IEEE 802.11 官方字段表顺序解析全部 present flags
   if (lt === 127) {
     if (data.length >= 8) {
       const itLen = data[2] | (data[3] << 8);
-      const rates = data[4] | (data[5] << 8) | (data[6] << 16) | (data[7] << 24);
+      let present = data[4] | (data[5] << 8) | (data[6] << 16) | (data[7] << 24);
       let p = 8;
-      let dbm: number | undefined;
-      if (rates & (1 << 5) && p + 2 <= data.length) { dbm = data[p + 1]; p += (p % 2) ? 1 : 0; p += 2; } // dBM antenna
-      if (dbm !== undefined && dbm !== 0) f.signalDbmHint = dbm;
-      // FH 跳频字段携带 channel（bit 0）
-      if (rates & (1 << 0) && p + 2 <= data.length) f.channel = data[p + 1];
+      const ext = !!((present & (1 << 31))); // Ext 位：present 链继续
+      const align = (a: number) => { while (p % a) p++; };
+      const rd8 = () => (p < data.length ? data[p++] : 0);
+      const rd16 = () => { align(2); const v = data[p] | (data[p + 1] << 8); p += 2; return v; };
+      const rd32 = () => { align(4); const v = data[p] | (data[p + 1] << 8) | (data[p + 2] << 16) | (data[p + 3] << 24); p += 4; return v; };
+      for (let bit = 0; bit < 32 && p < itLen; bit++) {
+        if (!(present & (1 << bit))) continue;
+        switch (bit) {
+          case 0: p += 4; break;                 // TSFT(u64)
+          case 1: f.flags = rd8(); break;        // Flags
+          case 2: f.rateKbps = rd8() / 2; break; // Rate(500kbps 单位)
+          case 3: rd16(); break;                 // Channel
+          case 4: rd8(); break;                  // FHSS
+          case 5: f.signalDbmHint = rd8(); break;// dBMAntSignal(i8)
+          case 6: f.noiseDbm = rd8(); break;     // AntNoise(i8)
+          case 7: f.ssiQuality = rd16(); break;  // LockQuality
+          case 8: f.ssiLevel = rd16(); break;    // RSSI
+          case 9: f.fcsError = (rd8() & 0x40) !== 0; break; // TX/RX Flags(bit6=FCS bad)
+          case 11: f.channel = rd16(); break;    // Channel freq+flags
+          case 12: f.preamble = rd8(); break;    // Preamble
+          case 21: f.mcsKnown = true; f.mcsIndex = rd8(); break; // MCS
+        }
+      }
+      void ext;
+      if (f.channel && f.channel >= 5000) f.channelFreqMHz = f.channel, f.channel = channelToFreq(f.channel);
       if (itLen >= 8 && itLen <= data.length) { payload = data.subarray(itLen); lt = 0; }
     }
   }
@@ -162,10 +192,39 @@ function parse80211(f: FrameExt, d: Uint8Array) {
   else if (!toDS && fromDS) { f.dir = 'dl'; f.staMac = f.addr1; f.apMac = f.addr3; }
   else if (toDS && fromDS) { f.dir = 'ds'; f.addr4 = MAC(d, 24); hdr = 30; f.staMac = f.addr4; f.apMac = f.addr3; }
   else { f.dir = 'unknown'; f.staMac = f.addr2; f.apMac = f.addr1; }
+  if (f.fcsError) f.status.push('bad-fcs');
   if (type === 0 && (subtype === 12 || subtype === 11)) {
     f.status.push('deauth');
+    if (d.length >= hdr + 2) f.statusReason = d[hdr] | (d[hdr + 1] << 8); // Reason Code
     f.serviceHint = subtype === 12 ? '802.11 Deauthenticate' : '802.11 Disassociate';
   }
+  if (type === 0 && subtype === 11) {
+    // Authentication：body 起为 Algorithm(2)+Seq(2)+Status(2)
+    if (d.length >= hdr + 6) {
+      const st = d[hdr + 4] | (d[hdr + 5] << 8);
+      f.statusReason = st;
+      if (st !== 0) f.status.push('assoc-fail');
+    }
+    f.serviceHint = '802.11 Authentication';
+  }
+  if (type === 0 && (subtype === 0 || subtype === 1 || subtype === 2 || subtype === 3)) {
+    // 0=AssocReq 1=AssocResp 2=ReassocReq 3=ReassocResp
+    if (subtype === 1 || subtype === 3) {
+      if (d.length >= hdr + 4) {
+        const st = d[hdr + 2] | (d[hdr + 3] << 8);
+        f.statusReason = st;
+        if (st !== 0) f.status.push('assoc-fail');
+      }
+      f.serviceHint = subtype === 1 ? '802.11 Association Response' : '802.11 Reassociation Response';
+    } else {
+      f.serviceHint = subtype === 0 ? '802.11 Association Request' : '802.11 Reassociation Request';
+    }
+  }
+  if (type === 0 && subtype === 4) { f.probeReq = true; f.serviceHint = '802.11 Probe Request'; }
+  if (type === 0 && subtype === 5) { f.serviceHint = '802.11 Probe Response'; }
+  if (type === 0 && subtype === 13) { f.serviceHint = '802.11 Action'; }
+  if (type === 0 && subtype === 14) { f.actionCategory = d[hdr]; f.serviceHint = `802.11 Action · cat ${d[hdr]}`; }
+  if (type === 0 && ![0, 1, 2, 3, 4, 5, 8, 11, 12, 13, 14].includes(subtype)) f.status.push('unknown-mgmt');
   if (type === 0 && subtype === 8) {
     // Beacon：提取 SSID + DS Parameter Set(channel)
     if (d.length > hdr + 12) {

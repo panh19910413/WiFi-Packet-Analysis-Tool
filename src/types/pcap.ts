@@ -53,6 +53,31 @@ export interface PcapFrame {
   decAscii?: string;        // 可打印 ASCII 预览
   /** 状态 */
   status: FrameStatus[];    // 异常标签
+  /** 深度解码信息（由 dissect.ts 填充） */
+  dissect?: DissectInfo;
+  /** Radiotap 扩展字段 */
+  rateKbps?: number;        // 空口速率 (kbps)
+  noiseDbm?: number;        // 噪声底
+  ssiQuality?: number;      // 锁质量
+  ssiLevel?: number;        // RSSI 原始值
+  fcsError?: boolean;       // FCS 校验错误标记
+  flags?: number;           // radiotap flags 位图
+  preamble?: number;        // 前导码长度
+  mcsKnown?: boolean;       // 携带 MCS 字段
+  mcsIndex?: number;        // MCS 索引
+  channelFreqMHz?: number;  // 中心频点 MHz
+  /** 管理帧细节 */
+  statusReason?: number;    // Auth/Assoc/Deauth reason code
+  probeReq?: boolean;       // Probe Request
+  actionCategory?: number;  // Action 帧类别（0=Spectrum Mgmt 1=QoS 3=BlockAck …）
+}
+
+/** 单帧协议树解码结果 */
+export interface DissectInfo {
+  /** 协议链，如 ["Radio","802.11 Management · Beacon","LLC/SNAP","IPv4","UDP","DNS"] */
+  layers: string[];
+  /** 逐字段明细（name/value 已格式化） */
+  fields: Array<{ name: string; value: string }>;
 }
 
 export type FrameStatus =
@@ -67,7 +92,29 @@ export type FrameStatus =
   | 'retry-bit'    // 802.11重传位
   | 'slow-resp'    // 响应慢
   | 'timeout'      // 超时
-  | 'truncated';   // 截断帧
+  | 'truncated'    // 截断帧
+  // ===== 802.11 空口层 =====
+  | 'assoc-fail'        // 关联/认证失败（status code ≠ 0）
+  | 'ps-poll-timeout'   // 省电轮询异常
+  | 'no-response'       // 请求无响应（ARP/DNS 超时）
+  | 'amsdu-anomaly'     // A-MSDU 聚合帧结构异常
+  | 'bad-fcs'           // Radiotap 标记 FCS 错误
+  | 'unknown-mgmt'      // 未知管理帧子类型
+  | 'eapol-retry'       // EAPOL 握手重传（认证不稳定）
+  | 'gtk-rekey-fail'    // GTK 组播密钥更新异常
+  // ===== TCP 传输层 =====
+  | 'out-of-order'      // 乱序
+  | 'fast-retransmit'   // 快重传（3+ dup-ack 后重传）
+  | 'window-update-stall' // 窗口不增长
+  | 'keepalive'         // TCP keepalive 探测
+  | 'fin-wait'          // 四次挥手异常
+  // ===== 应用层 =====
+  | 'http-error'        // HTTP 4xx/5xx
+  | 'dns-error'         // DNS NXDOMAIN/SERVFAIL
+  | 'dhcp-nak'          // DHCP NAK/拒绝
+  | 'tls-handshake-fail'// TLS 握手失败/版本协商降级
+  | 'radius-reject'     // RADIUS Access-Reject
+  | 'icmp-unreachable'; // ICMP 不可达/端口关闭
 
 export const FRAME_STATUS_META: Record<FrameStatus, { label: string; color: string; bg: string }> = {
   'retransmit':  { label: 'TCP重传',   color: '#fbbf24', bg: 'rgba(251,191,36,.14)' },
@@ -82,6 +129,33 @@ export const FRAME_STATUS_META: Record<FrameStatus, { label: string; color: stri
   'slow-resp':   { label: '响应缓慢',   color: '#fb923c', bg: 'rgba(251,146,60,.14)' },
   'timeout':     { label: '流中断',     color: '#ef4444', bg: 'rgba(239,68,68,.18)' },
   'truncated':   { label: '截断帧',     color: '#94a3b8', bg: 'rgba(148,163,184,.14)' },
+  'assoc-fail':  { label: '关联失败',   color: '#ff5c5c', bg: 'rgba(255,92,92,.2)' },
+  'ps-poll-timeout': { label: 'PS-Poll超时', color: '#38bdf8', bg: 'rgba(56,189,248,.14)' },
+  'no-response': { label: '请求无响应', color: '#fb923c', bg: 'rgba(251,146,60,.14)' },
+  'amsdu-anomaly': { label: 'A-MSDU异常', color: '#a78bfa', bg: 'rgba(167,139,250,.14)' },
+  'bad-fcs':     { label: 'FCS错误',    color: '#94a3b8', bg: 'rgba(148,163,184,.14)' },
+  'unknown-mgmt': { label: '未知管理帧', color: '#94a3b8', bg: 'rgba(148,163,184,.14)' },
+  'eapol-retry': { label: '握手重传',   color: '#facc15', bg: 'rgba(250,204,21,.14)' },
+  'gtk-rekey-fail': { label: 'GTK更新异常', color: '#f472b6', bg: 'rgba(244,114,182,.16)' },
+  'out-of-order': { label: '乱序',      color: '#fbbf24', bg: 'rgba(251,191,36,.14)' },
+  'fast-retransmit': { label: '快重传', color: '#f87171', bg: 'rgba(248,113,113,.16)' },
+  'window-update-stall': { label: '窗口停滞', color: '#fb923c', bg: 'rgba(251,146,60,.14)' },
+  'keepalive':   { label: 'Keepalive',  color: '#38bdf8', bg: 'rgba(56,189,248,.14)' },
+  'fin-wait':    { label: '挥手异常',   color: '#a78bfa', bg: 'rgba(167,139,250,.14)' },
+  'http-error':  { label: 'HTTP错误',   color: '#f87171', bg: 'rgba(248,113,113,.16)' },
+  'dns-error':   { label: 'DNS解析失败', color: '#fb923c', bg: 'rgba(251,146,60,.14)' },
+  'dhcp-nak':    { label: 'DHCP拒绝',   color: '#ff5c5c', bg: 'rgba(255,92,92,.2)' },
+  'tls-handshake-fail': { label: 'TLS握手失败', color: '#f472b6', bg: 'rgba(244,114,182,.16)' },
+  'radius-reject': { label: 'RADIUS拒绝', color: '#ff5c5c', bg: 'rgba(255,92,92,.2)' },
+  'icmp-unreachable': { label: 'ICMP不可达', color: '#fbbf24', bg: 'rgba(251,191,36,.14)' },
+};
+
+/** 状态标签分组（供 UI 过滤） */
+export const STATUS_GROUPS: Record<'radio' | 'mgmt' | 'transport' | 'app', FrameStatus[]> = {
+  radio: ['weak-signal', 'retry-bit', 'bad-fcs', 'truncated'],
+  mgmt: ['deauth', 'assoc-fail', 'eapol-retry', 'gtk-rekey-fail', 'ps-poll-timeout', 'unknown-mgmt'],
+  transport: ['retransmit', 'dup-ack', 'fast-retransmit', 'out-of-order', 'zero-window', 'window-update-stall', 'rst', 'fin-wait', 'keepalive', 'frag', 'slow-resp', 'timeout', 'no-response', 'icmp-unreachable'],
+  app: ['tls-alert', 'tls-handshake-fail', 'http-error', 'dns-error', 'dhcp-nak', 'radius-reject', 'amsdu-anomaly'],
 };
 
 /** STA-AP 聚合流 */

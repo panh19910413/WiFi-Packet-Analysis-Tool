@@ -1,9 +1,10 @@
-// ============ 异常点上下文检查器：结论卡 + 帧窗口 + 小 pcap 导出 ============
+// ============ 异常点上下文检查器：结论卡 + 帧窗口 + 协议树 + 小 pcap 导出 ============
 import { useMemo, useState } from 'react';
-import { Download, FileSearch, PackageOpen, TriangleAlert } from 'lucide-react';
+import { ChevronDown, ChevronRight, Download, FileSearch, PackageOpen, TreeDeciduous, TriangleAlert } from 'lucide-react';
 import { toast } from 'sonner';
-import { useAnalysis, anomalyById } from '@/lib/analysis-store';
+import { useAnalysis, anomalyById, frameReader } from '@/lib/analysis-store';
 import { buildSubPcap, downloadBlob } from '@/lib/pcap-export';
+import { ensureDissect } from '@/lib/dissect';
 import { FRAME_STATUS_META, type FrameStatus, type PcapFrame } from '@/types/pcap';
 
 const SEV_META = {
@@ -62,6 +63,14 @@ export function ContextInspector() {
   const sev = SEV_META[anomaly.severity];
   const meta = FRAME_STATUS_META[anomaly.type as FrameStatus] ?? FRAME_STATUS_META['retransmit'];
 
+  // 中心帧协议树（懒解码，缓存到 f.dissect）
+  const centerFrame = state.byIdx.get(anomaly.frameIndex);
+  const [treeOpen, setTreeOpen] = useState(true);
+  const dissect = useMemo(() => {
+    if (!centerFrame) return null;
+    return ensureDissect(centerFrame, frameReader(state.source));
+  }, [centerFrame, state.source]);
+
   const handleExport = () => {
     if (!state.source || !ctxFrames.length) return;
     setExporting(true);
@@ -106,6 +115,47 @@ export function ContextInspector() {
           {exporting ? '正在打包…' : `导出上下文小 pcap（${ctxFrames.length} 帧）`}
         </button>
       </div>
+
+      {/* 中心帧协议树 */}
+      {dissect && (
+        <div className="shrink-0 border-t border-border/60">
+          <button
+            onClick={() => setTreeOpen((v) => !v)}
+            className="flex w-full items-center gap-1.5 px-3 py-1.5 text-left transition-colors duration-150 hover:bg-accent/40"
+          >
+            {treeOpen ? <ChevronDown size={12} className="text-primary" /> : <ChevronRight size={12} className="text-muted-foreground" />}
+            <TreeDeciduous size={12} className="text-primary" />
+            <span className="text-[11px] font-semibold tracking-wide text-muted-foreground">
+              协议解码 · 帧 #{anomaly.frameIndex}
+            </span>
+            <span className="ml-auto truncate font-hex text-[10px] text-muted-foreground">
+              {dissect.layers.slice(-3).join(' → ')}
+            </span>
+          </button>
+          {treeOpen && (
+            <div className="thin-scroll max-h-44 overflow-y-auto px-3 pb-2">
+              <div className="mb-1.5 flex flex-wrap items-center gap-1">
+                {dissect.layers.map((l, i) => (
+                  <span key={i} className="flex items-center gap-1">
+                    {i > 0 && <span className="text-[9px] text-muted-foreground/60">›</span>}
+                    <span className="rounded bg-secondary/70 px-1.5 py-px text-[10px] font-medium text-foreground/85">{l}</span>
+                  </span>
+                ))}
+              </div>
+              <table className="w-full border-collapse text-[10.5px]">
+                <tbody>
+                  {dissect.fields.map((fd, i) => (
+                    <tr key={i} className="border-b border-border/20 last:border-0">
+                      <td className="whitespace-nowrap py-0.5 pr-3 align-top text-muted-foreground">{fd.name}</td>
+                      <td className="font-hex break-all py-0.5 align-top text-foreground/90">{fd.value}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* 上下文帧窗口列表 */}
       <div className="flex shrink-0 items-center justify-between px-3 pt-2.5 pb-1">

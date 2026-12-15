@@ -210,3 +210,8 @@ export async function importEapol(file: File, dispatch: (a: Action) => void) {
 export function anomalyById(list: AnomalyPoint[], id: string | null) {
   return list.find((a) => a.id === id) ?? null;
 }
+
+/** 供 UI 懒解码协议树使用的帧原始字节读取器（source 缺失时返回 null） */
+export function frameReader(source: ArrayBuffer | null) {
+  return (f: PcapFrame) => (source ? getFrameBytes(source, f) : null);
+}

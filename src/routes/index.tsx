@@ -1,8 +1,8 @@
 // ============ pcap 分析工作台首页装配 ============
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { createFileRoute } from '@tanstack/react-router';
 import { Activity, GaugeCircle, KeyRound, RadioTower, ShieldAlert, UploadCloud, Waves } from 'lucide-react';
-import { AnalysisProvider, useAnalysis } from '@/lib/analysis-store';
+import { AnalysisProvider, useAnalysis, loadDemo } from '@/lib/analysis-store';
 import { DropZone } from '@/components/DropZone';
 import { FlowList } from '@/components/FlowList';
 import { AnomalyTable } from '@/components/AnomalyTable';
@@ -11,6 +11,8 @@ import { BatchExportBar } from '@/components/BatchExportBar';
 import { KeyPanel } from '@/components/KeyPanel';
 import { ApUtilizationPanel } from '@/components/ApUtilizationPanel';
 import { DecryptedViewer } from '@/components/DecryptedViewer';
+
+const autoDemo = typeof window!=='undefined' && new URLSearchParams(window.location.search).get('autoDemo')==='1';
 
 export const Route = createFileRoute('/')({ component: Workbench });
 
@@ -45,10 +47,15 @@ function Workbench() {
 }
 
 function WorkbenchInner() {
-  const { state } = useAnalysis();
+  const { state, dispatch } = useAnalysis();
   const [view, setView] = useState<CenterView>('anomaly');
   const s = state.summary;
   const dec = state.decryption;
+
+  // 验收辅助：?autoDemo=1 时自动载入演示抓包
+  useEffect(() => {
+    if (autoDemo) loadDemo(dispatch);
+  }, [dispatch]);
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-background text-foreground">

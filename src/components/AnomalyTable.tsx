@@ -29,7 +29,9 @@ export function AnomalyTable() {
     let arr = s.anomalies;
     if (state.selectedFlowId) arr = arr.filter((a) => a.flowId === state.selectedFlowId);
     if (sev !== 'all') arr = arr.filter((a) => a.severity === sev);
-    return arr;
+    // 严重度优先排序，保证「严重」异常点不被海量提示淹没
+    const rank = { critical: 0, warning: 1, info: 2 } as const;
+    return [...arr].sort((x, y) => rank[x.severity] - rank[y.severity] || x.tsMs - y.tsMs);
   }, [s, state.selectedFlowId, sev]);
 
   const flowLabel = useMemo(() => {
