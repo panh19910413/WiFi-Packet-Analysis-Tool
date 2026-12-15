@@ -115,6 +115,14 @@ export function verifyEapolMic(kck: Uint8Array, frameBody: Uint8Array): boolean 
   return eqBytes(computed, mic);
 }
 
+/** 计算 msg2 应携带的 Key MIC（与 verifyEapolMic 严格同口径：body = EAPOL key descriptor，mic@80..95 置零后 HMAC-MD5(KCK) 截前 16B） */
+export function computeEapolMic(kck: Uint8Array, bodyWithZeroMic: Uint8Array): Uint8Array {
+  const zeroed = new Uint8Array(bodyWithZeroMic.length);
+  zeroed.set(bodyWithZeroMic);
+  zeroed.fill(0, 80, 96);
+  return md5Trunc16(kck, zeroed);
+}
+
 /** PMKID = first16(HMAC_SHA1(PMK, "PMK Name"||AA||SPA)) */
 export function computePmkid(pmk: Uint8Array, aa: Uint8Array, spa: Uint8Array): Uint8Array {
   const h = hmacSha1(pmk, concat(utf8('PMK Name'), concat(aa, spa)));
@@ -292,6 +300,22 @@ function ccmMac(rk: Uint32Array, aad: Uint8Array, payload: Uint8Array): Uint8Arr
 }
 
 // ---------------- 工具 ----------------
+/** CCMP 加密（与 ccmpDecrypt 严格互逆）：返回 密文+8B ICV。仅供测试/演示合成使用 */
+export function ccmpEncrypt(tk: Uint8Array, prio: number, pn: Uint8Array, a2: Uint8Array, plain: Uint8Array): Uint8Array {
+  if (pn.length !== 6) throw new Error('ccmpEncrypt: pn must be 6 bytes');
+  const rk = aesExpandKey(tk);
+  const aad = new Uint8Array(22);
+  aad[0] = 0x59; aad[1] = prio & 0x07;
+  aad.set(a2, 2);
+  for (let i = 0; i < 6; i++) aad[8 + i] = pn[i];
+  new DataView(aad.buffer).setUint16(20, plain.length);
+  const ct = ccmCtr(rk, pn, a2, plain); // CTR 模式加解密同操作
+  const mac = ccmMac(rk, aad, plain);
+  const out = new Uint8Array(ct.length + 8);
+  out.set(ct); out.set(mac.subarray(0, 8), ct.length);
+  return out;
+}
+
 export function utf8(s: string): Uint8Array { return new TextEncoder().encode(s); }
 export function hexToBytes(h: string): Uint8Array {
   const clean = h.replace(/[^0-9a-fA-F]/g, '');

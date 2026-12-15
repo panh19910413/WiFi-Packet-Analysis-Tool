@@ -1,5 +1,5 @@
 // ============ 密钥与解密控制面板 ============
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { FileKey2, KeyRound, Trash2, Upload, CheckCircle2, XCircle, ShieldCheck } from 'lucide-react';
 import { useAnalysis, importEapol } from '@/lib/analysis-store';
 import type { KeyInput } from '@/types/pcap';
@@ -15,6 +15,20 @@ export function KeyPanel() {
 
   const canSubmit =
     value.trim().length > 0 && (kind === 'pmk' ? /^[0-9a-fA-F]{64}$/.test(value.trim()) : ssid.trim().length > 0);
+
+  // 验收辅助：?ssid=<SSID>&pass=<密码> 时自动应用一次口令（仅首轮、去重）
+  const autoApplied = useRef(false);
+  useEffect(() => {
+    // 等 source 就绪再应用：避免口令先于 pcap 载入导致 MIC 链路不重跑
+    if (autoApplied.current || state.decryption.keys.length || !state.summary) return;
+    const q = new URLSearchParams(window.location.search);
+    const s = q.get('ssid'); const p = q.get('pass');
+    if (s && p && p.length >= 8) {
+      autoApplied.current = true;
+      console.log('[KeyPanel] auto apply key from URL ssid =', s, 'passLen =', p.length, 'summaryReady =', !!state.summary);
+      dispatch({ type: 'ADD_KEY', key: { kind: 'passphrase', ssid: s, value: p } });
+    }
+  }, [state.decryption.keys.length, dispatch]);
 
   function addKey() {
     if (!canSubmit) {

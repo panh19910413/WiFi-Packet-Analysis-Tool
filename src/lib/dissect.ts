@@ -240,7 +240,15 @@ function findSni(p: Uint8Array): string | undefined {
   for (let o = 43; o < p.length - 9; o++) {
     if (p[o] === 0x00 && p[o + 1] === 0x00 && p[o + 2] === 0x00) {
       const hostLen = (p[o + 7] << 8) | p[o + 8];
-      if (hostLen > 2 && hostLen < 64 && o + 9 + hostLen <= p.length) return STR(p, o + 9, o + 9 + hostLen);
+      // hostLen 需落在可读窗口内，否则跳过继续扫描（防越界读与误命中填充零）
+      if (hostLen > 2 && hostLen < 64 && o + 9 + hostLen <= p.length) {
+        const host = STR(p, o + 9, o + 9 + hostLen);
+        // SNI 域名可打印且无 NUL/控制字符才算命中，避免把随机填充误判为域名
+        if (/^[\x20-\x7e]+$/.test(host)) {
+          console.log('[dissect] findSni hit @', o, 'hostLen =', hostLen, '→', host);
+          return host;
+        }
+      }
     }
   }
   return undefined;

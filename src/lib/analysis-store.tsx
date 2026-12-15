@@ -61,7 +61,12 @@ function reducer(s: AppState, a: Action): AppState {
       const merged = mergeHs(s.decryption.handshakes, a.extra);
       return runKeys({ ...s, decryption: { ...s.decryption, handshakes: merged } });
     }
-    case 'ADD_KEY': return runKeys({ ...s, decryption: { ...s.decryption, keys: [...s.decryption.keys, a.key], lastError: undefined } });
+    // 无源数据时仅暂存口令（例如验收 URL ?ssid=&pass= 早于 pcap 载入），PARSE_DONE 的 withDerived→runKeys 会补跑
+    case 'ADD_KEY': {
+      const ns = { ...s, decryption: { ...s.decryption, keys: [...s.decryption.keys, a.key], lastError: undefined } };
+      console.log('[analysis-store] ADD_KEY sourceReady =', !!(s.source && s.frames.length), 'keys =', ns.decryption.keys.length);
+      return s.source && s.frames.length ? runKeys(ns) : ns;
+    }
     case 'DECRYPT_CONTINUE': {
       // 分片续跑：每拍最多解 1200 帧，直到无新增或全部完成
       if (!s.source || !s.decryption.installed.length) return s;
@@ -152,16 +157,21 @@ function eapolBodyOf(source: ArrayBuffer, f: PcapFrame): Uint8Array | null {
   if (!bytes) return null;
   const off = findEapolOff(bytes, f.linktype);
   if (off < 0) return null;
-  return bytes.subarray(off, Math.min(bytes.length, off + 124));
+  // off = SNAP 起点（hdr+8）；EAPOL 头占 4B，key descriptor body 从 off+12 起、长度以 EAPOL bodyLength 为准，与合成侧口径一致
+  const blen = (bytes[off + 2] << 8) | bytes[off + 3];
+  const start = off + 4;
+  const end = Math.min(bytes.length, start + (blen > 0 ? blen : 124));
+  console.log('[analysis-store] eapolBodyOf frame', f.index, 'snapOff =', off, 'bodyLen field =', blen, 'start =', start, 'end =', end, 'frameLen =', bytes.length);
+  return bytes.subarray(start, end);
 }
 
 function findEapolOff(d: Uint8Array, lt: number): number {
-  if (lt === 1) return ((d[12] << 8) | d[13]) === 0x888e ? 14 + 4 : -1;
+  if (lt === 1) return ((d[12] << 8) | d[13]) === 0x888e ? 14 + 8 : -1;
   if (d.length < 24) return -1;
   const fc = d[0] | (d[1] << 8);
   const hdr = (fc & 0x0100) && (fc & 0x0200) ? 30 : 24;
   if (d.length < hdr + 10) return -1;
-  if (d[hdr] === 0xaa && d[hdr + 1] === 0xaa && ((d[hdr + 8] << 8) | d[hdr + 9]) === 0x888e) return hdr + 14 + 4;
+  if (d[hdr] === 0xaa && d[hdr + 1] === 0xaa && ((d[hdr + 6] << 8) | d[hdr + 7]) === 0x888e) return hdr + 8;
   return -1;
 }
 

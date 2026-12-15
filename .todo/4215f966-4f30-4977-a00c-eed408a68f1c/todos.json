@@ -1,44 +1,44 @@
 [
   {
-    "content": "盘点覆盖缺口（31用例仅覆盖解析主链+过滤内核）",
-    "id": "t0",
+    "content": "核读 diagnostics/pcap-parser/demo-synth 确定新场景构造方式",
+    "id": "w1",
     "priority": "high",
     "skills": [],
-    "status": "completed"
+    "status": "in_progress"
   },
   {
-    "content": "核对 wpa-crypto/eapol/ccmp/dissect/export 最新源码",
-    "id": "t1",
+    "content": "修复 dissect.ts findSni 越界读取缺陷",
+    "id": "w2",
     "priority": "high",
     "skills": [],
-    "status": "completed"
+    "status": "pending"
   },
   {
-    "content": "新增 crypto.test.ts：PBKDF2/PRF/PTK/MIC/PMKID 已知向量",
-    "id": "t2",
+    "content": "新增 transport-ext 场景组（rst/frag/slow-resp/timeout等）",
+    "id": "w3",
     "priority": "high",
     "skills": [],
-    "status": "completed"
+    "status": "pending"
   },
   {
-    "content": "新增 dissect.test.ts + export.test.ts 白盒用例",
-    "id": "t3",
-    "priority": "medium",
-    "skills": [],
-    "status": "completed"
-  },
-  {
-    "content": "跑 pnpm test 收敛，修复暴露的代码问题",
-    "id": "t4",
+    "content": "新增 mgmt-ext 场景组（bad-fcs/unknown-mgmt/amsdu等）",
+    "id": "w4",
     "priority": "high",
     "skills": [],
-    "status": "completed"
+    "status": "pending"
   },
   {
-    "content": "pnpm run build 复验 + 交付总结",
-    "id": "t5",
-    "priority": "medium",
+    "content": "新增 eapol-decrypt 场景+端到端解密回归用例",
+    "id": "w5",
+    "priority": "high",
     "skills": [],
-    "status": "completed"
+    "status": "pending"
+  },
+  {
+    "content": "pnpm test + build 收敛，截图验收新场景",
+    "id": "w6",
+    "priority": "high",
+    "skills": [],
+    "status": "pending"
   }
 ]

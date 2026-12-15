@@ -15,6 +15,9 @@
 - 频段识别链路：`pcap-parser.ts` 导出 `freqToBand(mhz)`（2.4G/5G/6G 划分）与 `freqOfChannel(ch, f?)`（信道号→中心频点，6GHz 为 5950+5n）；PcapFrame.band 在解析时打标；`ap-utilization.ts` 按帧投票输出 AP 主导 band；ApUtilizationPanel 以徽标展示（6G=violet、5G=sky、2.4G=emerald）。
 
 ## Lessons
+- EAPOL 合成与校验必须同口径：demo-synth eapolFrame() 的 key descriptor 从 SNAP+4 起写入、EAPOL 头占 SNAP..SNAP+3（绝对索引写，勿用游标 p 推断）；计算 MIC 前必须先 `fill(0, descStart+80, descStart+96)` 清零占位区再调 eapolMicFn，否则输入被 DEADBEEF 假数据污染导致两侧 MIC 不一致。analysis-store.findEapolOff 与 eapol-extract.findEapol 已统一返回 SNAP 起点 hdr+8（EtherType 在 d[hdr+6..7]，非 hdr+8..9），eapolBodyOf 内 blen 读 off+2..3、desc 从 off+4 起。
+- decrypt.test 绕过 MIC 校验（直接 derivePmk/derivePtk 取 TK 解密），单测全绿不能证明合成侧 MIC 有效——浏览器端验收必须走 runKeys→verifyEapolMic 链路。
+- KeyPanel ?ssid=&pass= 自动应用口令与 demo 场景载入存在时序竞争：ADD_KEY 在 source 未就绪时只暂存（不跑 runKeys），由 PARSE_DONE→withDerived→runKeys 补跑；KeyPanel effect 需等 state.summary 就绪再 dispatch。
 - 802.11 管理帧 subtype：0=AssocReq 1=AssocResp 2=ReassocReq 3=ReassocResp 11=Authentication 12=Deauth 13=Disassoc——曾把 Auth 误写为 subtype 1 导致 TS2367 窄化冲突；外层分支条件必须覆盖实际判定的所有子类型值。
 - Radiotap present flags 按 IEEE 802.11 位序逐 bit 解析，字段需按各自 align 对齐跳字节；channel 字段在 modern 抓包里常直接是频点（≥5000 视为 MHz 需换算信道）。
 - 浏览器端 Blob 读取用 `arrayBuffer()` 而非 `array()`；构造 BlobPart 时 `Uint8Array<ArrayBufferLike>` 不能直接赋值，需先拷贝为 ArrayBufferView。

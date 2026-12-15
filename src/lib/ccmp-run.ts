@@ -26,7 +26,8 @@ export function ccmpDecryptFrames(frames: PcapFrame[], source: ArrayBuffer, pair
   let n = 0;
   for (const f of frames) {
     if (limit > 0 && n >= limit) break;
-    if (!f.encrypted || f.fcType !== 2 || !f.staMac || !f.apMac) continue;
+    // EAPOL 握手帧虽置 Protected 位但载荷是明文 SNAP，不参与数据解密
+    if (!f.encrypted || f.eapol || f.fcType !== 2 || !f.staMac || !f.apMac) { if (f.encrypted && f.fcType === 2) console.log('[ccmp-run] skip frame', f.index, 'eapol =', !!f.eapol); continue; }
     const ok = pairs.some((p) => p.staMac === f.staMac && p.apMac === f.apMac);
     if (!ok) continue;
     const tk = tkCache.get(`${f.staMac}|${f.apMac}`);
@@ -34,19 +35,25 @@ export function ccmpDecryptFrames(frames: PcapFrame[], source: ArrayBuffer, pair
     const bytes = getFrameBytes(source, f);
     if (!bytes || bytes.length < 32) continue;
     const fc = bytes[0] | (bytes[1] << 8);
-    const hdr = (fc & 0x0100) && (fc & 0x0200) ? 30 : 24;
-    // CCMP header 8 字节：ext IV(6) + extIV(2)? 实际 802.11 CCMP: PN0..PN3, keyID(2), PN4,PN5
+    // 小端 wire：byte0=FC低字节(type+flags) byte1=FC高字节(subtype)，subtype 在 byte1 低 4 位
+    const ftype = (bytes[0] >> 2) & 3, fsub = bytes[1] & 0xf;
+    // CCMP header 偏移：四地址 30 > QoS(subtype≥8) 26 > 常规 24（与 parser/dissect SNAP_HDRS 口径一致）
+    const hdr = (fc & 0x0100) && (fc & 0x0200) ? 30 : ftype === 2 && fsub >= 8 ? 26 : 24;
+    console.log('[ccmp-run] frame', f.index, 'bytes[0..2] =', bytes[0]?.toString(16), bytes[1]?.toString(16), 'ftype/fsub =', ftype, fsub, 'hdr =', hdr);
+    // CCMP header 8 字节：PN0..PN3, keyID(2), PN4,PN5
     const ccmpOff = hdr;
     if (bytes.length < ccmpOff + 8 + 8) continue;
     const pn = new Uint8Array([bytes[ccmpOff], bytes[ccmpOff + 1], bytes[ccmpOff + 4], bytes[ccmpOff + 5], bytes[ccmpOff + 6], bytes[ccmpOff + 7]]);
-    const prio = (bytes[ccmpOff + 3] & 0x0f) >> 1;
+    const prio = (bytes[ccmpOff + 2] & 0x0f) >> 1;
     const body = bytes.subarray(ccmpOff + 8);
     const ta = macToBytes(f.dir === 'ul' ? f.staMac : f.apMac);
     const pt = ccmpDecryptSafe(tk, prio, pn, ta, body);
+    console.log('[ccmp-run] frame', f.index, 'hdr =', hdr, 'pn =', pn.join(','), 'prio =', prio, 'MIC', pt ? 'PASS' : 'FAIL');
     if (pt) {
       f.decrypted = true;
       n++;
-      summarizePlain(f, pt);
+      // 必须拷贝：wpa-crypto 的 CTR 输出缓冲在后续帧解密时被复用，直接引用会被覆写
+      summarizePlain(f, new Uint8Array(pt));
     }
   }
   return n;
@@ -59,13 +66,13 @@ function ccmpDecryptSafe(tk: Uint8Array, prio: number, pn: Uint8Array, a2: Uint8
 }
 
 function summarizePlain(f: PcapFrame, pt: Uint8Array): void {
-  // pt = LLC/SNAP(8) + L3
+  // pt = LLC/SNAP(8) + L3；EtherType 位于 SNAP 头 +6..7（非 +12..13）
   let et = -1;
-  if (pt.length >= 14 && pt[0] === 0xaa && pt[1] === 0xaa) et = (pt[12] << 8) | pt[13];
-  const l3 = pt.subarray(14);
-  const hexAll = Array.from(l3.subarray(0, Math.min(96, l3.length)), (x) => x.toString(16).padStart(2, '0')).join(' ');
-  f.decHex = hexAll;
-  f.decAscii = Array.from(l3.subarray(0, Math.min(64, l3.length)), (c) => (c >= 32 && c < 127 ? String.fromCharCode(c) : '.')).join('');
+  if (pt.length >= 8 && pt[0] === 0xaa && pt[1] === 0xaa) et = (pt[6] << 8) | pt[7];
+  const l3 = new Uint8Array(pt.subarray(8)); // 拷贝：避免与后续帧解密共享输出缓冲被覆写
+  f.decHex = Array.from(l3.subarray(0, Math.min(96, l3.length)), (x) => x.toString(16).padStart(2, '0')).join(' ');
+  f.decAscii = Array.from(l3.subarray(0, Math.min(256, l3.length)), (c) => (c >= 32 && c < 127 ? String.fromCharCode(c) : '.')).join('');
+  console.log('[ccmp-run] summarizePlain et =', et.toString(16), 'ptLen =', pt.length, 'l3Len =', l3.length, 'proto =', l3[9], 'spRaw =', l3[20], l3[21], 'dpRaw =', l3[22], l3[23], 'ascii =', JSON.stringify(f.decAscii.slice(0, 24)));
   if (et === 0x0800 && l3.length >= 20) {
     const proto = l3[9];
     const sip = `${l3[12]}.${l3[13]}.${l3[14]}.${l3[15]}`;
@@ -75,7 +82,11 @@ function summarizePlain(f: PcapFrame, pt: Uint8Array): void {
       f.srcPort = (l3[20] << 8) | l3[21]; f.dstPort = (l3[22] << 8) | l3[23];
       f.tcpFlags = l3[33];
       f.serviceHint = `TCP · ${portName(f.dstPort ?? f.srcPort)}`;
-      f.decSummary = `IPv4 TCP ${sip}:${f.srcPort} → ${dip}:${f.dstPort}`;
+      // 明文含 HTTP 特征串时提升为 HTTP 会话摘要；decAscii 仅截前 64B，需扫描完整 l3
+      const asciiAll = Array.from(l3, (c) => (c >= 32 && c < 127 ? String.fromCharCode(c) : '.')).join('');
+      const isHttp = (f.dstPort === 80 || f.srcPort === 80) && /HTTP\/1\.[01]/.test(asciiAll);
+      f.decSummary = isHttp ? `HTTP ${asciiAll.match(/GET \S+|POST \S+/)?.[0] ?? ''} ${sip}:${f.srcPort} → ${dip}:${f.dstPort}`.trim() : `IPv4 TCP ${sip}:${f.srcPort} → ${dip}:${f.dstPort}`;
+      console.log('[ccmp-run] tcp branch sp =', f.srcPort, 'dp =', f.dstPort, 'isHttp =', isHttp, 'summary =', f.decSummary);
     } else if (proto === 17 && l3.length >= 28) {
       f.srcPort = (l3[20] << 8) | l3[21]; f.dstPort = (l3[22] << 8) | l3[23];
       f.serviceHint = `UDP · ${portName(f.dstPort ?? f.srcPort)}`;

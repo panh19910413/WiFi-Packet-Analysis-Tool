@@ -23,6 +23,9 @@ const scenarioLoaders = {
   rf: () => import('./demo-scenarios/rf'),
   sixGhz: () => import('./demo-scenarios/six-ghz'),
   wpa3: () => import('./demo-scenarios/wpa3'),
+  transportExt: () => import('./demo-scenarios/transport-ext'),
+  mgmtExt: () => import('./demo-scenarios/mgmt-ext'),
+  eapolDecrypt: () => import('./demo-scenarios/eapol-decrypt'),
 } as const;
 
 const groupCache = new Map<string, ScenarioBuilders>();
@@ -53,6 +56,13 @@ export const DEMO_SCENARIOS: DemoScenario[] = [
   { id: 'wifi6e-6g-assoc-reject', name: '6GHz 关联拒绝（WiFi 6E）', desc: '终端向 6GHz SSID 发起认证与关联，AP 返回非零 status code（12/17），反复重试无法入网。验证 6G 管理/认证层故障定位。', fileName: 'demo_wifi6e_assoc_reject.pcap', highlights: ['assoc-fail'], hint: '管理/认证层展开 Assoc Response 的 statusReason；AP 视图显示 6G 徽标。', group: 'sixGhz' },
   { id: 'wpa3-sae-reject', name: 'WPA3 SAE 认证被拒（6GHz）', desc: '终端以 SAE(algo=3) 反复认证，AP 返回 status=1（口令错误/anti-clogging），无法入网；对照另一台正常终端跑流量。', fileName: 'demo_wpa3_sae_reject.pcap', highlights: ['sae-reject'], hint: '空口层查看 Authentication 帧的 algo/status 字段与 sae-reject 标注。', group: 'wpa3' },
   { id: 'owe-transition', name: 'OWE 增强开放过渡（6GHz）', desc: '开放网络启用 OWE(algo=4)，旧终端前两次认证被拒(status=12)后降级成功，验证 OWE 过渡兼容行为。', fileName: 'demo_owe_transition.pcap', highlights: ['sae-reject'], hint: '空口层对比同一 STA 的 Auth 序列：先拒绝后成功的状态码变化。', group: 'wpa3' },
+  { id: 'tcp-rst-frag', name: 'RST 重置与 IP 分片', desc: '服务端对未监听端口直接回 RST 终止会话；同时下行大包被 MF 分片传输，任一分片丢失即整包重传。', fileName: 'demo_tcp_rst_frag.pcap', highlights: ['rst', 'frag'], hint: '传输层查看 RST 标志帧与 flags=MF 的分片序列。', group: 'transportExt' },
+  { id: 'slow-silent-flow', name: '慢响应 / 流静默 / Keepalive / 挥手异常', desc: '请求→响应 RTT 超 200ms、同连接 6s 无包、空闲纯 ACK 探测、重复 FIN 无法完成四次挥手、段乱序到达——传输层长尾问题合集。', fileName: 'demo_slow_silent_flow.pcap', highlights: ['slow-resp', 'timeout', 'keepalive', 'fin-wait', 'out-of-order'], hint: '时序视图观察请求-响应间隔与静默空洞。', group: 'transportExt' },
+  { id: 'arp-dns-loss', name: 'ARP/DNS 无响应与 ICMP 不可达', desc: '网关 ARP 探查与 DNS 查询均石沉大海（假连接），另有 ICMP Destination Unreachable 反馈目标缺席。', fileName: 'demo_arp_dns_loss.pcap', highlights: ['no-response', 'icmp-unreachable'], hint: '应用层查看 ARP Op=1 无回包与 ICMP type 3 帧。', group: 'transportExt' },
+  { id: 'rf-mgmt-ext', name: 'A-MSDU 聚合异常与 RADIUS 拒绝', desc: 'QoS 帧声明 A-MSDU 但长度越界（固件封装 bug），802.1X 认证收到 RADIUS Access-Reject（准入失败）。', fileName: 'demo_rf_mgmt_ext.pcap', highlights: ['amsdu-anomaly', 'radius-reject'], hint: '空口/应用层分别查看 order 位超长帧与 UDP 1812 Code=3。', group: 'mgmtExt' },
+  { id: 'ps-poll-stall', name: 'PS-Poll 超时与未知管理帧', desc: '省电终端 PS-Poll 唤醒后 AP 缓存队列无应答（唤醒收包延迟大），并混入规范外的管理帧子类型。', fileName: 'demo_ps_poll_stall.pcap', highlights: ['ps-poll-timeout', 'unknown-mgmt'], hint: '空口层查看 PS-Poll 帧后的静默窗口与 subtype 7 异常帧。', group: 'mgmtExt' },
+  { id: 'bad-fcs-gtk', name: 'FCS 误码帧与 GTK 更新失败', desc: 'Radiotap 标记 CRC 校验失败的物理层误码帧；AP 下发组播密钥后长时间无组播恢复（GTK rekey fail）。', fileName: 'demo_bad_fcs_gtk.pcap', highlights: ['bad-fcs', 'gtk-rekey-fail'], hint: '载入后切「解密明文」视图前先确认 EAPOL 握手列表出现。', group: 'mgmtExt' },
+  { id: 'eapol-decrypt', name: 'WPA2 四次握手与加密流量', desc: '完整 WPA2-SAE 外四次握手（msg1~msg4）+ CCMP 加密业务帧。口令 testpass123 / SSID DemoWiFi，可在解密面板输入口令验证端到端解密。', fileName: 'demo_eapol_decrypt.pcap', highlights: [], hint: '在「解密明文」视图输入口令 testpass123 后点击安装密钥，观察密文帧还原为 HTTP 明文。', group: 'eapolDecrypt' },
 ];
 
 /** 按场景 id 异步生成 pcap ArrayBuffer（首次调用触发对应场景组 chunk 的增量下载） */

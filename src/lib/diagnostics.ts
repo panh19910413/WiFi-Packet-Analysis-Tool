@@ -25,6 +25,7 @@ export function annotateTcp(frames: Ext[]): void {
     let c = conns.get(key);
     if (!c) { c = { nextSeq: new Map(), dupAck: new Map(), lastAct: f.tsMs, lastWin: new Map(), stallCnt: new Map(), finSeen: new Set(), pendingRetrans: new Set() }; conns.set(key, c); }
     // 流中断：同连接帧间隔 > 5s
+    const prevAct = c.lastAct;
     if (f.tsMs - c.lastAct > 5000 && c.nextSeq.size) f.status.push('timeout');
     c.lastAct = f.tsMs;
     const dirKey = `${f.srcIP}:${f.srcPort}`;
@@ -39,7 +40,10 @@ export function annotateTcp(frames: Ext[]): void {
     }
     const ipTotal = f.dissect?.fields.find((x) => x.name === 'IP 头长');
     void ipTotal;
-    const payloadLen = Math.max(0, f.capturedLen - 24 - 8 - 20 - 20); // 802.11+LLC/SNAP+IPv4+TCP（无选项时精确）
+    // L2 头长：按 subtype/地址数推断（QoS +2B，四地址再 +4B）；再加 LLC/SNAP 8 + IPv4 20 + TCP 20
+    const l2 = (f.fcType === 2 && (f.subtype ?? 0) >= 8 ? 26 : 24) + (f.addr4 ? 4 : 0);
+    const payloadLen = Math.max(0, f.capturedLen - l2 - 8 - 20 - 20);
+    if (payloadLen > 0 && tcpSeq === undefined) console.log('[diagnostics] frame', f.index, 'seqAck missing → nextSeq fallback', 'l2 =', l2, 'capturedLen =', f.capturedLen);
     if (payloadLen > 0 && tcpSeq !== undefined) {
       if (expected !== undefined) {
         if (tcpSeq < expected) {
@@ -85,8 +89,8 @@ export function annotateTcp(frames: Ext[]): void {
     }
     // Keepalive：纯 ACK 无载荷且距上次活动 45~75s 区间
     if (payloadLen === 0 && (f.tcpFlags & TCP_FLAG.ACK) && !(f.tcpFlags & (TCP_FLAG.FIN | TCP_FLAG.RST | TCP_FLAG.SYN))) {
-      const idle = f.tsMs - c.lastAct;
-      if (idle > 45000 && idle < 75000) f.status.push('keepalive');
+      const idle = f.tsMs - prevAct;
+      if (idle > 45000 && idle < 75000) { f.status.push('keepalive'); console.log('[diagnostics] keepalive hit frame', f.index, 'idle =', idle, 'ms'); }
     }
     // 四次挥手异常：FIN 后 2s 内未见对向 FIN/ACK 完成
     if (f.tcpFlags & TCP_FLAG.FIN) {
@@ -176,6 +180,31 @@ export function annotateAmsdu(frames: Ext[]): void {
       if (f.order && f.capturedLen > 2304 + 8 + 26) f.status.push('amsdu-anomaly');
     }
   }
+}
+
+/** 应用层补充标注：ICMP 不可达 / RADIUS Access-Reject（dissect 已解析字段，此处映射为异常状态） */
+export function annotateIcmpRadius(frames: Ext[]): void {
+  let hits = 0;
+  for (const f of frames) {
+    if (!f.dissect) continue;
+    const find = (name: string) => f.dissect!.fields.find((x) => x.name === name)?.value;
+    const type = find('类型'); // ICMP：'3 code X（不可达）'
+    if (type && /^3\s/.test(type)) { f.status.push('icmp-unreachable'); hits++; }
+    const code = find('Code'); // RADIUS：'3（Access-Reject） · Identifier N'
+    if (code && code.includes('Access-Reject')) { f.status.push('radius-reject'); hits++; }
+  }
+  console.log('[diagnostics] annotateIcmpRadius hits =', hits);
+}
+
+/** PS-Poll 超时：STA 发出 PS-Poll（subtype 6）后 1s 内 AP 无任何下行帧响应 */
+export function annotatePsPoll(frames: Ext[]): void {
+  let hits = 0;
+  for (const f of frames) {
+    if (f.fcType !== 0 || f.subtype !== 6 || !f.staMac || !f.apMac) continue;
+    const resp = frames.find((x) => x.index > f.index && x.dir === 'dl' && x.apMac === f.apMac && x.tsMs - f.tsMs <= 1000);
+    if (!resp) { f.status.push('ps-poll-timeout'); hits++; }
+  }
+  console.log('[diagnostics] annotatePsPoll hits =', hits);
 }
 
 /** 弱信号：RSSI < -70dBm */
@@ -290,6 +319,8 @@ export function detectAnomalies(frames: Ext[], flows: StaApFlow[], byIdx: Map<nu
     for (const f of frames) if (f.fcType === 2 && !f.dissect) ensureDissect(f, read);
   }
   annotateTcp(frames);
+  annotateIcmpRadius(frames);
+  annotatePsPoll(frames);
   annotateSlowResp(frames);
   annotateNoResponse(frames);
   annotateEapol(frames);
