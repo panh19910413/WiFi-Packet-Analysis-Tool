@@ -4,6 +4,9 @@ import type { PcapFrame, HandshakeRecord } from '@/types/pcap';
 /** 帧原始字节读取器：由调用方提供（source buffer + frame.offset/capturedLen） */
 export type FrameBytesReader = (frame: PcapFrame) => Uint8Array | null;
 
+/** 异步帧读取器（流式模式按需读盘） */
+export type AsyncFrameBytesReader = (frame: PcapFrame) => Promise<Uint8Array | null>;
+
 const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('').toUpperCase();
 
 // ---------- HMAC-SHA1 / SHA1（用于 PMKID = HMAC-SHA1(PMK=48zero... 实际用 PMK 未知时以全零密钥无法算真值；
@@ -182,6 +185,19 @@ function macToBytes(mac: string): Uint8Array {
   const out = new Uint8Array(6);
   mac.split(':').forEach((h, i) => (out[i] = parseInt(h, 16)));
   return out;
+}
+
+/** 流式模式主入口：帧字节按需读盘后走与 extractHandshakes 完全相同的判定逻辑 */
+export async function extractHandshakesAsync(frames: PcapFrame[], readBytes: AsyncFrameBytesReader): Promise<HandshakeRecord[]> {
+  const syncFrames: Array<{ frame: PcapFrame; bytes: Uint8Array }> = [];
+  for (const f of frames) {
+    if (!f.eapol || !f.staMac || !f.apMac) continue;
+    const bytes = await readBytes(f);
+    if (bytes) syncFrames.push({ frame: f, bytes });
+  }
+  console.log('[eapol-extract] async loaded eapol candidate frames', syncFrames.length);
+  const bytesByIdx = new Map<number, Uint8Array>(syncFrames.map((x) => [x.frame.index, x.bytes]));
+  return extractHandshakes(syncFrames.map((x) => x.frame), (f) => bytesByIdx.get(f.index) ?? null);
 }
 
 /** 从 pcapng/pcap 源 buffer 构建默认 reader */

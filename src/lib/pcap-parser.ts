@@ -137,7 +137,10 @@ interface FrameExt extends PcapFrame {
   _ngDataOff?: number;
 }
 
-function decodeFrame(data: Uint8Array, origLen: number, index: number, ts: number, linktype: number, truncated: boolean): FrameExt {
+export type { FrameExt };
+
+/** 单帧解码（供流式索引器复用）：data 为该帧链路层完整字节 */
+export function decodeFrame(data: Uint8Array, origLen: number, index: number, ts: number, linktype: number, truncated: boolean): FrameExt {
   const f: FrameExt = {
     index, offset: 0, capturedLen: data.length, originalLen: origLen,
     tsMs: Math.round(ts * 1000), linktype, status: [],

@@ -1,16 +1,29 @@
-// ============ pcap 文件拖拽上传区（含解析动画/错误提示/演示数据/demo 场景库）============
+// ============ pcap 文件拖拽上传区（含解析动画/错误提示/演示数据/demo 场景库/大文件流式打开）============
 import { useRef, useState } from 'react';
-import { AlertTriangle, BookOpenCheck, Download, FileSearch, HardDriveDownload, UploadCloud } from 'lucide-react';
+import { AlertTriangle, BookOpenCheck, Download, FileSearch, HardDriveDownload, UploadCloud, XCircle } from 'lucide-react';
 import { parseFile, loadDemo, downloadDemoPcap, loadDemoScenario, downloadDemoScenarioPcap, useAnalysis } from '@/lib/analysis-store';
+import { pickLargePcapFile, supportsStreaming, STREAM_THRESHOLD } from '@/lib/pcap-index';
+import { parseFileStreaming } from '@/lib/analysis-store';
 import { DemoLibraryPanel } from './DemoLibraryPanel';
 
 const ACCEPT_EXT = ['.pcap', '.pcapng', '.cap', '.dmp'];
+
+/** 字节数 → 可读大小 */
+function fmtBytes(n: number): string {
+  if (n >= 1099511627776) return (n / 1099511627776).toFixed(1) + ' TB';
+  if (n >= 1073741824) return (n / 1073741824).toFixed(1) + ' GB';
+  if (n >= 1048576) return (n / 1048576).toFixed(1) + ' MB';
+  return Math.round(n / 1024) + ' KB';
+}
 
 export function DropZone() {
   const { state, dispatch } = useAnalysis();
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragOver, setDragOver] = useState(false);
   const [showLib, setShowLib] = useState(false);
+  // 流式扫描进度（bytesRead/totalBytes），非空即处于扫描中
+  const [scan, setScan] = useState<{ name: string; bytesRead: number; totalBytes: number; frames: number } | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
 
   const handleFiles = (files: FileList | null) => {
     const file = files?.[0];
@@ -20,8 +33,51 @@ export function DropZone() {
       dispatch({ type: 'PARSE_ERROR', message: '请选择 .pcap / .pcapng 抓包文件' });
       return;
     }
+    // 超过阈值：整文件进内存必崩，自动改走流式句柄扫描
+    if (file.size > STREAM_THRESHOLD && supportsStreaming()) {
+      const ac = new AbortController();
+      abortRef.current = ac;
+      setScan({ name: file.name, bytesRead: 0, totalBytes: file.size, frames: 0 });
+      void parseFileStreaming({ getFile: async () => file }, file.name, file.size, dispatch, (p) => {
+        setScan({ name: file.name, ...p });
+      }, ac.signal).finally(() => { abortRef.current = null; setScan(null); });
+      return;
+    }
+    // 非 Chromium 无 FSA：大文件只能整内存载入，明确告知风险后仍尝试
+    if (file.size > STREAM_THRESHOLD) {
+      console.warn('[dropzone] large file without streaming support, falling back to in-memory parse', file.name, file.size);
+      dispatch({ type: 'PARSE_ERROR', message: `该浏览器不支持流式索引，${(file.size / 1073741824).toFixed(1)} GB 文件将尝试整载内存（可能失败），建议使用 Chrome/Edge` });
+    }
     void parseFile(file, dispatch);
   };
+
+  /** 大文件流式打开：句柄分块扫描建索引，原始数据常驻磁盘 */
+  const handleOpenBig = async () => {
+    try {
+      const picked = await pickLargePcapFile();
+      if (!picked) return; // 用户取消选择
+      console.log('[dropzone] streaming open', { name: picked.name, sizeGB: +(picked.size / 1073741824).toFixed(2) });
+      const ac = new AbortController();
+      abortRef.current = ac;
+      setScan({ name: picked.name, bytesRead: 0, totalBytes: picked.size, frames: 0 });
+      await parseFileStreaming(picked.handle, picked.name, picked.size, dispatch, (p) => {
+        setScan({ name: picked.name, ...p });
+      }, ac.signal);
+    } catch (e) {
+      dispatch({ type: 'PARSE_ERROR', message: e instanceof Error ? e.message : String(e) });
+    } finally {
+      abortRef.current = null;
+      setScan(null);
+    }
+  };
+
+  const cancelScan = () => {
+    console.log('[dropzone] scan cancelled by user');
+    abortRef.current?.abort();
+  };
+
+  const scanning = !!scan;
+  const pct = scan && scan.totalBytes ? Math.min(100, Math.round((scan.bytesRead / scan.totalBytes) * 100)) : 0;
 
   return (
     <div className="flex h-full min-h-0 flex-col items-center justify-center gap-6 bg-background px-6 py-10">
@@ -40,8 +96,8 @@ export function DropZone() {
         <div
           role="button"
           tabIndex={0}
-          onClick={() => !state.parsing && inputRef.current?.click()}
-          onKeyDown={(e) => e.key === 'Enter' && !state.parsing && inputRef.current?.click()}
+          onClick={() => !state.parsing && !scanning && inputRef.current?.click()}
+          onKeyDown={(e) => e.key === 'Enter' && !state.parsing && !scanning && inputRef.current?.click()}
           onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
           onDragLeave={() => setDragOver(false)}
           onDrop={(e) => { e.preventDefault(); setDragOver(false); handleFiles(e.dataTransfer.files); }}
@@ -50,7 +106,7 @@ export function DropZone() {
             dragOver
               ? 'border-primary bg-primary/10'
               : 'border-border bg-card/70 hover:border-primary/60 hover:bg-card',
-            state.parsing ? 'pointer-events-none' : '',
+            state.parsing || scanning ? 'pointer-events-none' : '',
           ].join(' ')}
         >
           <input
@@ -61,7 +117,7 @@ export function DropZone() {
             onChange={(e) => handleFiles(e.target.files)}
           />
           <div className="grid size-14 place-items-center rounded-md bg-primary/15 ring-1 ring-primary/40 transition-transform duration-200 group-hover:-translate-y-0.5">
-            {state.parsing ? (
+            {state.parsing || scanning ? (
               <FileSearch size={24} className="animate-pulse text-primary" />
             ) : (
               <UploadCloud size={24} className="text-primary" />
@@ -69,13 +125,34 @@ export function DropZone() {
           </div>
           <div>
             <p className="text-[15px] font-semibold text-foreground">
-              {state.parsing ? '正在解析抓包文件…' : '拖入或点击选择 pcap / pcapng 文件'}
+              {scanning ? '正在流式扫描大文件…' : state.parsing ? '正在解析抓包文件…' : '拖入或点击选择 pcap / pcapng 文件'}
             </p>
             <p className="mt-1 text-[12px] text-muted-foreground">
               支持经典 pcap、pcapng 与 Radiotap 链路层 · 全部在浏览器本地解析，原始数据不出本机
             </p>
           </div>
-          {state.parsing && (
+          {/* 流式扫描进度条 */}
+          {scanning && scan && (
+            <div className="w-full max-w-sm">
+              <div className="mb-1 flex items-center justify-between text-[11px] text-muted-foreground">
+                <span className="truncate pr-2">{scan.name}</span>
+                <span className="font-hex shrink-0">{fmtBytes(scan.bytesRead)} / {fmtBytes(scan.totalBytes)} · {scan.frames.toLocaleString()} 帧</span>
+              </div>
+              <div className="h-1.5 overflow-hidden rounded-full bg-secondary">
+                <div className="h-full rounded-full bg-primary transition-[width] duration-200" style={{ width: `${pct}%` }} />
+              </div>
+              <div className="mt-2 flex justify-center">
+                <button
+                  type="button"
+                  onClick={(e) => { e.stopPropagation(); cancelScan(); }}
+                  className="inline-flex items-center gap-1 rounded border border-border/60 px-3 py-1 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                >
+                  <XCircle size={12} /> 取消扫描
+                </button>
+              </div>
+            </div>
+          )}
+          {state.parsing && !scanning && (
             <div className="scanline relative h-1 w-64 overflow-hidden rounded-full bg-secondary" />
           )}
         </div>
@@ -93,6 +170,17 @@ export function DropZone() {
 
         {/* 演示数据入口 */}
         <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+          {supportsStreaming() && (
+            <button
+              type="button"
+              disabled={state.parsing || scanning}
+              onClick={handleOpenBig}
+              className="inline-flex items-center gap-2 rounded border border-primary/60 bg-primary/15 px-4 py-2 text-[12.5px] font-semibold text-primary transition-colors duration-200 hover:bg-primary/25 disabled:opacity-50"
+            >
+              <HardDriveDownload size={14} />
+              打开大文件（流式索引）
+            </button>
+          )}
           <button
             type="button"
             disabled={state.parsing}
@@ -122,6 +210,11 @@ export function DropZone() {
           </button>
           <span className="text-[11px] text-muted-foreground">暂无文件？先看示例效果</span>
         </div>
+        {supportsStreaming() && (
+          <p className="mt-2 text-center text-[11px] leading-relaxed text-muted-foreground/80">
+            超过 {fmtBytes(STREAM_THRESHOLD)} 的抓包建议用「打开大文件」：分块扫描建立帧索引，原始数据不占内存，查看/导出时按需读盘
+          </p>
+        )}
 
         {/* demo 场景库面板 */}
         {showLib && (
@@ -139,7 +232,7 @@ export function DropZone() {
         {[
           ['STA↔AP 流拆解', '按 MAC 对聚合上下行帧与字节'],
           ['异常点映射', '重传/零窗口/Deauth 定位到帧'],
-          ['上下文小 pcap', '一键导出异常前后帧窗口备份'],
+          ['数十 GB 流式载入', '分块索引 + 按需读盘，导出不占内存'],
         ].map(([t, d]) => (
           <div key={t} className="rounded border border-border/50 bg-card/50 px-3 py-2">
             <p className="font-semibold text-foreground/90">{t}</p>

@@ -1,8 +1,8 @@
-// ============ 批量导出：全部异常点上下文 → 小 pcap 打包 ZIP（流式分片，支持大 PCAP 全量遍历）============
+// ============ 批量导出：全部异常点上下文 → 小 pcap 打包 ZIP（流式分片，兼容内存/磁盘两种会话）============
 import { useMemo, useRef, useState } from 'react';
 import { Archive, CheckCircle2, Loader2, PackageOpen } from 'lucide-react';
-import { useAnalysis } from '@/lib/analysis-store';
-import { buildSubPcap, downloadBlob, ZipBuilder } from '@/lib/pcap-export';
+import { useAnalysis, buildContextPcap } from '@/lib/analysis-store';
+import { downloadBlob, ZipBuilder } from '@/lib/pcap-export';
 import { STATUS_GROUPS, type AnomalyPoint, type FrameStatus, type PcapFrame } from '@/types/pcap';
 
 type Phase = 'idle' | 'working' | 'done';
@@ -50,11 +50,15 @@ export function BatchExportBar() {
   if (!state.summary) return null;
 
   async function exportAll() {
-    if (!state.source || !state.summary) return;
+    if (!state.summary) return;
+    if (!state.source && !state.fileHandle) return;
     cancelRef.current = false;
     setPhase('working');
     setProgress({ done: 0, total: selected.length });
-    console.log('[batch-export] start', { total: selected.length, all: anomalies.length, linktype: state.summary.linktype });
+    console.log('[batch-export] start', {
+      total: selected.length, all: anomalies.length, linktype: state.summary.linktype,
+      mode: state.fileHandle ? 'streaming' : 'memory',
+    });
     try {
       const zb = new ZipBuilder();
       let i = 0;
@@ -65,7 +69,12 @@ export function BatchExportBar() {
           return;
         }
         const list = contextFrames(state.frames, a);
-        const blob = buildSubPcap(state.source, state.summary.linktype, list);
+        // 内存会话直接切片；流式会话按需读盘取连续区间后重建
+        const blob = await buildContextPcap(state, list);
+        if (!blob) {
+          console.warn('[batch-export] skip empty window', a.id);
+          continue;
+        }
         const name = `ctx_${a.id}_${flowLabel.get(a.flowId) ?? 'global'}_f${a.contextStart}-${a.contextEnd}.pcap`;
         await zb.add(name, blob);
         i++;
@@ -107,6 +116,7 @@ export function BatchExportBar() {
         ) : (
           <p className="text-[10.5px] leading-tight text-muted-foreground">
             共 {anomalies.length} 个异常点 · 已选 {selected.length} 个生成 ±{Math.max(1, windowHalf)} 帧窗口的小 pcap，打包 ZIP
+            {state.fileHandle ? '（流式模式：按需读盘）' : ''}
           </p>
         )}
       </div>

@@ -1,0 +1,51 @@
+[
+  {
+    "content": "核读 pcap-parser 剩余部分与全部字节消费点",
+    "id": "s1",
+    "status": "completed",
+    "skills": [],
+    "priority": "high"
+  },
+  {
+    "content": "新增 lib/pcap-index.ts：FileHandle 分块扫描 + 异步帧读取器",
+    "id": "s2",
+    "status": "completed",
+    "skills": [],
+    "priority": "high"
+  },
+  {
+    "content": "analysis-store 接入流式模式：parseBigFile + frameReaderAsync + 状态扩展",
+    "id": "s3",
+    "status": "completed",
+    "skills": [],
+    "priority": "high"
+  },
+  {
+    "content": "DropZone 大文件入口（showOpenFilePicker + 进度 + 降级）",
+    "id": "s4",
+    "status": "completed",
+    "skills": [],
+    "priority": "high"
+  },
+  {
+    "content": "消费点改异步：ContextInspector/BatchExportBar/eapol-extract/ccmp-run",
+    "id": "s5",
+    "status": "completed",
+    "skills": [],
+    "priority": "high"
+  },
+  {
+    "content": "Node 合成 ~3GB 多异常 pcap 到 outputs 供实测",
+    "id": "s6",
+    "status": "completed",
+    "skills": [],
+    "priority": "medium"
+  },
+  {
+    "content": "pnpm test + build 收敛，小文件回归截图验收",
+    "id": "s7",
+    "status": "completed",
+    "skills": [],
+    "priority": "high"
+  }
+]

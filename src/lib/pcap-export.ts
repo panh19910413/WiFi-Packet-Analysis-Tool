@@ -7,6 +7,19 @@ export function buildSubPcap(
   linktype: number,
   frames: PcapFrame[],
 ): Blob {
+  return buildSubPcapFromSegments(source, linktype, frames, 0);
+}
+
+/**
+ * 分段版构建器：frames 的 offset 为绝对文件偏移，base 为本段数据在 source 中的起始绝对偏移。
+ * 流式模式下调用方先 readRawRange 读出连续区间，再以 base=区间起点传入。
+ */
+export function buildSubPcapFromSegments(
+  source: ArrayBuffer,
+  linktype: number,
+  frames: PcapFrame[],
+  base = 0,
+): Blob {
   const src = new DataView(source);
   const u8 = new Uint8Array(source);
   // 估算总大小
@@ -23,9 +36,9 @@ export function buildSubPcap(
   for (const f of frames) {
     const isNg = (f as unknown as { _ngDataOff?: number })._ngDataOff !== undefined;
     if (isNg) {
-      // pcapng EPB：直接拷贝原块（含块尾），保留链路层信息
+      // pcapng EPB：直接拷贝原块（含块尾）；段内偏移 = 绝对偏移 − base
       const blkLen = (f as unknown as { _ngBlockLen: number })._ngBlockLen;
-      out.set(u8.subarray(f.offset, f.offset + blkLen), p);
+      out.set(u8.subarray(f.offset - base, f.offset - base + blkLen), p);
       p += blkLen;
     } else {
       const sec = Math.floor(f.tsMs / 1000);
@@ -33,7 +46,8 @@ export function buildSubPcap(
       dv.setUint32(p, sec, true); dv.setUint32(p + 4, usec, true);
       dv.setUint32(p + 8, f.capturedLen, true); dv.setUint32(p + 12, f.originalLen, true);
       p += 16;
-      out.set(u8.subarray(f.offset + 16, f.offset + 16 + f.capturedLen), p);
+      const rel = f.offset - base + 16;
+      out.set(u8.subarray(rel, rel + f.capturedLen), p);
       p += f.capturedLen;
     }
   }

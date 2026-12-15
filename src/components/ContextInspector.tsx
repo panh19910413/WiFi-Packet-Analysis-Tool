@@ -1,11 +1,11 @@
-// ============ 异常点上下文检查器：结论卡 + 帧窗口 + 协议树 + 小 pcap 导出 ============
-import { useMemo, useState } from 'react';
+// ============ 异常点上下文检查器：结论卡 + 帧窗口 + 协议树 + 小 pcap 导出（支持流式按需读盘）============
+import { useEffect, useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, Download, FileSearch, PackageOpen, TreeDeciduous, TriangleAlert } from 'lucide-react';
 import { toast } from 'sonner';
-import { useAnalysis, anomalyById, frameReader } from '@/lib/analysis-store';
-import { buildSubPcap, downloadBlob } from '@/lib/pcap-export';
+import { useAnalysis, anomalyById, frameReader, frameReaderAsync, buildContextPcap } from '@/lib/analysis-store';
+import { downloadBlob } from '@/lib/pcap-export';
 import { ensureDissect } from '@/lib/dissect';
-import { FRAME_STATUS_META, type FrameStatus, type PcapFrame } from '@/types/pcap';
+import { FRAME_STATUS_META, type FrameStatus, type PcapFrame, type DissectInfo } from '@/types/pcap';
 
 const SEV_META = {
   critical: { label: '严重', cls: 'bg-red-500/15 text-red-400 ring-red-500/40' },
@@ -48,13 +48,40 @@ export function ContextInspector() {
   // 否则「未选择 → 已选择」切换时 hook 数量变化触发 Rendered more hooks 崩溃
   const centerFrame = anomaly ? state.byIdx.get(anomaly.frameIndex) : undefined;
   const [treeOpen, setTreeOpen] = useState(false); // 协议树默认收起，点击标题栏再展开
-  const dissect = useMemo(() => {
-    if (!centerFrame) return null;
+  const [asyncDissect, setAsyncDissect] = useState<DissectInfo | null>(null);
+  const streaming = !!state.fileHandle && !state.source;
+
+  // 内存模式：同步懒解码（沿用缓存的 dissect 结果）
+  const syncDissect = useMemo(() => {
+    if (!centerFrame || streaming) return null;
     const d = ensureDissect(centerFrame, frameReader(state.source));
-    // 修复验证日志：选中异常点后协议树应无条件完成懒解码（不再触发 hooks 顺序崩溃）
     console.info('[ContextInspector] dissect ok', { anomalyId: anomaly?.id, frameIndex: centerFrame.index, layers: d?.layers.length ?? 0, fields: d?.fields.length ?? 0 });
     return d;
-  }, [centerFrame, state.source]);
+  }, [centerFrame, state.source, streaming, anomaly?.id]);
+
+  // 流式模式：帧字节按需读盘后懒解码；优先复用扫描阶段已缓存的 dissect
+  useEffect(() => {
+    if (!streaming || !centerFrame) { setAsyncDissect(null); return; }
+    let cancelled = false;
+    const reader = frameReaderAsync(state);
+    if (!reader) { setAsyncDissect(null); return; }
+    void (async () => {
+      try {
+        const bytes = await reader(centerFrame);
+        if (cancelled) return;
+        if (!bytes) { console.warn('[ContextInspector] stream read failed for frame', centerFrame.index); setAsyncDissect(null); return; }
+        const d = centerFrame.dissect ?? ensureDissect(centerFrame, () => bytes);
+        console.info('[ContextInspector] stream dissect ok', { anomalyId: anomaly?.id, frameIndex: centerFrame.index, layers: d?.layers.length ?? 0 });
+        if (!cancelled) setAsyncDissect(d ?? null);
+      } catch (e) {
+        console.error('[ContextInspector] stream dissect failed', e);
+        if (!cancelled) setAsyncDissect(null);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [streaming, centerFrame, state, anomaly?.id]);
+
+  const dissect = streaming ? asyncDissect : syncDissect;
 
   if (!state.summary) return null;
 
@@ -76,18 +103,22 @@ export function ContextInspector() {
   const meta = FRAME_STATUS_META[anomaly.type as FrameStatus] ?? FRAME_STATUS_META['retransmit'];
 
   const handleExport = () => {
-    if (!state.source || !ctxFrames.length) return;
+    if ((!state.source && !state.fileHandle) || !ctxFrames.length) return;
     setExporting(true);
-    try {
-      const blob = buildSubPcap(state.source, state.summary!.linktype, ctxFrames);
-      const name = `ctx_${anomaly.id}_frame${anomaly.frameIndex}_${fmtTime(anomaly.tsMs).replace(/[:.]/g, '-')}.pcap`;
-      downloadBlob(blob, name);
-      toast.success(`已导出上下文窗口（${ctxFrames.length} 帧）`, { description: name });
-    } catch (e) {
-      toast.error('导出失败', { description: e instanceof Error ? e.message : String(e) });
-    } finally {
-      setExporting(false);
-    }
+    void (async () => {
+      try {
+        // 流式会话经 buildContextPcap 按需读盘；内存会话内部直接切片，行为不变
+        const blob = await buildContextPcap(state, ctxFrames);
+        if (!blob) throw new Error('无可导出的帧数据');
+        const name = `ctx_${anomaly.id}_frame${anomaly.frameIndex}_${fmtTime(anomaly.tsMs).replace(/[:.]/g, '-')}.pcap`;
+        downloadBlob(blob, name);
+        toast.success(`已导出上下文窗口（${ctxFrames.length} 帧）`, { description: name });
+      } catch (e) {
+        toast.error('导出失败', { description: e instanceof Error ? e.message : String(e) });
+      } finally {
+        setExporting(false);
+      }
+    })();
   };
 
   return (
