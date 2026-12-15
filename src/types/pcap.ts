@@ -24,6 +24,7 @@ export interface PcapFrame {
   ssid?: string;            // Beacon 提取的 SSID
   signalDbmHint?: number;   // radiotap dBM_AntSignal
   channel?: number;         // radiotap/dsss 推导信道
+  band?: '2.4G' | '5G' | '6G'; // 工作频段（由中心频点推导）
   moreFrags?: boolean;      // M 标志：分片未结束 → 重传风险
   retry?: boolean;          // 802.11 retry 位
   order?: boolean;
@@ -254,6 +255,8 @@ export interface ApUtilization {
   apMac: string;
   ssid?: string;
   channel?: number;
+  /** AP 主导工作频段（由中心频点推导） */
+  band?: '2.4G' | '5G' | '6G';
   /** 空口占用率估算 %：所有帧 airtime 之和 / 捕获时长 */
   airtimeUtilPct: number;
   /** 重试占比 %：retry 位置位帧 / 总帧 */

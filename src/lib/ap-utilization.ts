@@ -1,6 +1,16 @@
 // ============ AP 空口资源利用率分析器 ============
 // 基于帧时序 / 802.11 retry 位 / 管理帧开销 / STA 分布，估算每个 AP 的信道占用与负载评级。
 import type { PcapFrame, ApUtilization } from '@/types/pcap';
+import { freqToBand } from './pcap-parser';
+
+/** 帧 → 工作频段（优先已解析字段，回退按信道号换算） */
+function freqToBandOf(f: PcapFrame): '2.4G' | '5G' | '6G' | undefined {
+  if (f.channelFreqMHz) return freqToBand(f.channelFreqMHz);
+  if (!f.channel) return undefined;
+  if (f.channel === 14 || (f.channel >= 1 && f.channel <= 13)) return '2.4G';
+  if (f.channel >= 34 && f.channel <= 233) return '5G';
+  return undefined;
+}
 
 /** 粗略估算单帧空口占用时间（ms）：按 802.11n 混合速率模型 */
 function frameAirtimeMs(f: PcapFrame): number {
@@ -93,6 +103,15 @@ export function analyzeApUtilization(frames: PcapFrame[], apFilter?: Set<string>
     // 主导信道
     let channel: number | undefined; let best = 0;
     for (const [ch, n] of a.channels) if (n > best) { best = n; channel = ch; }
+    // 主导频段（按帧数投票）
+    const bandVotes = new Map<'2.4G' | '5G' | '6G', number>();
+    for (const f of frames) {
+      if (!f.apMac || f.apMac !== ap) continue;
+      const bd = f.band ?? freqToBandOf(f);
+      if (bd) bandVotes.set(bd, (bandVotes.get(bd) ?? 0) + 1);
+    }
+    let band: '2.4G' | '5G' | '6G' | undefined; let bb = 0;
+    for (const [b, n] of bandVotes) if (n > bb) { bb = n; band = b; }
     // 同信道其他 BSSID
     const co = channel !== undefined ? Math.max(0, (chanBss.get(channel)?.size ?? 1) - 1) : 0;
     // 趋势线（最多 40 点，归一化到 %）
@@ -108,6 +127,7 @@ export function analyzeApUtilization(frames: PcapFrame[], apFilter?: Set<string>
       apMac: ap,
       ssid: [...a.ssids][0],
       channel,
+      band,
       airtimeUtilPct: Math.round(util * 10) / 10,
       retryPct: Math.round(retryPct * 10) / 10,
       fairnessIndex: Math.round(fairness * 1000) / 1000,

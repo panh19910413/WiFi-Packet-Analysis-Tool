@@ -1,0 +1,453 @@
+# WebSearch 完整正文
+# query: malware-traffic-analysis.net wireless wifi pcap sample capture
+# index: 3
+
+jay
+
+# Analyze Network Traffic with Wireshark
+
+Hunt through a real malware PCAP to identify an infected host and trace C2 traffic.
+
+DIFFICULTY
+
+Beginner
+
+TIME
+
+50 min
+
+REFRESHED
+
+21st Aug '26
+
+COST
+
+Free
+
+OS
+
+macOS
+
+### 30 Second Summary
+
+Every device on a network leaves a trail of data packets behind it. When malware infects a machine, that trail becomes the evidence a security analyst uses to figure out what happened.
+
+In this project, you will step into the role of a SOC analyst investigating a real malware infection. Using Wireshark, you will analyze a packet capture to identify the infected host, trace command-and-control traffic, and write a professional incident report.
+
+### What You'll Build
+
+Picture opening your GitHub repository and showing someone a polished incident report where you traced real malware traffic from a raw packet capture to the exact infected machine, the attacker's server, and a table of every indicator of compromise.
+
+By the end of this project, you'll have:
+
+An analysis of a real malicious
+PCAP file where you use Wireshark display filters to slice through thousands of packets and identify exactly which machine on a network is infected.
+
+A traced
+C2 (command-and-control) path from the infected host to the attacker's server, with a timeline mapping when the attack started and stopped.
+
+A professional incident report with victim details, an
+IOC table, and actionable recommendations, pushed to GitHub as a portfolio piece that proves you can investigate real threats.
+
+An optional Secret Mission to push your skills further.
+
+💡 Are there any prerequisites?
+
+This project includes setup instructions for all required tools. No prior cybersecurity experience is needed.
+
+👀 Step #0
+
+### Before We Start
+
+Before any hands-on work begins, take a moment to commit to what you are building and why it matters. Grounding yourself in the mission now makes every filter and finding purposeful once the real packets start flying.
+
+#### ✍️ What are we doing in this project?
+
+🔧 Step #1
+
+### Set Up Your Analysis Environment
+
+Your investigation starts here. Before you can hunt through packets, you need three things in place: a working copy of Wireshark, the actual malware traffic capture to analyze, and a repository to publish your findings.
+
+In this step, you'll verify your Wireshark installation, download a real malicious PCAP file from malware-traffic-analysis.net, and set up a GitHub repository for your incident report.
+
+#### In this step, get ready to:
+
+Verify Wireshark opens and shows a version number.
+
+Download and extract the malicious PCAP file.
+
+Create a GitHub repository and link it to a local project folder.
+
+#### ✍️ What are we doing in this step?
+
+#### Verify Wireshark is working
+
+Wireshark is the industry-standard packet analyzer you'll use to slice through the PCAP file. Let's confirm it launches before going any further.
+
+Press Cmd+Space (macOS) or the Windows key (Windows) to open your search bar.
+
+Type
+Wireshark and press Enter to open it.
+
+Wireshark should launch and show a welcome screen listing your network interfaces.
+
+Click Help in the menu bar, then click About Wireshark.
+
+Note the version number in the dialog. You should see
+4.6.x or 4.4.x (any recent stable version works for this project).
+
+Close the About dialog. Leave Wireshark open.
+
+Wireshark is ready to go. You'll use it to open the PCAP file in the next step.
+
+Download the stable release from the official Wireshark download page.
+
+Run the Windows x64 installer. The installer includes Npcap, which is required for live packet capture.
+
+Accept the default options and complete the installation.
+
+Search for
+Wireshark again and open it. You should now see the welcome screen.
+
+#### Download and extract the malicious PCAP
+
+The PCAP file you'll investigate comes from malware-traffic-analysis.net, a well-known resource for real-world traffic analysis exercises. The file is distributed as a password-protected ZIP to prevent accidental execution.
+
+Open your browser and navigate to the exercise page:
+
+bash
+https://malware-traffic-analysis.net/2026/02/28/index.html
+
+Click the download link for
+2026-02-28-traffic-analysis-exercise.pcap.zip (5.2 MB). Save it to your Downloads folder.
+
+💡 Why is the ZIP password-protected?
+
+The archive contains real malware traffic. Password-protecting it prevents antivirus software from automatically quarantining or deleting the file before you can analyze it.
+
+You need the password to extract the ZIP. The site publishes its password scheme on its About page.
+
+Open the About page in your browser:
+
+bash
+https://www.malware-traffic-analysis.net/about.html
+
+Look for the section that describes the password for ZIP archives. Note it down. You'll need it in a moment.
+
+To extract the password-protected ZIP, you need 7-Zip. Let's check if it's installed.
+
+Press the Windows key to open your search bar.
+
+Type
+7-Zip and look for 7-Zip File Manager in the search results.
+
+7-Zip is installed. You're ready to extract the PCAP.
+
+Download the free installer from https://7-zip.org.
+
+Click the
+.exe download link for 64-bit Windows x64.
+
+Run the installer and accept the defaults.
+
+Search for
+7-Zip again. You should now see 7-Zip File Manager in the results.
+
+Now extract the PCAP file from the downloaded ZIP.
+
+Open File Explorer and navigate to your Downloads folder.
+
+Right-click
+2026-02-28-traffic-analysis-exercise.pcap.zip.
+
+Select 7-Zip, then click Extract Here.
+
+When prompted, enter the password you found on the About page.
+
+You should now see
+2026-02-28-traffic-analysis-exercise.pcap in your Downloads folder.
+
+🙋♀️ Don't see the extracted file?
+
+Double-check the password. The malware-traffic-analysis.net About page shows the exact password to use.
+
+Make sure you selected Extract Here, not Open archive. Opening the archive only previews the contents without extracting.
+
+If your antivirus quarantined the file, add an exception for your Downloads folder and re-extract.
+
+Still stuck? Help me extract the password-protected PCAP ZIP with 7-Zip
+
+#### 📸 Take a screenshot of your Downloads folder showing the extracted PCAP file.
+
+Hover to paste, click to upload or drag and drop
+
+PNG or JPG (max. 10MB)
+
+#### Create the project folder and GitHub repository
+
+You need a dedicated folder to hold your analysis files and a GitHub repository to publish your finished incident report as a portfolio piece.
+
+Open Git Bash by pressing the Windows key, typing
+Git Bash, and pressing Enter.
+
+Create the project folder and move into it by running these commands:
+
+bash
+mkdir -p ~/Projects/wireshark-netsupport-rat
+cd ~/Projects/wireshark-netsupport-rat
+
+Move the extracted PCAP file into the project folder by running:
+
+bash
+mv ~/Downloads/2026-02-28-traffic-analysis-exercise.pcap .
+
+Confirm the file is in the right place by running:
+
+bash
+ls
+You should see
+
+🙋♀️ Don't see the PCAP file after running ls?
+
+Check that the file name matches exactly. The
+mv command is case-sensitive.
+If the file downloaded to a different location, adjust the source path. Run
+ls ~/Downloads/*.pcap to check if it's there.
+Still stuck? Help me move my PCAP file into the project folder using Git Bash
+
+Now create the remote repository on GitHub where you'll publish your findings.
+
+Open your browser and go to https://github.com/new.
+
+In the Repository name field, type
+wireshark-netsupport-rat.
+
+Set the visibility to Public.
+
+Do not check Add a README file. Leave all initialization options unchecked.
+
+Click Create repository.
+
+GitHub shows a quick setup page for your new empty repository. Keep this page open.
+
+Switch back to Git Bash. Initialize a local
+Git repository by running:
+
+bash
+git init
+
+Link your local repository to the GitHub remote by running:
+
+bash
+git remote add origin https://github.com/Jaybee124/wireshark-netsupport-rat.git
+Before you move on, what do you expect to see when you check which remotes are configured?
+
+Verify the remote is set correctly by running:
+
+bash
+git remote -v
+You should see two lines, both pointing to
+
+🙋♀️ Not seeing the remote URL?
+
+Make sure you ran
+git init before git remote add origin. Without git init, there is no repository to add a remote to.
+Confirm you are inside the
+wireshark-netsupport-rat folder by running pwd.
+Still stuck? Help me link my local Git repo to my GitHub remote
+
+#### ✍️ What three things did you set up in this step, and why does each one matter for the investigation?
+
+Your analysis environment is ready. You have Wireshark open, the malicious PCAP sitting in your project folder, and a GitHub repository waiting for your findings. Next up, you'll crack open the PCAP and see what thousands of packets of real malware traffic actually look like.
+
+🔍 Step #2
+
+### Explore the PCAP and Hit the Wall
+
+Your analysis environment is ready and the PCAP file is sitting in your project folder. Now it is time to load it into Wireshark and see what real malware traffic looks like.
+
+Every SOC analyst faces the same challenge when they first pull a packet capture from a flagged alert. Thousands of packets fill the screen with no clear signal pointing to the infected machine.
+
+#### In this step, get ready to:
+
+Open the PCAP file in Wireshark and see raw network traffic.
+
+Review the scenario context from the SIEM alert.
+
+#### ✍️ What are we doing in this step?
+
+#### Open the PCAP in Wireshark
+
+The PCAP file contains a full recording of network traffic captured during the infection. Loading it in Wireshark displays every packet that crossed the wire.
+
+Switch back to Wireshark.
+
+Click File in the menu bar.
+
+Click Open.
+
+Navigate to your project folder at
+C:\Users\YourName\Projects\wireshark-netsupport-rat.
+
+Select
+2026-02-28-traffic-analysis-exercise.pcap and click Open.
+
+The packet list pane fills with rows of network traffic. Look at the status bar at the very bottom of the Wireshark window to see the total packet count.
+
+🙋♀️ Not seeing any packets?
+
+Make sure you selected the
+.pcap file, not the .zip file. The ZIP must be extracted first using 7-Zip with the password from the site's About page.
+If the file appears corrupted, delete it and re-download from the exercise page, then extract again.
+
+Wireshark won't load my PCAP file
+
+Scroll through the packet list pane.
+
+💡 What am I looking at?
+
+Each row in the packet list is one network packet captured on the wire. The columns show the packet number, timestamp, source IP, destination IP, protocol, and a summary of the packet contents.
+
+You will see a mix of protocols:
+DNS queries, TCP handshakes, HTTP requests, and TLS encrypted connections. Traffic flows between many different IP addresses.
+You will notice traffic from multiple internal IPs in the
+
+You cannot. DNS queries, TCP handshakes, HTTP requests, and TLS connections all blend together with no signal pointing to one compromised machine.
+
+#### 📸 Take a screenshot of Wireshark showing the loaded PCAP with the packet count visible in the status bar.
+
+Hover to paste, click to upload or drag and drop
+
+PNG or JPG (max. 10MB)
+
+#### Review the scenario context
+
+Before diving deeper, you need to know what triggered this investigation. A SIEM (Security Information and Event Management) system flagged suspicious traffic. Here is what the alert tells you.
+
+The alert identified NetSupport Manager
+RAT (Remote Access Trojan) command-and-control traffic from an external IP: 45.131.214[.]85 over TCP port 443.
+
+The
+C2 (Command and Control) activity started on 2026-02-28 at 19:55 UTC.
+
+The LAN segment is
+10.2.28[.]0/24 with the domain easyas123[.]tech.
+
+The
+Active Directory domain controller is at 10.2.28[.]2 (EASYAS123-DC).
+
+The LAN gateway is at
+10.2.28[.]1.
+
+💡 What is a SIEM?
+
+A SIEM collects logs and alerts from across a network. It correlates events and flags suspicious patterns so analysts do not have to watch every packet manually.
+
+In this scenario, the SIEM did the heavy lifting of noticing the malware signature. Your job is to dig into the raw traffic and confirm the details.
+
+Your task is to find five pieces of information about the infected Windows client: its IP address, MAC address, hostname, Windows user account name, and the user's full name.
+
+Look back at the raw packet list in Wireshark. Can you answer any of those five questions from what you see right now?
+
+You cannot. Staring at thousands of unfiltered packets gives you no efficient way to extract any of those details. This is the exact problem that display filters solve.
+
+#### ✍️ What five details about the infected host are you trying to find, and why can you not find them from the raw packet list?
+
+You have seen the wall. Thousands of packets, zero answers. In the next step, you will learn the display filters that cut through the noise and reveal the infected host in seconds.
+
+✨ Step #3
+
+### Identify the Infected Host with Display Filters
+
+You have seen the raw traffic. Thousands of packets from multiple hosts, and no way to tell which machine is infected just by scrolling.
+
+Wireshark display filters solve that problem. Each filter narrows the packet list down to a single protocol, letting you extract one piece of victim information at a time. In this step, you will use four filters to identify the infected host's IP address, MAC address, hostname, user account name, and full name.
+
+#### In this step, get ready to:
+
+Find the infected host's IP and MAC address using
+
+DHCP
+ traffic.
+Confirm the hostname using
+
+NBNS
+ traffic.
+Extract the user account name and full name using
+
+Kerberos
+ and 
+LDAP
+.
+
+#### ✍️ What are we doing in this step?
+
+#### Find the infected host's IP and MAC address using DHCP traffic
+
+Every device on a network needs an IP address. DHCP is the protocol that assigns them. When a host requests an IP from the DHCP server, that conversation gets captured in the PCAP. Those packets contain the client's MAC address and the IP it was assigned.
+
+In the Wireshark display filter bar at the top of the window, click inside the text field.
+
+Type
+dhcp and press Enter. The filter bar turns green when the filter is valid.
+
+The packet list now shows only DHCP packets. The thousands of packets you saw before are hidden, not deleted.
+
+💡 What is a display filter?
+
+A display filter hides packets that do not match your criteria. The underlying capture file stays untouched. You are just changing which packets are visible in the list. To remove a filter later, click the X button next to the filter bar or delete the text and press Enter.
+
+Look at the Info column in the packet list. Find a packet that says DHCP Request or DHCP ACK from a host in the 10.2.28.0/24 range.
+
+Skip any packets from 10.2.28.1 (the gateway) or 10.2.28.2 (the domain controller). You are looking for a client machine.
+
+Click on a DHCP packet from a client to select it.
+
+The middle section of the Wireshark window is the packet details pane. It shows the selected packet's protocol layers in a collapsible tree.
+
+In the packet details pane, click the arrow next to Ethernet II to expand it.
+
+Note the source MAC address displayed here. Write it down.
+
+Expand the Dynamic Host Configuration Protocol section in the same pane.
+
+Find and expand Option: (50) Requested IP Address. This shows the IP address the client was assigned. Write it down.
+
+Find and expand Option: (12) Host Name. This shows the hostname the client reported. Write it down as a bonus confirmation for the next substep.
+
+💡 Why does DHCP reveal so much?
+
+When a Windows client joins a network, it broadcasts a DHCP Request asking for an IP address. That broadcast includes the client's hardware MAC address in the Ethernet frame and often includes the client's hostname as an option. The DHCP server's ACK confirms the assigned IP.
+
+For a SOC analyst, DHCP traffic is the fastest way to map an IP address to a physical device on the network.
+
+You should now have three pieces of information written down: the infected client's IP address, its MAC address, and a preliminary hostname from the DHCP Host Name option.
+
+🙋♀️ Not seeing DHCP packets?
+
+Make sure the filter bar says exactly
+dhcp in lowercase, and that you pressed Enter to apply it. If the bar background is red, the filter has a typo.
+If you see DHCP packets but none from a client in the 10.2.28.0/24 range, scroll through the full list. The packet you need may not be the first one displayed.
+
+Help me find the DHCP packets that reveal the infected host's IP and MAC address.
+
+#### Confirm the hostname using NBNS traffic
+
+You spotted a hostname in the DHCP option, but NBNS provides a second confirmation. Windows machines regularly broadcast their hostnames over NBNS, so filtering for it gives you independent verification.
+
+Click inside the display filter bar and clear the current filter.
+
+Type
+nbns and press Enter.
+
+Look at the Info column. NBNS packets display the hostname being broadcast.
+
+Find packets from the IP address you identified in the previous substep. The hostname in the Info column should match what you saw in the DHCP Host Name option.
+
+Write down the confirmed hostname.
+
+💡 What is NBNS?
+
+NBNS stands for NetBIOS Name Service. It is how older Windows machines announce their hostnames on the local network. Even modern Windows systems use it. For SOC analysts, it is a reliable second source for mapping an IP to a hostname.
+

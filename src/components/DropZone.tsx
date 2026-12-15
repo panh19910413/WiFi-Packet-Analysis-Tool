@@ -1,7 +1,8 @@
-// ============ pcap 文件拖拽上传区（含解析动画/错误提示/演示数据）============
+// ============ pcap 文件拖拽上传区（含解析动画/错误提示/演示数据/demo 场景库）============
 import { useRef, useState } from 'react';
-import { AlertTriangle, Download, FileSearch, HardDriveDownload, UploadCloud } from 'lucide-react';
-import { parseFile, loadDemo, downloadDemoPcap, useAnalysis } from '@/lib/analysis-store';
+import { AlertTriangle, BookOpenCheck, Download, FileSearch, HardDriveDownload, UploadCloud } from 'lucide-react';
+import { parseFile, loadDemo, downloadDemoPcap, loadDemoScenario, downloadDemoScenarioPcap, useAnalysis } from '@/lib/analysis-store';
+import { DemoLibraryPanel } from './DemoLibraryPanel';
 
 const ACCEPT_EXT = ['.pcap', '.pcapng', '.cap', '.dmp'];
 
@@ -9,6 +10,7 @@ export function DropZone() {
   const { state, dispatch } = useAnalysis();
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragOver, setDragOver] = useState(false);
+  const [showLib, setShowLib] = useState(false);
 
   const handleFiles = (files: FileList | null) => {
     const file = files?.[0];
@@ -102,6 +104,16 @@ export function DropZone() {
           </button>
           <button
             type="button"
+            onClick={() => setShowLib((v) => !v)}
+            className={`inline-flex items-center gap-2 rounded border px-4 py-2 text-[12.5px] font-medium transition-colors duration-200 disabled:opacity-50 ${
+              showLib ? 'border-primary/60 bg-primary/15 text-primary' : 'border-border bg-card text-muted-foreground hover:border-primary/50 hover:text-foreground'
+            }`}
+          >
+            <BookOpenCheck size={14} className="text-primary" />
+            测试数据库（典型异常场景）
+          </button>
+          <button
+            type="button"
             onClick={downloadDemoPcap}
             className="inline-flex items-center gap-2 rounded border border-border/70 bg-card px-4 py-2 text-[12.5px] font-medium text-muted-foreground transition-colors duration-200 hover:border-primary/50 hover:text-foreground"
           >
@@ -110,6 +122,16 @@ export function DropZone() {
           </button>
           <span className="text-[11px] text-muted-foreground">暂无文件？先看示例效果</span>
         </div>
+
+        {/* demo 场景库面板 */}
+        {showLib && (
+          <div className="mt-5 w-full">
+            <DemoLibraryPanel
+              onPick={(id) => loadDemoScenario(id, dispatch)}
+              onDownload={downloadDemoScenarioPcap}
+            />
+          </div>
+        )}
       </div>
 
       {/* 底部能力说明 */}

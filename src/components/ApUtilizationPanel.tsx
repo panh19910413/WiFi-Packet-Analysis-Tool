@@ -83,6 +83,20 @@ function UtilCard({ u, active, onClick }: { u: ApUtilization; active: boolean; o
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10.5px] text-muted-foreground">
         <span className="font-hex">信道 {u.channel ?? '?'}</span>
+        {u.band && (
+          <span
+            className={`rounded px-1 py-px font-mono text-[9.5px] font-bold ring-1 ${
+              u.band === '6G'
+                ? 'bg-violet-500/15 text-violet-300 ring-violet-500/40'
+                : u.band === '5G'
+                  ? 'bg-sky-500/15 text-sky-300 ring-sky-500/40'
+                  : 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/40'
+            }`}
+            title={`工作频段 ${u.band}`}
+          >
+            {u.band}
+          </span>
+        )}
         <span className="inline-flex items-center gap-1"><SignalHigh size={11} />在线 STA {u.assocStas}</span>
         <span className="font-hex">吞吐 {(u.throughputKbps / 1000).toFixed(2)} Mbps</span>
         <span className={u.coChannelBssids > 3 ? 'text-amber-400' : ''}>同频 BSS {u.coChannelBssids}</span>

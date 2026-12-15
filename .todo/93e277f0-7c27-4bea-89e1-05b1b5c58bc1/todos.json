@@ -1,53 +1,30 @@
 [
   {
-    "content": "契约扩展：DissectInfo/新异常类型",
-    "id": "b1",
-    "priority": "high",
-    "skills": [
-      "react-design"
-    ],
-    "status": "completed"
-  },
-  {
-    "content": "解析器增强：Radiotap全字段+Beacon IE+认证关联+LLD",
-    "id": "b2",
+    "content": "demo-library.ts 典型异常场景合成器",
+    "id": "d1",
     "priority": "high",
     "skills": [],
     "status": "completed"
   },
   {
-    "content": "dissect.ts 协议解码器（HTTP/DHCP/DNS/TLS/RADIUS/MQTT等）",
-    "id": "b3",
+    "content": "store新增loadDemoScenario+DemoLibraryPanel组件",
+    "id": "d2",
     "priority": "high",
     "skills": [],
-    "status": "completed"
+    "status": "in_progress"
   },
   {
-    "content": "diagnostics 异常检测扩容至40+类",
-    "id": "b4",
+    "content": "DropZone接入库入口+index装配",
+    "id": "d3",
     "priority": "high",
     "skills": [],
-    "status": "completed"
-  },
-  {
-    "content": "store接入dissect+批量快照导出适配",
-    "id": "b5",
-    "priority": "high",
-    "skills": [],
-    "status": "completed"
-  },
-  {
-    "content": "UI：帧详情dissect树展示+装配",
-    "id": "b6",
-    "priority": "medium",
-    "skills": [],
-    "status": "completed"
+    "status": "pending"
   },
   {
     "content": "构建验证与视觉验收",
-    "id": "b7",
+    "id": "d4",
     "priority": "medium",
     "skills": [],
-    "status": "completed"
+    "status": "pending"
   }
 ]

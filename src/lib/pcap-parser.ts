@@ -16,6 +16,25 @@ export function getFrameBytes(source: ArrayBuffer, f: PcapFrame): Uint8Array | n
 
 const ip4 = (b: Uint8Array, o: number) => `${b[o]}.${b[o + 1]}.${b[o + 2]}.${b[o + 3]}`;
 
+/** 中心频点(MHz) → 工作频段 */
+export function freqToBand(mhz: number): '2.4G' | '5G' | '6G' | undefined {
+  if (mhz >= 2400 && mhz <= 2500) return '2.4G';
+  if (mhz >= 4910 && mhz <= 5885) return '5G';
+  if (mhz >= 5950 && mhz <= 7125) return '6G'; // WiFi 6E/7 6GHz
+  return undefined;
+}
+
+/** 信道号 → 中心频点(MHz) */
+export function freqOfChannel(ch: number, f?: PcapFrame): number | undefined {
+  if (f?.channelFreqMHz) return f.channelFreqMHz;
+  if (ch === 14) return 2484;
+  if (ch >= 1 && ch <= 13) return 2407 + ch * 5;
+  if (ch >= 34 && ch <= 64) return 5000 + ch * 5;
+  if (ch >= 100 && ch <= 233) return 5000 + ch * 5;
+  if (ch >= 1 && ch <= 233) return 5950 + (ch - 1) * 5; // 6GHz UNII-5..8
+  return undefined;
+}
+
 /** 频点(MHz) → 802.11 信道号 */
 export function channelToFreq(mhz: number): number {
   if (mhz === 2484) return 14;
@@ -158,12 +177,16 @@ function decodeFrame(data: Uint8Array, origLen: number, index: number, ts: numbe
       }
       void ext;
       if (f.channel && f.channel >= 5000) f.channelFreqMHz = f.channel, f.channel = channelToFreq(f.channel);
+      if (f.channelFreqMHz) f.band = freqToBand(f.channelFreqMHz);
+      else if (f.channel) { const fq = freqOfChannel(f.channel, f); if (fq) { f.channelFreqMHz = fq; f.band = freqToBand(fq); } }
       if (itLen >= 8 && itLen <= data.length) { payload = data.subarray(itLen); lt = 0; }
     }
   }
 
-  if (lt === 0 || lt === 105) {
-    parse80211(f, payload);
+      if (lt === 0 || lt === 105) {
+        // 无 Radiotap：按信道号回退推导中心频点与频段
+        if (!f.channelFreqMHz && f.channel) { const fq = freqOfChannel(f.channel); if (fq) { f.channelFreqMHz = fq; f.band = freqToBand(fq); } }
+        parse80211(f, payload);
   } else if (lt === 1) {
     parseEthernet(f, payload);
   } else if (lt === 147) {

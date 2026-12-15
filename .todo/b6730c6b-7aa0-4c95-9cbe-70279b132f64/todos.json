@@ -1,0 +1,65 @@
+[
+  {
+    "content": "demo-library.ts 典型异常场景合成器",
+    "id": "d1",
+    "priority": "high",
+    "skills": [],
+    "status": "completed"
+  },
+  {
+    "content": "store新增loadDemoScenario+DemoLibraryPanel组件",
+    "id": "d2",
+    "priority": "high",
+    "skills": [],
+    "status": "completed"
+  },
+  {
+    "content": "DropZone接入库入口+index装配",
+    "id": "d3",
+    "priority": "high",
+    "skills": [],
+    "status": "completed"
+  },
+  {
+    "content": "排查现有频段/信道处理逻辑(2.4G/5G)",
+    "id": "b1",
+    "priority": "high",
+    "skills": [],
+    "status": "completed"
+  },
+  {
+    "content": "pcap-parser Radiotap/channelToFreq 支持6GHz频点换算",
+    "id": "b2",
+    "priority": "high",
+    "skills": [],
+    "status": "completed"
+  },
+  {
+    "content": "diagnostics/ap-utilization 增加6GHz频段识别与统计",
+    "id": "b3",
+    "priority": "high",
+    "skills": [],
+    "status": "completed"
+  },
+  {
+    "content": "ApUtilizationPanel/AnomalyTable 展示频段",
+    "id": "b6",
+    "priority": "high",
+    "skills": [],
+    "status": "completed"
+  },
+  {
+    "content": "demo-library 新增6GHz典型异常场景(WiFi6E/7)",
+    "id": "b4",
+    "priority": "high",
+    "skills": [],
+    "status": "completed"
+  },
+  {
+    "content": "构建验证与视觉验收",
+    "id": "b5",
+    "priority": "medium",
+    "skills": [],
+    "status": "completed"
+  }
+]

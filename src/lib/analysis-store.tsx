@@ -3,6 +3,7 @@ import { createContext, useContext, useMemo, useReducer, type ReactNode } from '
 import type { AnalysisSummary, PcapFrame, AnomalyPoint, DecryptionState, HandshakeRecord, KeyInput, ApUtilization } from '@/types/pcap';
 import { analyzePcap, parsePcap, getFrameBytes } from './pcap-parser';
 import { buildSamplePcap } from './sample-data';
+import { DEMO_SCENARIOS, buildDemoPcap } from './demo-library';
 import { extractHandshakes, makeFrameReader } from './eapol-extract';
 import { derivePmk, derivePtk, verifyEapolMic, computePmkid, hexToBytes, bytesToHex, macToBytes } from './wpa-crypto';
 import { cacheTemporalKey, ccmpDecryptFrames, clearTkCache } from './ccmp-run';
@@ -191,6 +192,30 @@ export function downloadDemoPcap(): void {
   import('./pcap-export').then(({ downloadBlob }) => {
     const buf = buildSamplePcap();
     downloadBlob(new Blob([buf], { type: 'application/vnd.tcpdump.pcap' }), 'packetscope_demo_office_5g.pcap');
+  });
+}
+
+/** 载入指定典型异常场景 demo pcap 并进入分析 */
+export function loadDemoScenario(id: string, dispatch: (a: Action) => void): void {
+  const sc = DEMO_SCENARIOS.find((s) => s.id === id);
+  if (!sc) return;
+  dispatch({ type: 'PARSE_START' });
+  try {
+    const buf = sc.build();
+    const summary = analyzePcap(buf, sc.fileName, buf.byteLength);
+    const frames = parsePcap(buf).frames as PcapFrame[];
+    dispatch({ type: 'PARSE_DONE', summary, frames, source: buf });
+  } catch (e) {
+    dispatch({ type: 'PARSE_ERROR', message: e instanceof Error ? e.message : String(e) });
+  }
+}
+
+/** 下载指定典型异常场景的 pcap 文件 */
+export function downloadDemoScenarioPcap(id: string): void {
+  const sc = DEMO_SCENARIOS.find((s) => s.id === id);
+  if (!sc) return;
+  import('./pcap-export').then(({ downloadBlob }) => {
+    downloadBlob(new Blob([sc.build()], { type: 'application/vnd.tcpdump.pcap' }), sc.fileName);
   });
 }
 

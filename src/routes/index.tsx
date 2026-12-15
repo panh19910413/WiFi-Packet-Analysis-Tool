@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import { createFileRoute } from '@tanstack/react-router';
 import { Activity, GaugeCircle, KeyRound, RadioTower, ShieldAlert, UploadCloud, Waves } from 'lucide-react';
-import { AnalysisProvider, useAnalysis, loadDemo } from '@/lib/analysis-store';
+import { AnalysisProvider, useAnalysis, loadDemo, loadDemoScenario } from '@/lib/analysis-store';
 import { DropZone } from '@/components/DropZone';
 import { FlowList } from '@/components/FlowList';
 import { AnomalyTable } from '@/components/AnomalyTable';
@@ -12,7 +12,7 @@ import { KeyPanel } from '@/components/KeyPanel';
 import { ApUtilizationPanel } from '@/components/ApUtilizationPanel';
 import { DecryptedViewer } from '@/components/DecryptedViewer';
 
-const autoDemo = typeof window!=='undefined' && new URLSearchParams(window.location.search).get('autoDemo')==='1';
+const autoDemo = typeof window!=='undefined' && new URLSearchParams(window.location.search).get('autoDemo')==='1' || new URLSearchParams(window.location.search).get('demo')!==null;
 
 export const Route = createFileRoute('/')({ component: Workbench });
 
@@ -54,7 +54,8 @@ function WorkbenchInner() {
 
   // 验收辅助：?autoDemo=1 时自动载入演示抓包
   useEffect(() => {
-    if (autoDemo) loadDemo(dispatch);
+    const dm = new URLSearchParams(window.location.search).get('demo');
+    if (dm) loadDemoScenario(dm, dispatch); else if (autoDemo) loadDemo(dispatch);
   }, [dispatch]);
 
   return (
