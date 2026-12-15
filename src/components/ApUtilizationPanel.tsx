@@ -1,0 +1,150 @@
+// ============ AP 信道资源利用率分析面板 ============
+import { useMemo, useState } from 'react';
+import { GaugeCircle, RadioTower, SignalHigh, TriangleAlert } from 'lucide-react';
+import type { ApUtilization } from '@/types/pcap';
+import { useAnalysis } from '@/lib/analysis-store';
+import { GRADE_META } from '@/lib/ap-utilization';
+
+const MAC_SHORT = (m: string) => m.split(':').slice(-3).join(':');
+
+/** 迷你趋势图：500ms 桶 airtime 利用率折线 */
+function Sparkline({ data, color }: { data: Array<[number, number]>; color: string }) {
+  const path = useMemo(() => {
+    if (data.length < 2) return '';
+    const xs = data.map((d) => d[0]);
+    const minX = Math.min(...xs);
+    const maxX = Math.max(...xs);
+    const span = maxX - minX || 1;
+    const W = 260;
+    const H = 44;
+    return data
+      .map(([t, v], i) => {
+        const x = ((t - minX) / span) * W;
+        const y = H - (Math.min(100, Math.max(0, v)) / 100) * (H - 4) - 2;
+        return `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`;
+      })
+      .join(' ');
+  }, [data]);
+  if (!path) return null;
+  return (
+    <svg viewBox="0 0 260 44" className="h-11 w-full" preserveAspectRatio="none">
+      {[25, 50, 75].map((g) => (
+        <line key={g} x1={0} x2={260} y1={(44 * g) / 100} y2={(44 * g) / 100} stroke="currentColor" strokeWidth={0.5} className="text-border/50" />
+      ))}
+      <path d={`${path} L260,44 L0,44 Z`} fill={color} opacity={0.12} />
+      <path d={path} fill="none" stroke={color} strokeWidth={1.4} strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function Meter({ label, value, unit, tone }: { label: string; value: number; unit: string; tone: string }) {
+  const pct = Math.min(100, Math.max(0, value));
+  return (
+    <div>
+      <div className="flex items-baseline justify-between text-[10.5px]">
+        <span className="text-muted-foreground">{label}</span>
+        <span className={`font-hex font-semibold ${tone}`}>
+          {value.toFixed(1)}
+          <span className="ml-0.5 text-[9px] text-muted-foreground">{unit}</span>
+        </span>
+      </div>
+      <div className="mt-1 h-1 overflow-hidden rounded-full bg-secondary/70">
+        <div className="h-full rounded-full transition-all duration-500" style={{ width: `${pct}%`, background: tone.includes('red') ? '#f87171' : tone.includes('amber') ? '#fbbf24' : tone.includes('emerald') ? '#34d399' : '#38bdf8' }} />
+      </div>
+    </div>
+  );
+}
+
+function UtilCard({ u, active, onClick }: { u: ApUtilization; active: boolean; onClick: () => void }) {
+  const meta = GRADE_META[u.grade];
+  return (
+    <button
+      onClick={onClick}
+      className={`w-full rounded-lg border p-3 text-left transition-all duration-200 ${
+        active ? 'border-primary/60 bg-primary/[0.07] shadow-[0_0_0_1px_rgba(56,189,248,0.25)]' : 'border-border/60 bg-card/50 hover:border-border hover:bg-card'
+      }`}
+    >
+      <div className="flex items-center gap-2">
+        <RadioTower size={13} className="shrink-0 text-muted-foreground" />
+        <span className="truncate text-[12.5px] font-semibold">{u.ssid || <span className="italic text-muted-foreground">隐藏 SSID</span>}</span>
+        <span className="font-hex text-[10.5px] text-muted-foreground">{u.apMac}</span>
+        <span
+          className="ml-auto shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold ring-1"
+          style={{ color: meta.color, borderColor: meta.color, background: `${meta.color}1a`, boxShadow: `inset 0 0 0 1px ${meta.color}40` }}
+        >
+          {meta.label}
+        </span>
+      </div>
+      <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-2">
+        <Meter label="信道占用 Airtime" value={u.airtimeUtilPct} unit="%" tone={u.airtimeUtilPct > 70 ? 'text-red-400' : u.airtimeUtilPct > 40 ? 'text-amber-400' : 'text-emerald-400'} />
+        <Meter label="重传占比 Retry" value={u.retryPct} unit="%" tone={u.retryPct > 25 ? 'text-red-400' : u.retryPct > 12 ? 'text-amber-400' : 'text-sky-400'} />
+        <Meter label="管理帧开销" value={u.mgmtOverheadPct} unit="%" tone="text-sky-400" />
+        <Meter label="公平性指数 Jain" value={u.fairnessIndex * 100} unit="" tone={u.fairnessIndex < 0.5 ? 'text-red-400' : u.fairnessIndex < 0.75 ? 'text-amber-400' : 'text-emerald-400'} />
+      </div>
+      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10.5px] text-muted-foreground">
+        <span className="font-hex">信道 {u.channel ?? '?'}</span>
+        <span className="inline-flex items-center gap-1"><SignalHigh size={11} />在线 STA {u.assocStas}</span>
+        <span className="font-hex">吞吐 {(u.throughputKbps / 1000).toFixed(2)} Mbps</span>
+        <span className={u.coChannelBssids > 3 ? 'text-amber-400' : ''}>同频 BSS {u.coChannelBssids}</span>
+      </div>
+      {active && (
+        <div className="mt-2">
+          <div className="mb-1 flex items-center justify-between text-[10px] text-muted-foreground">
+            <span>Airtime 时间线（每 500ms）</span>
+            <span>峰值 {Math.max(0, ...u.timeline.map((t) => t[1])).toFixed(0)}%</span>
+          </div>
+          <Sparkline data={u.timeline} color={meta.color} />
+          <p className="mt-1.5 rounded bg-secondary/50 px-2 py-1.5 text-[10.5px] leading-relaxed text-muted-foreground">
+            <TriangleAlert size={10} className="mr-1 inline-block align-[-1px]" />
+            {meta.advice}
+          </p>
+        </div>
+      )}
+    </button>
+  );
+}
+
+export function ApUtilizationPanel() {
+  const { state } = useAnalysis();
+  const list = state.utilization;
+  const [sel, setSel] = useState<string | null>(null);
+
+  const sorted = useMemo(() => [...list].sort((a, b) => b.airtimeUtilPct - a.airtimeUtilPct), [list]);
+  const worst = sorted[0];
+
+  if (!sorted.length) {
+    return (
+      <div className="grid flex-1 place-items-center p-6 text-center">
+        <div>
+          <GaugeCircle size={26} className="mx-auto mb-2 text-muted-foreground/60" />
+          <p className="text-[12.5px] text-muted-foreground">当前抓包中未识别到 AP（Beacon / 数据帧缺少 BSSID 信息）</p>
+          <p className="mt-1 text-[11px] text-muted-foreground/70">导入含 Beacon 或 ToDS/FromDS 数据帧的 802.11 抓包后即可评估信道资源占用。</p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="thin-scroll min-h-0 flex-1 overflow-y-auto p-3">
+      <div className="mb-2.5 flex items-center gap-2 rounded-md border border-border/60 bg-card/40 px-3 py-2 text-[11px] text-muted-foreground">
+        <GaugeCircle size={13} className="text-primary" />
+        基于帧空口时长模型估算：共监测 <span className="font-hex text-foreground">{sorted.length}</span> 个 BSS
+        {worst && (
+          <>
+            ，压力最大 <span className="font-hex text-foreground">{MAC_SHORT(worst.apMac)}</span>
+            <span className="font-hex" style={{ color: GRADE_META[worst.grade].color }}>
+              {' '}
+              {worst.airtimeUtilPct.toFixed(1)}%
+            </span>
+          </>
+        )}
+        <span className="ml-auto hidden md:inline">点击卡片展开时间线与优化建议</span>
+      </div>
+      <div className="flex flex-col gap-2">
+        {sorted.map((u) => (
+          <UtilCard key={u.apMac} u={u} active={sel === u.apMac} onClick={() => setSel(sel === u.apMac ? null : u.apMac)} />
+        ))}
+      </div>
+    </div>
+  );
+}

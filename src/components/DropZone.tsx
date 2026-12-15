@@ -1,7 +1,7 @@
 // ============ pcap 文件拖拽上传区（含解析动画/错误提示/演示数据）============
 import { useRef, useState } from 'react';
-import { AlertTriangle, FileSearch, HardDriveDownload, UploadCloud } from 'lucide-react';
-import { parseFile, loadDemo, useAnalysis } from '@/lib/analysis-store';
+import { AlertTriangle, Download, FileSearch, HardDriveDownload, UploadCloud } from 'lucide-react';
+import { parseFile, loadDemo, downloadDemoPcap, useAnalysis } from '@/lib/analysis-store';
 
 const ACCEPT_EXT = ['.pcap', '.pcapng', '.cap', '.dmp'];
 
@@ -90,7 +90,7 @@ export function DropZone() {
         )}
 
         {/* 演示数据入口 */}
-        <div className="mt-6 flex items-center justify-center gap-3">
+        <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
           <button
             type="button"
             disabled={state.parsing}
@@ -99,6 +99,14 @@ export function DropZone() {
           >
             <HardDriveDownload size={14} className="text-primary" />
             载入演示抓包（办公室 5G 环境）
+          </button>
+          <button
+            type="button"
+            onClick={downloadDemoPcap}
+            className="inline-flex items-center gap-2 rounded border border-border/70 bg-card px-4 py-2 text-[12.5px] font-medium text-muted-foreground transition-colors duration-200 hover:border-primary/50 hover:text-foreground"
+          >
+            <Download size={14} className="text-primary" />
+            下载典型测试 pcap
           </button>
           <span className="text-[11px] text-muted-foreground">暂无文件？先看示例效果</span>
         </div>

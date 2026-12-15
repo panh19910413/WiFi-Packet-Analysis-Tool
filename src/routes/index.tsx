@@ -1,12 +1,16 @@
 // ============ pcap 分析工作台首页装配 ============
+import { useState } from 'react';
 import { createFileRoute } from '@tanstack/react-router';
-import { Activity, RadioTower, ShieldAlert, UploadCloud, Waves } from 'lucide-react';
+import { Activity, GaugeCircle, KeyRound, RadioTower, ShieldAlert, UploadCloud, Waves } from 'lucide-react';
 import { AnalysisProvider, useAnalysis } from '@/lib/analysis-store';
 import { DropZone } from '@/components/DropZone';
 import { FlowList } from '@/components/FlowList';
 import { AnomalyTable } from '@/components/AnomalyTable';
 import { ContextInspector } from '@/components/ContextInspector';
 import { BatchExportBar } from '@/components/BatchExportBar';
+import { KeyPanel } from '@/components/KeyPanel';
+import { ApUtilizationPanel } from '@/components/ApUtilizationPanel';
+import { DecryptedViewer } from '@/components/DecryptedViewer';
 
 export const Route = createFileRoute('/')({ component: Workbench });
 
@@ -30,6 +34,8 @@ function StatChip({ Icon, label, value, tone }: { Icon: typeof Activity; label: 
   );
 }
 
+type CenterView = 'anomaly' | 'utilization' | 'decrypted';
+
 function Workbench() {
   return (
     <AnalysisProvider>
@@ -40,7 +46,9 @@ function Workbench() {
 
 function WorkbenchInner() {
   const { state } = useAnalysis();
+  const [view, setView] = useState<CenterView>('anomaly');
   const s = state.summary;
+  const dec = state.decryption;
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-background text-foreground">
@@ -54,7 +62,7 @@ function WorkbenchInner() {
             <h1 className="text-[13px] font-bold leading-tight tracking-wide">
               PACKET<span className="text-primary">SCOPE</span>
             </h1>
-            <p className="text-[10px] leading-tight text-muted-foreground">Wi-Fi STA↔AP 流分析工作台 · 本地解析</p>
+            <p className="text-[10px] leading-tight text-muted-foreground">Wi-Fi STA↔AP 流分析工作台 · 本地解析与解密</p>
           </div>
         </div>
         {s && (
@@ -68,6 +76,14 @@ function WorkbenchInner() {
               value={String(s.anomalies.length)}
               tone={s.anomalies.length ? 'text-red-400' : 'text-emerald-400'}
             />
+            {dec.encryptedTotal > 0 && (
+              <StatChip
+                Icon={KeyRound}
+                label="解密"
+                value={`${dec.decryptedCount}/${dec.encryptedTotal}`}
+                tone={dec.installed.length ? 'text-emerald-400' : 'text-amber-400'}
+              />
+            )}
           </div>
         )}
         {!s && (
@@ -83,12 +99,44 @@ function WorkbenchInner() {
           <DropZone />
         ) : (
           <div className="grid h-full min-h-0 grid-cols-1 gap-px overflow-y-auto bg-border/40 xl:grid-cols-[300px_minmax(0,1fr)_420px] xl:overflow-hidden">
-            <section className="min-h-0 bg-background xl:overflow-hidden">
-              <FlowList />
-            </section>
+            {/* 左列：流列表 + 密钥面板 */}
             <section className="flex min-h-0 flex-col bg-background xl:overflow-hidden">
-              <AnomalyTable />
-              <BatchExportBar />
+              <div className="min-h-0 flex-1">
+                <FlowList />
+              </div>
+              <div className="shrink-0 border-t border-border/60">
+                <KeyPanel />
+              </div>
+            </section>
+            {/* 中列：异常表 / 资源利用率 双视图 */}
+            <section className="flex min-h-0 flex-col bg-background xl:overflow-hidden">
+              <div className="flex shrink-0 items-center gap-1 border-b border-border/60 bg-card/40 px-3 py-1.5">
+                {([
+                    ['anomaly', '异常事件', ShieldAlert],
+                    ['utilization', 'AP 资源利用率', GaugeCircle],
+                    ['decrypted', '解密明文', KeyRound],
+                  ] as const).map(([k, label, Icon]) => (
+                  <button
+                    key={k}
+                    onClick={() => setView(k)}
+                    className={`flex items-center gap-1.5 rounded px-2.5 py-1 text-[11.5px] font-medium transition-colors duration-150 ${
+                      view === k ? 'bg-primary/15 text-primary ring-1 ring-primary/40' : 'text-muted-foreground hover:bg-secondary hover:text-foreground'
+                    }`}
+                  >
+                    <Icon size={13} /> {label}
+                  </button>
+                ))}
+              </div>
+              {view === 'anomaly' ? (
+                <>
+                  <AnomalyTable />
+                  <BatchExportBar />
+                </>
+              ) : view === 'utilization' ? (
+                <ApUtilizationPanel />
+              ) : (
+                <DecryptedViewer />
+              )}
             </section>
             <section className="min-h-0 bg-background xl:overflow-hidden">
               <ContextInspector />

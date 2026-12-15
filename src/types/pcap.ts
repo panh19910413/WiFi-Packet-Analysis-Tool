@@ -23,6 +23,7 @@ export interface PcapFrame {
   apMac?: string;           // 数据帧归属 AP
   ssid?: string;            // Beacon 提取的 SSID
   signalDbmHint?: number;   // radiotap dBM_AntSignal
+  channel?: number;         // radiotap/dsss 推导信道
   moreFrags?: boolean;      // M 标志：分片未结束 → 重传风险
   retry?: boolean;          // 802.11 retry 位
   order?: boolean;
@@ -40,6 +41,16 @@ export interface PcapFrame {
   dnsName?: string;
   icmpType?: number;
   serviceHint?: string;     // 可读服务名，如 "TCP · HTTPS"
+  /** EAPOL / 加密状态 */
+  eapol?: boolean;          // 是 EAPOL 帧
+  eapolKeyMsg?: number;     // 4-way handshake 第几副（1-4，启发式）
+  encrypted?: boolean;      // Protected Frames bit 置位
+  keyId?: number;           // TKIP/CCMP key index
+  /** 解密结果 */
+  decrypted?: boolean;      // 已成功 CCMP 解密
+  decSummary?: string;      // 解密后摘要，如 "ARP · who-has 192.168.1.1"
+  decHex?: string;          // 解密后前 ~128 字节 hex dump
+  decAscii?: string;        // 可打印 ASCII 预览
   /** 状态 */
   status: FrameStatus[];    // 异常标签
 }
@@ -92,6 +103,7 @@ export interface StaApFlow {
   healthScore: number;      // 0-100
   dominantService?: string;
   signalAvgDbm?: number;    // 由 radiotap 估算的平均信号
+  decryptedFrames?: number; // 成功解密的帧数
 }
 
 /** 异常点（可点击展开上下文） */
@@ -124,3 +136,66 @@ export interface AnalysisSummary {
 
 /** 上下文窗口导出任务状态 */
 export type ExportState = 'idle' | 'pending' | 'done' | 'error';
+
+// ==================== WPA2 解密相关契约 ====================
+
+/** 一次 EAPOL 四次握手的完整记录 */
+export interface HandshakeRecord {
+  id: string;
+  apMac: string;
+  staMac: string;
+  msg1Frame?: number;   // ANonce 所在帧
+  msg2Frame?: number;   // SNonce + MIC 所在帧
+  msg3Frame?: number;   // GTK+IGTK 所在帧
+  msg4Frame?: number;
+  anonce?: string;      // hex
+  snonce?: string;      // hex
+  mic?: string;         // hex（msg2 携带）
+  keyData?: string;     // msg3 的 Key Data（含加密 GTK）
+  pmkid?: string;       // 由 msg1+msg2 计算的 PMKID（hex），可用于离线口令校验
+  complete: boolean;    // 是否抓到完整握手
+}
+
+/** 用户提供的密钥来源 */
+export interface KeyInput {
+  kind: 'passphrase' | 'pmk';
+  ssid?: string;        // passphrase 时必填
+  value: string;        // passphrase 明文 或 32字节 PMK hex
+}
+
+/** 解密会话状态 */
+export interface DecryptionState {
+  handshakes: HandshakeRecord[];
+  keys: KeyInput[];
+  /** staMac|apMac → 已安装 PTK/GTK 说明 */
+  installed: Array<{ staMac: string; apMac: string; via: 'passphrase' | 'pmk'; micOk: boolean }>;
+  decryptedCount: number;
+  encryptedTotal: number;
+  lastError?: string;
+}
+
+// ==================== AP 资源利用率契约 ====================
+
+export interface ApUtilization {
+  apMac: string;
+  ssid?: string;
+  channel?: number;
+  /** 空口占用率估算 %：所有帧 airtime 之和 / 捕获时长 */
+  airtimeUtilPct: number;
+  /** 重试占比 %：retry 位置位帧 / 总帧 */
+  retryPct: number;
+  /** 每 STA 公平性指数（Jain's fairness over 帧数） */
+  fairnessIndex: number;
+  /** 关联 STA 数 */
+  assocStas: number;
+  /** 管理帧开销占比 %（Beacon/Probe/Deauth 等） */
+  mgmtOverheadPct: number;
+  /** 吞吐 kbps */
+  throughputKbps: number;
+  /** 干扰源：同信道其他 BSSID 数量 */
+  coChannelBssids: number;
+  /** 综合评级 */
+  grade: 'excellent' | 'good' | 'busy' | 'congested';
+  /** 时序采样：用于迷你趋势图，[t, util%] */
+  timeline: Array<[number, number]>;
+}

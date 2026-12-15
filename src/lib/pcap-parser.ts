@@ -5,6 +5,15 @@ import { detectAnomalies } from './diagnostics';
 const MAC = (b: Uint8Array, o: number) =>
   Array.from(b.slice(o, o + 6), (x) => x.toString(16).padStart(2, '0')).join(':').toUpperCase();
 
+/** 读取某帧的原始字节（跳过 pcap record header；pcapng EPB 直接定位数据区） */
+export function getFrameBytes(source: ArrayBuffer, f: PcapFrame): Uint8Array | null {
+  const u8 = new Uint8Array(source);
+  const ngOff = (f as unknown as { _ngDataOff?: number })._ngDataOff;
+  const start = ngOff !== undefined ? ngOff : f.offset + 16;
+  if (start + f.capturedLen > u8.length) return null;
+  return u8.subarray(start, start + f.capturedLen);
+}
+
 const ip4 = (b: Uint8Array, o: number) => `${b[o]}.${b[o + 1]}.${b[o + 2]}.${b[o + 3]}`;
 
 function readU16(dv: DataView, off: number, le: boolean) { return dv.getUint16(off, le); }
@@ -117,6 +126,8 @@ function decodeFrame(data: Uint8Array, origLen: number, index: number, ts: numbe
       let dbm: number | undefined;
       if (rates & (1 << 5) && p + 2 <= data.length) { dbm = data[p + 1]; p += (p % 2) ? 1 : 0; p += 2; } // dBM antenna
       if (dbm !== undefined && dbm !== 0) f.signalDbmHint = dbm;
+      // FH 跳频字段携带 channel（bit 0）
+      if (rates & (1 << 0) && p + 2 <= data.length) f.channel = data[p + 1];
       if (itLen >= 8 && itLen <= data.length) { payload = data.subarray(itLen); lt = 0; }
     }
   }
@@ -142,6 +153,7 @@ function parse80211(f: FrameExt, d: Uint8Array) {
   f.retry = !!(fc & 0x0800);
   f.moreFrags = !!(fc & 0x0008);
   f.powerSave = !!(fc & 0x0040);
+  f.encrypted = !!(fc & 0x4000); // Protected Frames bit
   if (f.retry && type === 2) f.status.push('retry-bit');
   const toDS = !!(fc & 0x0100), fromDS = !!(fc & 0x0200);
   f.addr1 = MAC(d, 4); f.addr2 = MAC(d, 10); f.addr3 = MAC(d, 16);
@@ -155,7 +167,7 @@ function parse80211(f: FrameExt, d: Uint8Array) {
     f.serviceHint = subtype === 12 ? '802.11 Deauthenticate' : '802.11 Disassociate';
   }
   if (type === 0 && subtype === 8) {
-    // Beacon：提取 SSID
+    // Beacon：提取 SSID + DS Parameter Set(channel)
     if (d.length > hdr + 12) {
       const elems = d.subarray(hdr + 12);
       let p = 0;
@@ -163,8 +175,9 @@ function parse80211(f: FrameExt, d: Uint8Array) {
         const id = elems[p], len = elems[p + 1];
         if (id === 0 && len > 0 && p + 2 + len <= elems.length) {
           f.ssid = new TextDecoder().decode(elems.subarray(p + 2, p + 2 + len));
-          break;
         }
+        if (id === 3 && len >= 1) f.channel = elems[p + 2]; // DS set
+        if (id === 0 && len > 0) break;
         p += 2 + len;
       }
     }
@@ -174,6 +187,7 @@ function parse80211(f: FrameExt, d: Uint8Array) {
     // LLC/SNAP: 8 字节
     if (d.length >= hdr + 8 && d[hdr + 6] === 0xaa && d[hdr + 7] === 0xaa) {
       const et = (d[hdr + 8] << 8) | d[hdr + 9];
+      if (et === 0x888e) f.eapol = true;
       parseL3(f, d.subarray(hdr + 14), et);
     }
   }
