@@ -266,11 +266,14 @@ function parse80211(f: FrameExt, d: Uint8Array) {
     f.serviceHint = '802.11 Beacon';
   }
   if (type === 2) {
-    // LLC/SNAP: 8 字节
-    if (d.length >= hdr + 8 && d[hdr + 6] === 0xaa && d[hdr + 7] === 0xaa) {
-      const et = (d[hdr + 8] << 8) | d[hdr + 9];
-      if (et === 0x888e) f.eapol = true;
-      parseL3(f, d.subarray(hdr + 14), et);
+    // LLC/SNAP: aa aa 03 + OUI(3B)=0 + EtherType(2B)，共 8 字节；L3 从 hdr+8 开始
+    if (d.length >= hdr + 8 && d[hdr] === 0xaa && d[hdr + 1] === 0xaa && d[hdr + 2] === 0x03) {
+      const oui = (d[hdr + 3] << 16) | (d[hdr + 4] << 8) | d[hdr + 5];
+      if (oui === 0) {
+        const et = (d[hdr + 6] << 8) | d[hdr + 7];
+        if (et === 0x888e) f.eapol = true;
+        parseL3(f, d.subarray(hdr + 8), et);
+      }
     }
   }
 }
@@ -417,13 +420,13 @@ export function analyzePcap(buf: ArrayBuffer, fileName: string, fileSize: number
     });
   }
   flows.sort((a, b) => b.frames.length - a.frames.length);
-  const anomalies = detectAnomalies(frames, flows, byIdx);
+  const anomalies = detectAnomalies(frames, flows, byIdx, buf);
   return {
     fileName, fileSize, linktype,
     captureStart: frames[0]?.tsMs ?? 0,
     captureEnd: frames[frames.length - 1]?.tsMs ?? 0,
     totalFrames: frames.length, parsedFrames: frames.length,
-    flows, anomalies, warnings,
+    frames, flows, anomalies, warnings,
   };
 }
 

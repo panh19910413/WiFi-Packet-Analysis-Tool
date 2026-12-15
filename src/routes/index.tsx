@@ -48,7 +48,10 @@ function Workbench() {
 
 function WorkbenchInner() {
   const { state, dispatch } = useAnalysis();
-  const [view, setView] = useState<CenterView>('anomaly');
+  const [view, setView] = useState<CenterView>(() => {
+    const v = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('view') : null;
+    return v === 'utilization' || v === 'decrypted' ? v : 'anomaly';
+  });
   const s = state.summary;
   const dec = state.decryption;
 

@@ -39,7 +39,7 @@ function buildFrame(o: DemoFrameInput): Uint8Array {
     o.mgmtBody?.forEach((b, i) => (d[24 + i] = b));
     return d;
   }
-  const pl = typeof o.payload === 'number' ? new Uint8Array(Math.max(0, o.payload)) : o.payload ?? new Uint8Array(40);
+  const pl = o.payload !== undefined ? (typeof o.payload === 'number' ? new Uint8Array(Math.max(0, o.payload)) : o.payload) : new Uint8Array(40);
   const l4 = o.udp ? 8 : 20;
   const d = new Uint8Array(24 + 8 + 20 + l4 + pl.length);
   d[0] = 0x08; d[1] = (o.dir === 'ul' ? 0x01 : 0x02) | (o.retry ? 0x08 : 0) | (o.order ? 0x80 : 0);
@@ -292,7 +292,7 @@ export const DEMO_SCENARIOS: DemoScenario[] = [
         });
         if (i % 7 === 5) {
           for (let k = 0; k < 4; k++) {
-            fr.push({ dt: 0.01, f: { dir: 'ul', sta: STA1, ap: AP, srcIP: '192.168.1.50', dstIP: GW, sport: 51234, dport: 443, seq: 9000, ack: seq, tcpFlags: 0x10 } });
+            fr.push({ dt: 0.01, f: { dir: 'ul', sta: STA1, ap: AP, srcIP: '192.168.1.50', dstIP: GW, sport: 51234, dport: 443, seq: 9000, ack: seq, tcpFlags: 0x10, payload: 0 } });
           }
         }
       }

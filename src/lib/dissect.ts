@@ -1,6 +1,8 @@
 // ============ 逐帧协议树解码器（对齐 Wireshark dissect 思路，纯 TS）============
 import type { PcapFrame, DissectInfo } from '@/types/pcap';
 
+const SNAP_HDRS = [24, 26, 30];
+
 type Fields = Array<{ name: string; value: string }>;
 
 const MAC_SHORT = (m?: string) => (m ? m.replace(/:/g, '').slice(-6) : '??');
@@ -36,13 +38,20 @@ export function dissectFrame(f: PcapFrame, bytes: Uint8Array): DissectInfo {
 
   if (f.fcType !== undefined) {
     dissect80211(f, bytes, p, layers, fields);
-    // LLC/SNAP 后接 L2/L3
+    // LLC/SNAP 后接 L2/L3（802.11 数据帧头长：toDS 无 addr4 = 24B，四地址 WDS = 30B）
     if (f.fcType === 2) {
-      const hdr = f.dir === 'ds' ? 30 : 24;
-      if (bytes.length >= hdr + 14 && bytes[hdr + 6] === 0xaa && bytes[hdr + 7] === 0xaa) {
-        const et = (bytes[hdr + 8] << 8) | (bytes[hdr + 9]);
+      // LLC/SNAP 共 8B：DSAP/SSAP=0xAA 0xAA、Control=0x03、OUI 3B=0、EtherType 位于 +6..7，L3 从 +8 开始
+      // hdr 候选相对 802.11 帧头起点 p（radiotap 已跳过），故需以 p 为基准偏移
+      for (const hdr of SNAP_HDRS) {
+        const o = p + hdr;
+        if (bytes.length < o + 8) continue;
+        if (bytes[o] !== 0xaa || bytes[o + 1] !== 0xaa || bytes[o + 2] !== 0x03) continue;
+        const oui = (bytes[o + 3] << 16) | (bytes[o + 4] << 8) | bytes[o + 5];
+        if (oui !== 0) continue;
+        const et = (bytes[o + 6] << 8) | bytes[o + 7];
         layers.push('LLC/SNAP');
-        dissectL3(f, bytes.subarray(hdr + 14), et, layers, fields);
+        dissectL3(f, bytes.subarray(o + 8), et, layers, fields);
+        break;
       }
     }
   } else if (f.linktype === 1) {
@@ -140,7 +149,8 @@ function dissectL4(f: PcapFrame, d: Uint8Array, proto: number, layers: string[],
     layers.push('TCP');
     fields.push({ name: '端口', value: `${sp} → ${dp}` });
     fields.push({ name: 'Seq/Ack', value: `${(d[4] << 24) | (d[5] << 16) | (d[6] << 8) | d[7]} / ${(d[8] << 24) | (d[9] << 16) | (d[10] << 8) | d[11]}` });
-    fields.push({ name: 'Flags', value: `${['FIN', 'SYN', 'RST', 'PSH', 'ACK'].filter((_, i) => flags & (1 << i)).join('+') || '-'} · Win ${(d[14] << 8) | d[15]}` });
+    fields.push({ name: 'Flags', value: `${['FIN', 'SYN', 'RST', 'PSH', 'ACK'].filter((_, i) => flags & (1 << i)).join('+') || '-'}` });
+    fields.push({ name: 'Window', value: String((d[14] << 8) | d[15]) });
     dissectApp(f, d.subarray(doff), dp, sp, layers, fields);
   } else if (proto === 17 && d.length >= 8) {
     const sp = (d[0] << 8) | d[1], dp = (d[2] << 8) | d[3];
@@ -169,6 +179,8 @@ function dissectDns(p: Uint8Array, layers: string[], fields: Fields) {
   const flags = (p[2] << 8) | p[3];
   const rcode = flags & 0xf;
   fields.push({ name: '报文', value: `${flags & 0x8000 ? '响应' : '查询'} · QDCOUNT ${(p[4] << 8) | p[5]} · RCODE ${rcode}${rcode === 3 ? '(NXDOMAIN)' : rcode === 2 ? '(SERVFAIL)' : ''}` });
+  fields.push({ name: 'Flags', value: `${flags & 0x8000 ? 'response' : 'query'} · AA=${!!(flags & 0x0400)} RD=${!!(flags & 0x0100)}` });
+  fields.push({ name: 'TxID', value: String((p[0] << 8) | p[1]) });
   let o = 12, labels: string[] = [];
   while (o < p.length && p[o] !== 0 && labels.length < 8) {
     const l = p[o];
@@ -182,10 +194,10 @@ function dissectDns(p: Uint8Array, layers: string[], fields: Fields) {
 function dissectDhcp(p: Uint8Array, layers: string[], fields: Fields) {
   if (p.length < 240) return;
   layers.push('DHCP');
-  const msg = DHCP_MSG[p[5]] ?? `类型${p[5]}`;
+  const msg = DHCP_MSG[p[242]] ?? `类型${p[242]}`; // Message Type option (code 53) 位于 options 起始 p[240..243]
   fields.push({ name: '消息', value: `${p[0] === 1 ? 'BOOTREQUEST' : 'BOOTREPLY'} · ${msg}` });
   fields.push({ name: 'CHADDR', value: mac(p, 28) });
-  if (p[5] === 5 || p[5] === 3) fields.push({ name: 'yiaddr(分配IP)', value: ip(p, 16) });
+  if (p[242] === 5 || p[242] === 3) fields.push({ name: 'yiaddr(分配IP)', value: ip(p, 16) });
   // options
   let o = 240;
   while (o < p.length - 1) {

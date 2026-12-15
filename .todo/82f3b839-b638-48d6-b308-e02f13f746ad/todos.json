@@ -1,0 +1,30 @@
+[
+  {
+    "content": "Node脚本驱动13场景+边界输入引擎级回归",
+    "id": "t1",
+    "status": "completed",
+    "skills": [],
+    "priority": "high"
+  },
+  {
+    "content": "修复测试发现的引擎/数据问题",
+    "id": "t2",
+    "status": "completed",
+    "skills": [],
+    "priority": "high"
+  },
+  {
+    "content": "UI关键视图截图验收(空态/异常/AP利用率/6G)",
+    "id": "t3",
+    "status": "completed",
+    "skills": [],
+    "priority": "medium"
+  },
+  {
+    "content": "汇总测试报告交付",
+    "id": "t4",
+    "status": "completed",
+    "skills": [],
+    "priority": "medium"
+  }
+]

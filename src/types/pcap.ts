@@ -204,6 +204,7 @@ export interface AnalysisSummary {
   captureEnd: number;
   totalFrames: number;
   parsedFrames: number;
+  frames: PcapFrame[];      // 检测标注后的帧（含 status/dissect）
   flows: StaApFlow[];
   anomalies: AnomalyPoint[];
   warnings: string[];

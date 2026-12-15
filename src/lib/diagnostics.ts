@@ -1,5 +1,7 @@
 // ============ STA-AP 流异常检测与结论映射（30+ 类）============
 import type { PcapFrame, StaApFlow, AnomalyPoint, FrameStatus } from '@/types/pcap';
+import { ensureDissect } from './dissect';
+import { getFrameBytes } from './pcap-parser';
 
 type Ext = PcapFrame & { staMac?: string; apMac?: string; ssid?: string };
 
@@ -27,35 +29,55 @@ export function annotateTcp(frames: Ext[]): void {
     c.lastAct = f.tsMs;
     const dirKey = `${f.srcIP}:${f.srcPort}`;
     const expected = c.nextSeq.get(dirKey);
-    const payloadLen = Math.max(0, f.capturedLen - 24 - 20); // 粗略：802.11头+TCP头
-    if (expected !== undefined && payloadLen > 0) {
-      // 无法精确取 seq（简化解析），用启发式：retry-bit + 已有期望序列 → 重传
-      if (f.retry) {
-        f.status.push('retransmit');
-        // 此前累积过 3+ dup-ack → 判定为快重传
-        if (c.pendingRetrans.has(dirKey)) { f.status.push('fast-retransmit'); c.pendingRetrans.delete(dirKey); }
-      } else if (payloadLen > 0 && f.tsMs - c.lastAct < 2 && false) {
-        // 占位：真实 seq 比较在 dissect 层可选扩展
-      }
+    // 精确 seq/ack/payload：从 dissect 的 Seq/Ack 字段与捕获长度计算
+    const seqAck = f.dissect?.fields.find((x) => x.name === 'Seq/Ack')?.value;
+    let tcpSeq: number | undefined;
+    let tcpAck: number | undefined;
+    if (seqAck) {
+      const m = seqAck.match(/^(\d+)\s*\/\s*(\d+)$/);
+      if (m) { tcpSeq = +m[1]; tcpAck = +m[2]; }
     }
-    if (payloadLen > 0) c.nextSeq.set(dirKey, (expected ?? f.tsMs) + payloadLen);
-    // 重复 ACK 启发：纯 ACK 且同方向连续多次
-    if ((f.tcpFlags & TCP_FLAG.ACK) && payloadLen === 0) {
+    const ipTotal = f.dissect?.fields.find((x) => x.name === 'IP 头长');
+    void ipTotal;
+    const payloadLen = Math.max(0, f.capturedLen - 24 - 8 - 20 - 20); // 802.11+LLC/SNAP+IPv4+TCP（无选项时精确）
+    if (payloadLen > 0 && tcpSeq !== undefined) {
+      if (expected !== undefined) {
+        if (tcpSeq < expected) {
+          // 序列号落后于期望 → 重传；此前累积过 3+ dup-ack → 快重传
+          f.status.push('retransmit');
+          if (c.pendingRetrans.has(`${f.srcIP}:${f.srcPort}`)) { f.status.push('fast-retransmit'); c.pendingRetrans.delete(`${f.srcIP}:${f.srcPort}`); }
+        } else if (tcpSeq > expected) {
+          f.status.push('out-of-order');
+        }
+      }
+      c.nextSeq.set(dirKey, Math.max(expected ?? 0, tcpSeq + payloadLen));
+    } else if (payloadLen > 0) {
+      if (expected !== undefined && f.retry) f.status.push('retransmit');
+      c.nextSeq.set(dirKey, (expected ?? f.tsMs) + payloadLen);
+    }
+    // 重复 ACK：同方向连续 ≥3 个相同 ack 号的纯 ACK（载荷按 dissect Seq/Ack + 捕获长度精确判定）
+    const tcpPayload = seqAck !== undefined ? Math.max(0, f.capturedLen - 24 - 8 - 20 - 20) : payloadLen;
+    if ((f.tcpFlags & TCP_FLAG.ACK) && tcpPayload === 0 && tcpAck !== undefined) {
       const d = c.dupAck.get(dirKey);
-      if (d) { d.n++; if (d.n >= 3) { f.status.push('dup-ack'); c.pendingRetrans.add(`${f.dstIP}:${f.dstPort}`); } }
-      else c.dupAck.set(dirKey, { ack: 0, n: 1 });
-    } else c.dupAck.delete(dirKey);
+      if (d && d.ack === tcpAck) {
+        d.n++;
+        if (d.n >= 3) { f.status.push('dup-ack'); c.pendingRetrans.add(`${f.dstIP}:${f.dstPort}`); }
+      } else c.dupAck.set(dirKey, { ack: tcpAck, n: 1 });
+    } else if (tcpPayload > 0) c.dupAck.delete(dirKey);
     // 窗口停滞：接收端持续 ACK 但通告窗口不增长（非零）
     if ((f.tcpFlags & TCP_FLAG.ACK) && f.tcpFlags !== undefined) {
       const win = f.dissect?.fields.find((x) => x.name === 'Window')?.value;
       if (win !== undefined) {
         const w = parseInt(win, 10);
-        if (w > 0) {
+        if (w === 0) {
+          // 零窗口：接收端缓冲区耗尽（parseL4 仅在非 SYN/RST 帧打标，此处覆盖 dissect 全量）
+          if (!(f.tcpFlags & TCP_FLAG.SYN) && !(f.tcpFlags & TCP_FLAG.RST)) f.status.push('zero-window');
+        } else {
           const prev = c.lastWin.get(dirKey);
           if (prev === w) {
             const n = (c.stallCnt.get(dirKey) ?? 0) + 1;
             c.stallCnt.set(dirKey, n);
-            if (n >= 4) f.status.push('window-update-stall');
+            if (n >= 3) f.status.push('window-update-stall');
           } else c.stallCnt.set(dirKey, 0);
           c.lastWin.set(dirKey, w);
         }
@@ -91,7 +113,7 @@ export function annotateSlowResp(frames: Ext[]): void {
   }
 }
 
-/** 请求无响应：ARP who-has / DNS query 发出后 1s 内无回包 */
+/** 请求无响应：ARP who-has / DNS query 发出后 1s 内无回包（DNS 按 txid+域名配对） */
 export function annotateNoResponse(frames: Ext[]): void {
   const pendingReq: Array<{ f: Ext; kind: string; key: string }> = [];
   const answered = new Set<string>();
@@ -102,10 +124,10 @@ export function annotateNoResponse(frames: Ext[]): void {
     const isArpReq = f.ethertype === 0x0806 && f.dissect?.fields.some((x) => x.name === 'Op' && x.value === '1');
     const isArpRep = f.ethertype === 0x0806 && f.dissect?.fields.some((x) => x.name === 'Op' && x.value === '2');
     if (isQuery || isArpReq) {
-      const key = isArpReq ? `arp:${f.dstIP ?? f.dissect?.fields.find((x) => x.name === 'TPA')?.value ?? '?'}` : `dns:${f.dnsName ?? '?'}`;
+      const key = isArpReq ? `arp:${f.dstIP ?? f.dissect?.fields.find((x) => x.name === 'TPA')?.value ?? '?'}` : dnsPairKey(f);
       pendingReq.push({ f, kind: isArpReq ? 'arp' : 'dns', key });
     } else if (isReply || isArpRep) {
-      const key = isArpRep ? `arp:${f.srcIP ?? '?'}` : `dns:${f.dnsName ?? '?'}`;
+      const key = isArpRep ? `arp:${f.srcIP ?? '?'}` : dnsPairKey(f);
       answered.add(key);
     }
   }
@@ -163,6 +185,44 @@ export function annotateSignal(frames: Ext[]): void {
   }
 }
 
+/** DNS 配对键：txid + 查询域名（避免同名域名互相"代答"导致漏检） */
+function dnsPairKey(f: Ext): string {
+  const name = f.dnsName ?? f.dissect?.fields.find((x) => x.name === '域名')?.value ?? '?';
+  const txid = f.dissect?.fields.find((x) => x.name === 'TxID')?.value ?? '?';
+  return `dns:${txid}|${name}`;
+}
+
+/** 应用层异常：HTTP 4xx/5xx、DNS RCODE≠0、DHCP NAK、TLS Alert/握手失败（依赖 dissect 字段） */
+export function annotateApp(frames: Ext[]): void {
+  const find = (f: Ext, name: string) => f.dissect?.fields.find((x) => x.name === name)?.value;
+  // TLS：ClientHello 后同连接无 ServerHello → 握手失败
+  const hello = new Map<string, Ext>();
+  for (const f of frames) {
+    const hs = find(f, '握手');
+    if (hs === 'ClientHello') hello.set(`${f.srcIP}:${f.srcPort}|${f.dstIP}:${f.dstPort}`, f);
+    else if (hs === 'ServerHello') hello.delete(`${f.dstIP}:${f.dstPort}|${f.srcIP}:${f.srcPort}`);
+  }
+  for (const f of hello.values()) f.status.push('tls-handshake-fail');
+
+  for (const f of frames) {
+    if (!f.dissect) continue;
+    const status = find(f, '状态'); // HTTP Response
+    if (status) {
+      const m = status.match(/^(\d{3})/);
+      if (m && +m[1] >= 400) f.status.push('http-error');
+    }
+    const msg = find(f, '消息'); // DHCP
+    if (msg && msg.includes('NAK')) f.status.push('dhcp-nak');
+    const pkt = find(f, '报文'); // DNS
+    if (pkt) {
+      const r = pkt.match(/RCODE (\d+)/);
+      if (r && +r[1] !== 0) f.status.push('dns-error');
+    }
+    const rec = find(f, '记录'); // TLS Record
+    if (rec && rec.includes('Alert!')) f.status.push('tls-alert');
+  }
+}
+
 const SEV: Record<FrameStatus, 'critical' | 'warning' | 'info'> = {
   'rst': 'critical', 'deauth': 'critical', 'zero-window': 'critical', 'timeout': 'critical',
   'assoc-fail': 'critical', 'dhcp-nak': 'critical', 'radius-reject': 'critical', 'fast-retransmit': 'critical',
@@ -209,14 +269,19 @@ const CONCLUSION: Record<FrameStatus, { title: string; why: string }> = {
   'icmp-unreachable': { title: 'ICMP 不可达', why: 'Destination/Port Unreachable 反馈，目标端口未监听或路由不可达，常用于诊断 UDP 服务缺席。' },
 };
 
-/** 主检测：返回按时间排序的异常点列表 */
-export function detectAnomalies(frames: Ext[], flows: StaApFlow[], byIdx: Map<number, Ext>): AnomalyPoint[] {
+/** 主检测：返回按时间排序的异常点列表；source 提供时先懒解码协议树（窗口/DNS/HTTP 等标注依赖 dissect） */
+export function detectAnomalies(frames: Ext[], flows: StaApFlow[], byIdx: Map<number, Ext>, source?: ArrayBuffer | null): AnomalyPoint[] {
+  if (source) {
+    const read = (f: PcapFrame) => getFrameBytes(source, f);
+    for (const f of frames) if (f.fcType === 2 && !f.dissect) ensureDissect(f, read);
+  }
   annotateTcp(frames);
   annotateSlowResp(frames);
   annotateNoResponse(frames);
   annotateEapol(frames);
   annotateAmsdu(frames);
   annotateSignal(frames);
+  annotateApp(frames);
   const out: AnomalyPoint[] = [];
   const flowOf = new Map<string, string>();
   for (const fl of flows) for (const i of fl.frames) flowOf.set(String(i), fl.id);
