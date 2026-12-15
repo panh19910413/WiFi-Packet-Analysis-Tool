@@ -59,31 +59,15 @@ export function pbkdf2Sha1(pass: Uint8Array, salt: Uint8Array, iters = 4096, dkL
   const hLen = 20;
   const blocks = Math.ceil(dkLen / hLen);
   const out = new Uint8Array(blocks * hLen);
-  let u = hmacSha1(pass, concat(salt, be32(1)));
-  out.set(u, 0);
-  for (let b = 2; b <= blocks; b++) {
-    u = hmacSha1(pass, concat(salt, be32(b)));
-    for (let i = 0; i < hLen; i++) out[(b - 1) * hLen + i] ^= u[i];
-  }
-  // 迭代链
-  let t = hmacSha1(pass, concat(salt, be32(1)));
-  const acc = new Uint8Array(hLen); acc.set(t);
-  for (let r = 2; r <= iters; r++) {
-    t = hmacSha1(pass, t);
-    for (let i = 0; i < hLen; i++) acc[i] ^= t[i];
-  }
-  // 覆盖 block1（上面已算），其余块同样迭代
-  out.set(acc.subarray(0, Math.min(hLen, dkLen)), 0);
-  if (blocks > 1) {
-    for (let b = 2; b <= blocks; b++) {
-      let ui = hmacSha1(pass, concat(salt, be32(b)));
-      const ai = new Uint8Array(hLen); ai.set(ui);
-      for (let r = 2; r <= iters; r++) {
-        ui = hmacSha1(pass, ui);
-        for (let i = 0; i < hLen; i++) ai[i] ^= ui[i];
-      }
-      out.set(ai.subarray(0, Math.min(hLen, dkLen - (b - 1) * hLen)), (b - 1) * hLen);
+  // U1 = PRF(P, S || INT(i))；Uc = PRF(P, Uc-1)；T_i = U1 ^ U2 ^ ... ^ Uc
+  for (let b = 1; b <= blocks; b++) {
+    let u = hmacSha1(pass, concat(salt, be32(b)));
+    const acc = new Uint8Array(hLen); acc.set(u);
+    for (let r = 2; r <= iters; r++) {
+      u = hmacSha1(pass, u);
+      for (let i = 0; i < hLen; i++) acc[i] ^= u[i];
     }
+    out.set(acc.subarray(0, Math.min(hLen, dkLen - (b - 1) * hLen)), (b - 1) * hLen);
   }
   return out.subarray(0, dkLen);
 }
