@@ -95,6 +95,7 @@ export async function scanPcapIndex(
   handle: FsaFileHandle,
   onProgress?: (p: ScanProgress) => void,
   signal?: AbortSignal,
+  maxFrames: number = MAX_INDEX_FRAMES,
 ): Promise<ScanResult> {
   const t0 = performance.now();
   const file = await handle.getFile();
@@ -164,7 +165,7 @@ export async function scanPcapIndex(
         frames.push(f);
         idx++;
         p += 16 + capLen;
-        if (frames.length >= MAX_INDEX_FRAMES) { truncated = true; break outer; }
+        if (frames.length >= maxFrames) { truncated = true; break outer; }
       }
       pos += p;
     } else {
@@ -196,7 +197,7 @@ export async function scanPcapIndex(
         if (consumed.ifTsRes !== undefined) ifTsRes = consumed.ifTsRes;
         if (consumed.byteOrder !== undefined) byteOrder = consumed.byteOrder;
         p += total;
-        if (frames.length >= MAX_INDEX_FRAMES) { truncated = true; break outer; }
+        if (frames.length >= maxFrames) { truncated = true; break outer; }
       }
       pos += p;
     }

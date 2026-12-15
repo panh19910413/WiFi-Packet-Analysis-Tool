@@ -1,50 +1,29 @@
 [
   {
-    "content": "核读 pcap-parser 剩余部分与全部字节消费点",
-    "id": "s1",
+    "content": "调研沙箱大文件模拟测试常规方案（稀疏文件/虚拟句柄）",
+    "id": "g1",
     "status": "completed",
     "skills": [],
     "priority": "high"
   },
   {
-    "content": "新增 lib/pcap-index.ts：FileHandle 分块扫描 + 异步帧读取器",
-    "id": "s2",
+    "content": "新增 giant-pcap-synth.ts 虚拟 GB 级 pcap 合成器",
+    "id": "g2",
     "status": "completed",
     "skills": [],
     "priority": "high"
   },
   {
-    "content": "analysis-store 接入流式模式：parseBigFile + frameReaderAsync + 状态扩展",
-    "id": "s3",
-    "status": "completed",
+    "content": "接入 store 载入入口 + DropZone 按钮 + vitest 回归用例",
+    "id": "g3",
+    "status": "in_progress",
     "skills": [],
     "priority": "high"
   },
   {
-    "content": "DropZone 大文件入口（showOpenFilePicker + 进度 + 降级）",
-    "id": "s4",
-    "status": "completed",
-    "skills": [],
-    "priority": "high"
-  },
-  {
-    "content": "消费点改异步：ContextInspector/BatchExportBar/eapol-extract/ccmp-run",
-    "id": "s5",
-    "status": "completed",
-    "skills": [],
-    "priority": "high"
-  },
-  {
-    "content": "Node 合成 ~3GB 多异常 pcap 到 outputs 供实测",
-    "id": "s6",
-    "status": "completed",
-    "skills": [],
-    "priority": "medium"
-  },
-  {
-    "content": "pnpm test + build 收敛，小文件回归截图验收",
-    "id": "s7",
-    "status": "completed",
+    "content": "pnpm test + build 收敛并实测虚拟 30GB 扫描",
+    "id": "g4",
+    "status": "pending",
     "skills": [],
     "priority": "high"
   }

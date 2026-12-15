@@ -12,6 +12,7 @@ import { derivePmk, derivePtk, verifyEapolMic, computePmkid, hexToBytes, bytesTo
 import { cacheTemporalKey, ccmpDecryptFrames, ccmpDecryptFramesAsync, clearTkCache } from './ccmp-run';
 import { analyzeApUtilization } from './ap-utilization';
 import { scanPcapIndex, makeAsyncFrameReader, readRawRange, STREAM_THRESHOLD, type FsaFileHandle } from './pcap-index';
+import { makeGiantPcapHandle } from './giant-pcap-synth';
 
 export interface AppState {
   summary: AnalysisSummary | null;
@@ -422,6 +423,22 @@ export async function parseFileStreaming(handle: FsaFileHandle, name: string, si
     }
     dispatch({ type: 'PARSE_ERROR', message: e instanceof Error ? e.message : String(e) });
   }
+}
+
+/**
+ * 载入虚拟几十 GB pcap（沙箱测试方案）：不产生任何真实磁盘文件，
+ * 帧字节由 giant-pcap-synth 纯函数即时合成，走与真实大文件完全相同的流式扫描链路。
+ */
+export async function loadGiantVirtual(
+  dispatch: (a: Action) => void,
+  sizeGiB = 30,
+  onProgress?: (p: { bytesRead: number; totalBytes: number; frames: number }) => void,
+  signal?: AbortSignal,
+) {
+  const GiB = 1024 * 1024 * 1024;
+  const totalSize = Math.max(1, Math.round(sizeGiB)) * GiB;
+  console.info('[analysis-store] loadGiantVirtual start', { sizeGiB, totalSize });
+  await parseFileStreaming(makeGiantPcapHandle(totalSize), `virtual_${Math.round(sizeGiB)}gb.pcap`, totalSize, dispatch, onProgress, signal);
 }
 
 /** 演示数据（selAnomalyId 用于验收复现「点击异常行→检查器渲染」路径） */

@@ -1,7 +1,7 @@
 // ============ pcap 文件拖拽上传区（含解析动画/错误提示/演示数据/demo 场景库/大文件流式打开）============
 import { useRef, useState } from 'react';
-import { AlertTriangle, BookOpenCheck, Download, FileSearch, HardDriveDownload, UploadCloud, XCircle } from 'lucide-react';
-import { parseFile, loadDemo, downloadDemoPcap, loadDemoScenario, downloadDemoScenarioPcap, useAnalysis } from '@/lib/analysis-store';
+import { AlertTriangle, BookOpenCheck, Download, FileSearch, HardDriveDownload, DatabaseZap, UploadCloud, XCircle } from 'lucide-react';
+import { parseFile, loadDemo, downloadDemoPcap, loadDemoScenario, downloadDemoScenarioPcap, loadGiantVirtual, useAnalysis } from '@/lib/analysis-store';
 import { pickLargePcapFile, supportsStreaming, STREAM_THRESHOLD } from '@/lib/pcap-index';
 import { parseFileStreaming } from '@/lib/analysis-store';
 import { DemoLibraryPanel } from './DemoLibraryPanel';
@@ -74,6 +74,20 @@ export function DropZone() {
   const cancelScan = () => {
     console.log('[dropzone] scan cancelled by user');
     abortRef.current?.abort();
+  };
+
+  /** 载入虚拟几十 GB 测试样本：零磁盘占用，走与真实大文件相同的流式扫描链路 */
+  const handleLoadGiant = async (sizeGiB: number) => {
+    console.log('[dropzone] virtual giant load', sizeGiB + 'GB');
+    const ac = new AbortController();
+    abortRef.current = ac;
+    setScan({ name: `virtual_${sizeGiB}gb.pcap（合成）`, bytesRead: 0, totalBytes: sizeGiB * 1073741824, frames: 0 });
+    try {
+      await loadGiantVirtual(dispatch, sizeGiB, (p) => setScan({ name: `virtual_${sizeGiB}gb.pcap（合成）`, ...p }), ac.signal);
+    } finally {
+      abortRef.current = null;
+      setScan(null);
+    }
   };
 
   const scanning = !!scan;
@@ -181,6 +195,15 @@ export function DropZone() {
               打开大文件（流式索引）
             </button>
           )}
+          <button
+            type="button"
+            disabled={state.parsing || scanning}
+            onClick={() => handleLoadGiant(30)}
+            className="inline-flex items-center gap-2 rounded border border-violet-500/50 bg-violet-500/10 px-4 py-2 text-[12.5px] font-medium text-violet-300 transition-colors duration-200 hover:bg-violet-500/20 disabled:opacity-50"
+          >
+            <DatabaseZap size={14} />
+            载入虚拟 30GB 测试样本
+          </button>
           <button
             type="button"
             disabled={state.parsing}

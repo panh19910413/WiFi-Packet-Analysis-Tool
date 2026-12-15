@@ -1,0 +1,30 @@
+[
+  {
+    "content": "调研沙箱大文件模拟测试常规方案（稀疏文件/虚拟句柄）",
+    "id": "g1",
+    "status": "completed",
+    "skills": [],
+    "priority": "high"
+  },
+  {
+    "content": "新增 giant-pcap-synth.ts 虚拟 GB 级 pcap 合成器",
+    "id": "g2",
+    "status": "completed",
+    "skills": [],
+    "priority": "high"
+  },
+  {
+    "content": "接入 store 载入入口 + DropZone 按钮 + vitest 回归用例",
+    "id": "g3",
+    "status": "completed",
+    "skills": [],
+    "priority": "high"
+  },
+  {
+    "content": "pnpm test + build 收敛并实测虚拟 30GB 扫描",
+    "id": "g4",
+    "status": "completed",
+    "skills": [],
+    "priority": "high"
+  }
+]
