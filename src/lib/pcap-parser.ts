@@ -1,0 +1,333 @@
+// ============ 纯前端 pcap / pcapng 解析引擎 ============
+import type { PcapFrame, StaApFlow, AnalysisSummary } from '@/types/pcap';
+import { detectAnomalies } from './diagnostics';
+
+const MAC = (b: Uint8Array, o: number) =>
+  Array.from(b.slice(o, o + 6), (x) => x.toString(16).padStart(2, '0')).join(':').toUpperCase();
+
+const ip4 = (b: Uint8Array, o: number) => `${b[o]}.${b[o + 1]}.${b[o + 2]}.${b[o + 3]}`;
+
+function readU16(dv: DataView, off: number, le: boolean) { return dv.getUint16(off, le); }
+function readU32(dv: DataView, off: number, le: boolean) { return dv.getUint32(off, le); }
+
+/** 解析 pcap 文件（经典格式），返回帧列表 */
+export function parsePcap(buf: ArrayBuffer): { frames: PcapFrame[]; linktype: number; warnings: string[] } {
+  const dv = new DataView(buf);
+  const u8 = new Uint8Array(buf);
+  const warnings: string[] = [];
+  const magic = readU32(dv, 0, true);
+  let le: boolean;
+  if (magic === 0xa1b2c3d4) le = true;
+  else if (magic === 0xd4c3b2a1) le = false;
+  else if (magic === 0x0a0d0d0a) return parsePcapNg(buf, warnings);
+  else throw new Error('不是有效的 pcap/pcapng 文件（魔数不匹配）');
+
+  let linktype = readU16(dv, 20, le);
+  const frames: PcapFrame[] = [];
+  let off = 24;
+  let idx = 1;
+  while (off + 16 <= buf.byteLength) {
+    const tsSec = readU32(dv, off, le);
+    const tsUsec = readU32(dv, off + 4, le);
+    const capLen = readU32(dv, off + 8, le);
+    const origLen = readU32(dv, off + 12, le);
+    off += 16;
+    if (off + capLen > buf.byteLength) { warnings.push('文件尾部存在不完整帧，已忽略'); break; }
+    const data = u8.subarray(off, off + capLen);
+    const truncated = capLen < origLen;
+    const f = decodeFrame(data, origLen, idx, tsSec + tsUsec / 1e6, linktype, truncated);
+    f.offset = off - 16;
+    frames.push(f);
+    off += capLen;
+    idx++;
+  }
+  return { frames, linktype, warnings };
+}
+
+/** pcapng 简化解析：只处理 SHB/IDB/EPB */
+function parsePcapNg(buf: ArrayBuffer, warnings: string[]): { frames: PcapFrame[]; linktype: number; warnings: string[] } {
+  const dv = new DataView(buf);
+  const u8 = new Uint8Array(buf);
+  const frames: PcapFrame[] = [];
+  let off = 0, idx = 1, linktype = 1, byteOrder = true;
+  let ifTsRes = 1e-6;
+  while (off + 12 <= buf.byteLength) {
+    const bt = readU32(dv, off, true);
+    if (bt !== 0x0a0d0d0a && bt !== 0x1a0d0d0a && bt !== 0x00000001 && bt !== 0x00000006) break;
+    const total = readU32(dv, off + 4, byteOrder);
+    if (total < 12 || off + total > buf.byteLength) break;
+    if (bt === 0x1a0d0d0a) { // SHB
+      const bom = readU32(dv, off + 8, true);
+      byteOrder = bom === 0x4d3c2b1a;
+    } else if (bt === 0x00000001) { // IDB
+      linktype = readU16(dv, off + 8, byteOrder);
+      // 遍历 option 找 if_tsresol
+      let p = off + 20;
+      const end = off + total - 4;
+      while (p + 4 <= end) {
+        const code = readU16(dv, p, byteOrder);
+        const len = readU16(dv, p + 2, byteOrder);
+        if (code === 9 && len === 1) ifTsRes = Math.pow(10, -(u8[p + 4] & 0x7f));
+        if (code === 0) break;
+        p += 4 + len + ((4 - (len % 4)) % 4);
+      }
+    } else if (bt === 0x00000006) { // EPB
+      const tsHi = readU32(dv, off + 12, byteOrder);
+      const tsLo = readU32(dv, off + 16, byteOrder);
+      const capLen = readU32(dv, off + 20, byteOrder);
+      const origLen = readU32(dv, off + 24, byteOrder);
+      const dataOff = off + 28;
+      if (dataOff + capLen <= buf.byteLength) {
+        const ts = (tsHi * 4294967296 + tsLo) * ifTsRes;
+        const data = u8.subarray(dataOff, dataOff + capLen);
+        const f = decodeFrame(data, origLen, idx, ts, linktype, capLen < origLen);
+        f.offset = off;
+        f._ngBlockLen = total;
+        f._ngDataOff = dataOff;
+        frames.push(f);
+        idx++;
+      }
+    }
+    off += total;
+  }
+  warnings.push('pcapng 按块解析，统计信息以可解析帧为准');
+  return { frames, linktype, warnings };
+}
+
+interface FrameExt extends PcapFrame {
+  _ngBlockLen?: number;
+  _ngDataOff?: number;
+}
+
+function decodeFrame(data: Uint8Array, origLen: number, index: number, ts: number, linktype: number, truncated: boolean): FrameExt {
+  const f: FrameExt = {
+    index, offset: 0, capturedLen: data.length, originalLen: origLen,
+    tsMs: Math.round(ts * 1000), linktype, status: [],
+  };
+  if (truncated) f.status.push('truncated');
+  let payload = data;
+  let lt = linktype;
+
+  // Radiotap：跳过头并估算信号
+  if (lt === 127) {
+    if (data.length >= 8) {
+      const itLen = data[2] | (data[3] << 8);
+      const rates = data[4] | (data[5] << 8) | (data[6] << 16) | (data[7] << 24);
+      let p = 8;
+      let dbm: number | undefined;
+      if (rates & (1 << 5) && p + 2 <= data.length) { dbm = data[p + 1]; p += (p % 2) ? 1 : 0; p += 2; } // dBM antenna
+      if (dbm !== undefined && dbm !== 0) f.signalDbmHint = dbm;
+      if (itLen >= 8 && itLen <= data.length) { payload = data.subarray(itLen); lt = 0; }
+    }
+  }
+
+  if (lt === 0 || lt === 105) {
+    parse80211(f, payload);
+  } else if (lt === 1) {
+    parseEthernet(f, payload);
+  } else if (lt === 147) {
+    // Prism：跳 144 字节头
+    if (data.length > 144) { parse80211(f, data.subarray(144)); }
+  }
+  return f;
+}
+
+function parse80211(f: FrameExt, d: Uint8Array) {
+  if (d.length < 24) return;
+  const fc = d[0] | (d[1] << 8);
+  const type = (fc >> 2) & 0x3;
+  const subtype = (fc >> 4) & 0xf;
+  f.fcType = type;
+  f.subtype = subtype;
+  f.retry = !!(fc & 0x0800);
+  f.moreFrags = !!(fc & 0x0008);
+  f.powerSave = !!(fc & 0x0040);
+  if (f.retry && type === 2) f.status.push('retry-bit');
+  const toDS = !!(fc & 0x0100), fromDS = !!(fc & 0x0200);
+  f.addr1 = MAC(d, 4); f.addr2 = MAC(d, 10); f.addr3 = MAC(d, 16);
+  let hdr = 24;
+  if (toDS && !fromDS) { f.dir = 'ul'; f.staMac = f.addr2; f.apMac = f.addr3; }
+  else if (!toDS && fromDS) { f.dir = 'dl'; f.staMac = f.addr1; f.apMac = f.addr3; }
+  else if (toDS && fromDS) { f.dir = 'ds'; f.addr4 = MAC(d, 24); hdr = 30; f.staMac = f.addr4; f.apMac = f.addr3; }
+  else { f.dir = 'unknown'; f.staMac = f.addr2; f.apMac = f.addr1; }
+  if (type === 0 && (subtype === 12 || subtype === 11)) {
+    f.status.push('deauth');
+    f.serviceHint = subtype === 12 ? '802.11 Deauthenticate' : '802.11 Disassociate';
+  }
+  if (type === 0 && subtype === 8) {
+    // Beacon：提取 SSID
+    if (d.length > hdr + 12) {
+      const elems = d.subarray(hdr + 12);
+      let p = 0;
+      while (p + 2 <= elems.length) {
+        const id = elems[p], len = elems[p + 1];
+        if (id === 0 && len > 0 && p + 2 + len <= elems.length) {
+          f.ssid = new TextDecoder().decode(elems.subarray(p + 2, p + 2 + len));
+          break;
+        }
+        p += 2 + len;
+      }
+    }
+    f.serviceHint = '802.11 Beacon';
+  }
+  if (type === 2) {
+    // LLC/SNAP: 8 字节
+    if (d.length >= hdr + 8 && d[hdr + 6] === 0xaa && d[hdr + 7] === 0xaa) {
+      const et = (d[hdr + 8] << 8) | d[hdr + 9];
+      parseL3(f, d.subarray(hdr + 14), et);
+    }
+  }
+}
+
+function parseEthernet(f: FrameExt, d: Uint8Array) {
+  if (d.length < 14) return;
+  const dst = MAC(d, 0), src = MAC(d, 6);
+  f.addr1 = dst; f.addr2 = src;
+  let et = (d[12] << 8) | d[13];
+  let p = 14;
+  while (et === 0x8100 || et === 0x88a8) { // VLAN
+    if (p + 4 > d.length) return;
+    et = (d[p + 2] << 8) | d[p + 3];
+    p += 4;
+  }
+  parseL3(f, d.subarray(p), et);
+}
+
+function parseL3(f: FrameExt, d: Uint8Array, et: number) {
+  if (et === 0x0800 && d.length >= 20) {
+    const ihl = (d[0] & 0x0f) * 4;
+    const flagsFrag = (d[6] << 8) | d[7];
+    const fragOff = (flagsFrag & 0x1fff) * 8;
+    if (flagsFrag & 0x2000 || fragOff > 0) f.status.push('frag');
+    f.ipProto = d[9];
+    f.srcIP = ip4(d, 12); f.dstIP = ip4(d, 16);
+    parseL4(f, d.subarray(ihl), f.ipProto);
+  } else if (et === 0x86dd && d.length >= 40) {
+    f.ipProto = d[6];
+    f.srcIP = fmtIp6(d, 8); f.dstIP = fmtIp6(d, 24);
+    parseL4(f, d.subarray(40), f.ipProto);
+  } else if (et) {
+    f.ethertype = et;
+  }
+}
+
+function fmtIp6(d: Uint8Array, o: number) {
+  const parts: string[] = [];
+  for (let i = 0; i < 8; i++) parts.push(((d[o + i * 2] << 8) | d[o + i * 2 + 1]).toString(16));
+  return parts.join(':');
+}
+
+function parseL4(f: FrameExt, d: Uint8Array, proto: number) {
+  if (proto === 6 && d.length >= 20) {
+    f.srcPort = (d[0] << 8) | d[1];
+    f.dstPort = (d[2] << 8) | d[3];
+    f.tcpFlags = d[13];
+    const win = (d[14] << 8) | d[15];
+    if (win === 0 && !(f.tcpFlags & 0x04)) f.status.push('zero-window');
+    if (f.tcpFlags & 0x04) f.status.push('rst');
+    const payload = d.subarray(((d[12] >> 4) & 0xf) * 4);
+    classifyPayload(f, payload);
+    f.serviceHint = `TCP · ${portName(f.srcPort, f.dstPort)}`;
+  } else if (proto === 17 && d.length >= 8) {
+    f.srcPort = (d[0] << 8) | d[1];
+    f.dstPort = (d[2] << 8) | d[3];
+    const payload = d.subarray(8);
+    if (f.srcPort === 53 || f.dstPort === 53) {
+      const name = parseDnsName(payload);
+      if (name) { f.dnsName = name; f.serviceHint = 'DNS'; }
+    } else if (f.srcPort === 67 || f.dstPort === 67 || f.srcPort === 68 || f.dstPort === 68) {
+      f.serviceHint = 'DHCP';
+    } else {
+      f.serviceHint = `UDP · ${portName(f.srcPort, f.dstPort)}`;
+    }
+  } else if (proto === 1) {
+    f.icmpType = d[0];
+    f.serviceHint = `ICMP type ${d[0]}`;
+  }
+}
+
+function classifyPayload(f: FrameExt, p: Uint8Array) {
+  if (p.length < 5) return;
+  // TLS record: 0x16/0x17 + version
+  if ((p[0] === 0x16 || p[0] === 0x17 || p[0] === 0x14 || p[0] === 0x15) && p[1] === 0x03 && p[2] <= 0x04) {
+    if (p[0] === 0x15) { f.status.push('tls-alert'); f.tlsVersion = 'TLS Alert'; }
+    else f.tlsVersion = p[2] >= 0x03 ? 'TLS 1.2+' : 'TLS 1.0/1.1';
+    if (!f.serviceHint || f.serviceHint.startsWith('TCP')) f.serviceHint = 'TCP · TLS';
+  } else if (/^(GET|POST|PUT|HEAD|DELETE|HTTP\/)/.test(String.fromCharCode(...p.subarray(0, 8)))) {
+    const m = String.fromCharCode(...p.subarray(0, 8)).match(/^(GET|POST|PUT|HEAD|DELETE)/);
+    if (m) { f.httpMethod = m[1]; f.serviceHint = 'TCP · HTTP'; }
+  }
+}
+
+function portName(a?: number, b?: number): string {
+  const p = b ?? a;
+  const map: Record<number, string> = { 80: 'HTTP', 443: 'HTTPS', 53: 'DNS', 67: 'DHCP', 68: 'DHCP', 123: 'NTP', 8080: 'HTTP-Alt', 8443: 'HTTPS-Alt', 3389: 'RDP', 22: 'SSH' };
+  return map[p ?? 0] ?? String(p ?? '?');
+}
+
+function parseDnsName(p: Uint8Array): string | undefined {
+  if (p.length < 13) return;
+  let o = 12, labels: string[] = [];
+  while (o < p.length && p[o] !== 0 && labels.length < 8) {
+    const len = p[o];
+    if (len > 63 || o + 1 + len > p.length) break;
+    labels.push(new TextDecoder().decode(p.subarray(o + 1, o + 1 + len)));
+    o += 1 + len;
+  }
+  return labels.length ? labels.join('.') : undefined;
+}
+
+/** 主入口：解析 + 聚合 STA-AP 流 + 异常检测 */
+export function analyzePcap(buf: ArrayBuffer, fileName: string, fileSize: number): AnalysisSummary {
+  const { frames, linktype, warnings } = parsePcap(buf);
+  const flowMap = new Map<string, number[]>();
+  for (const f of frames) {
+    if (!f.staMac || !f.apMac) continue;
+    if (f.fcType === 0 && f.subtype !== 8 && f.subtype !== 12 && f.subtype !== 11) continue; // 只留数据帧+关键管理帧
+    const key = `${f.staMac}>${f.apMac}`;
+    if (!flowMap.has(key)) flowMap.set(key, []);
+    flowMap.get(key)!.push(f.index);
+  }
+  const byIdx = new Map(frames.map((f) => [f.index, f]));
+  const flows: StaApFlow[] = [];
+  for (const [key, idxs] of flowMap) {
+    if (idxs.length < 3) continue;
+    const [staMac, apMac] = key.split('>');
+    let up = 0, down = 0, bUp = 0, bDown = 0, retrans = 0, anom = 0;
+    let sigSum = 0, sigN = 0;
+    let ssid: string | undefined, svcCount = new Map<string, number>();
+    for (const i of idxs) {
+      const f = byIdx.get(i)!;
+      if (f.dir === 'ul') { up++; bUp += f.originalLen; } else if (f.dir === 'dl') { down++; bDown += f.originalLen; }
+      if (f.status.includes('retransmit') || f.status.includes('retry-bit')) retrans++;
+      if (f.status.length) anom++;
+      if (f.ssid) ssid = f.ssid;
+      if (f.signalDbmHint !== undefined) { sigSum += f.signalDbmHint; sigN++; }
+      if (f.serviceHint) svcCount.set(f.serviceHint, (svcCount.get(f.serviceHint) ?? 0) + 1);
+    }
+    const first = byIdx.get(idxs[0])!, last = byIdx.get(idxs[idxs.length - 1])!;
+    const dur = last.tsMs - first.tsMs;
+    const ratio = retrans / idxs.length;
+    const health = Math.max(5, Math.min(100, Math.round(100 - ratio * 300 - anom * 1.5 - (sigN && sigSum / sigN < -70 ? 15 : 0))));
+    let dominant: string | undefined; let best = 0;
+    for (const [s, n] of svcCount) if (n > best) { best = n; dominant = s; }
+    flows.push({
+      id: key, staMac, apMac, ssid, frames: idxs,
+      upFrames: up, downFrames: down, bytesUp: bUp, bytesDown: bDown,
+      firstTs: first.tsMs, lastTs: last.tsMs, durationMs: dur,
+      retransmits: retrans, anomalyCount: anom, healthScore: health,
+      dominantService: dominant,
+      signalAvgDbm: sigN ? Math.round(sigSum / sigN) : undefined,
+    });
+  }
+  flows.sort((a, b) => b.frames.length - a.frames.length);
+  const anomalies = detectAnomalies(frames, flows, byIdx);
+  return {
+    fileName, fileSize, linktype,
+    captureStart: frames[0]?.tsMs ?? 0,
+    captureEnd: frames[frames.length - 1]?.tsMs ?? 0,
+    totalFrames: frames.length, parsedFrames: frames.length,
+    flows, anomalies, warnings,
+  };
+}
+

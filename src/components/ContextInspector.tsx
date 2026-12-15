@@ -1,0 +1,172 @@
+// ============ 异常点上下文检查器：结论卡 + 帧窗口 + 小 pcap 导出 ============
+import { useMemo, useState } from 'react';
+import { Download, FileSearch, PackageOpen, TriangleAlert } from 'lucide-react';
+import { toast } from 'sonner';
+import { useAnalysis, anomalyById } from '@/lib/analysis-store';
+import { buildSubPcap, downloadBlob } from '@/lib/pcap-export';
+import { FRAME_STATUS_META, type FrameStatus, type PcapFrame } from '@/types/pcap';
+
+const SEV_META = {
+  critical: { label: '严重', cls: 'bg-red-500/15 text-red-400 ring-red-500/40' },
+  warning: { label: '警告', cls: 'bg-amber-500/15 text-amber-400 ring-amber-500/40' },
+  info: { label: '提示', cls: 'bg-sky-500/15 text-sky-400 ring-sky-500/40' },
+} as const;
+
+function fmtTime(tsMs: number) {
+  const d = new Date(tsMs);
+  const p = (n: number, w = 2) => String(n).padStart(w, '0');
+  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${p(d.getMilliseconds(), 3)}`;
+}
+
+function rowClass(f: PcapFrame, centerIdx: number | null): string {
+  if (centerIdx !== null && f.index === centerIdx) return 'frame-row-center';
+  if (f.status.some((s) => ['rst', 'deauth', 'zero-window', 'tls-alert', 'timeout'].includes(s))) return 'frame-row-critical';
+  if (f.status.length) return 'frame-row-warning';
+  return 'frame-row-ok';
+}
+
+export function ContextInspector() {
+  const { state, dispatch } = useAnalysis();
+  const [exporting, setExporting] = useState(false);
+  const anomaly = useMemo(
+    () => anomalyById(state.summary?.anomalies ?? [], state.selectedAnomalyId),
+    [state.summary, state.selectedAnomalyId],
+  );
+
+  const ctxFrames = useMemo(() => {
+    if (!anomaly) return [];
+    const list: PcapFrame[] = [];
+    for (let i = anomaly.contextStart; i <= anomaly.contextEnd; i++) {
+      const f = state.byIdx.get(i);
+      if (f) list.push(f);
+    }
+    return list;
+  }, [anomaly, state.byIdx]);
+
+  if (!state.summary) return null;
+
+  if (!anomaly) {
+    return (
+      <div className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center">
+        <div className="grid size-12 place-items-center rounded-full bg-muted/60 ring-1 ring-border/60">
+          <FileSearch size={20} className="text-muted-foreground" />
+        </div>
+        <p className="text-[13px] font-medium text-foreground">未选择异常点</p>
+        <p className="max-w-[240px] text-[11px] leading-relaxed text-muted-foreground">
+          在中间「异常事件」列表中点击任意一行，这里会展开该问题点的结论、证据映射与上下文帧窗口。
+        </p>
+      </div>
+    );
+  }
+
+  const sev = SEV_META[anomaly.severity];
+  const meta = FRAME_STATUS_META[anomaly.type as FrameStatus] ?? FRAME_STATUS_META['retransmit'];
+
+  const handleExport = () => {
+    if (!state.source || !ctxFrames.length) return;
+    setExporting(true);
+    try {
+      const blob = buildSubPcap(state.source, state.summary!.linktype, ctxFrames);
+      const name = `ctx_${anomaly.id}_frame${anomaly.frameIndex}_${fmtTime(anomaly.tsMs).replace(/[:.]/g, '-')}.pcap`;
+      downloadBlob(blob, name);
+      toast.success(`已导出上下文窗口（${ctxFrames.length} 帧）`, { description: name });
+    } catch (e) {
+      toast.error('导出失败', { description: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      {/* 结论卡 */}
+      <div className="shrink-0 border-b border-border/70 p-3">
+        <div className="mb-2 flex items-center gap-2">
+          <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ring-1 ${sev.cls}`}>{sev.label}</span>
+          <span className="font-hex text-[11px] text-muted-foreground">{anomaly.id}</span>
+          <span className="ml-auto font-hex text-[11px] text-muted-foreground">{fmtTime(anomaly.tsMs)}</span>
+        </div>
+        <h3 className="flex items-center gap-1.5 text-[13px] font-bold text-foreground">
+          <TriangleAlert size={14} style={{ color: meta.color }} />
+          {anomaly.title}
+        </h3>
+        <p className="mt-1.5 rounded border-l-2 bg-card/70 px-2.5 py-2 text-[11.5px] leading-relaxed text-foreground/90"
+          style={{ borderColor: meta.color }}>
+          {anomaly.conclusion}
+        </p>
+        <p className="mt-1.5 text-[10.5px] leading-relaxed text-muted-foreground">
+          <span className="font-semibold text-foreground/70">证据映射：</span>{anomaly.evidence}
+        </p>
+        <button
+          onClick={handleExport}
+          disabled={exporting || !ctxFrames.length}
+          className="mt-2.5 flex w-full items-center justify-center gap-1.5 rounded bg-primary px-3 py-1.5 text-[12px] font-semibold text-primary-foreground transition-colors duration-150 hover:bg-primary/85 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          <Download size={13} />
+          {exporting ? '正在打包…' : `导出上下文小 pcap（${ctxFrames.length} 帧）`}
+        </button>
+      </div>
+
+      {/* 上下文帧窗口列表 */}
+      <div className="flex shrink-0 items-center justify-between px-3 pt-2.5 pb-1">
+        <span className="text-[11px] font-semibold tracking-wide text-muted-foreground">
+          上下文帧窗口 #{anomaly.contextStart} – #{anomaly.contextEnd}
+        </span>
+        <span className="font-hex text-[10px] text-muted-foreground">中心帧 #{anomaly.frameIndex}</span>
+      </div>
+      <div className="thin-scroll min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+        {ctxFrames.length === 0 ? (
+          <div className="flex flex-col items-center gap-2 py-10 text-muted-foreground">
+            <PackageOpen size={18} />
+            <p className="text-[11px]">该窗口内无可展示的帧</p>
+          </div>
+        ) : (
+          <table className="w-full border-collapse text-[11px]">
+            <thead>
+              <tr className="sticky top-0 z-10 bg-card text-left text-[10px] text-muted-foreground">
+                <th className="px-1.5 py-1 font-medium">#</th>
+                <th className="px-1.5 py-1 font-medium">时间</th>
+                <th className="px-1.5 py-1 font-medium">方向</th>
+                <th className="px-1.5 py-1 font-medium">摘要</th>
+                <th className="px-1.5 py-1 font-medium">状态</th>
+              </tr>
+            </thead>
+            <tbody>
+              {ctxFrames.map((f) => (
+                <tr
+                  key={f.index}
+                  onClick={() => dispatch({ type: 'SELECT_ANOMALY', id: anomaly.id })}
+                  className={`cursor-default border-b border-border/30 transition-colors duration-100 hover:bg-accent/40 ${rowClass(f, anomaly.frameIndex)}`}
+                >
+                  <td className="px-1.5 py-1 font-hex text-muted-foreground">{f.index}</td>
+                  <td className="px-1.5 py-1 font-hex whitespace-nowrap text-foreground/80">{fmtTime(f.tsMs)}</td>
+                  <td className="px-1.5 py-1">
+                    <span className={f.dir === 'ul' ? 'text-emerald-400' : f.dir === 'dl' ? 'text-sky-400' : 'text-muted-foreground'}>
+                      {f.dir === 'ul' ? '↑上行' : f.dir === 'dl' ? '↓下行' : '—'}
+                    </span>
+                  </td>
+                  <td className="max-w-[130px] truncate px-1.5 py-1 text-foreground/85" title={f.serviceHint}>
+                    {f.serviceHint ?? (f.ssid ? `Beacon · ${f.ssid}` : '802.11')}
+                  </td>
+                  <td className="px-1.5 py-1">
+                    <span className="flex flex-wrap gap-1">
+                      {f.status.slice(0, 2).map((st) => {
+                        const m = FRAME_STATUS_META[st];
+                        return (
+                          <span key={st} className="rounded px-1 py-px text-[9px] font-semibold"
+                            style={{ color: m.color, background: m.bg }}>
+                            {m.label}
+                          </span>
+                        );
+                      })}
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </div>
+  );
+}

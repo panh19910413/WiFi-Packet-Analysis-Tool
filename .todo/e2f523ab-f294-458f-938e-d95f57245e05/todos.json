@@ -1,0 +1,27 @@
+[
+  {
+    "content": "契约+类型+pcap解析引擎+诊断规则+小pcap导出",
+    "id": "1",
+    "priority": "high",
+    "skills": [
+      "react-design"
+    ],
+    "status": "completed"
+  },
+  {
+    "content": "首页工作台装配（上传/概览/流列表/异常表/上下文帧窗口）",
+    "id": "2",
+    "priority": "high",
+    "skills": [
+      "react-design"
+    ],
+    "status": "completed"
+  },
+  {
+    "content": "构建验证与视觉验收",
+    "id": "3",
+    "priority": "medium",
+    "skills": [],
+    "status": "completed"
+  }
+]
