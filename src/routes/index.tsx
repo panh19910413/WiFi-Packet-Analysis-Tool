@@ -55,10 +55,11 @@ function WorkbenchInner() {
   const s = state.summary;
   const dec = state.decryption;
 
-  // 验收辅助：?autoDemo=1 时自动载入演示抓包
+  // 验收辅助：?autoDemo=1 时自动载入演示抓包；?sel=<异常ID> 自动选中该异常点（复现点击行→检查器渲染路径）
   useEffect(() => {
-    const dm = new URLSearchParams(window.location.search).get('demo');
-    if (dm) loadDemoScenario(dm, dispatch); else if (autoDemo) loadDemo(dispatch);
+    const q = new URLSearchParams(window.location.search);
+    const dm = q.get('demo');
+    if (dm) loadDemoScenario(dm, dispatch, q.get('sel') ?? undefined); else if (autoDemo) loadDemo(dispatch, q.get('sel') ?? undefined);
   }, [dispatch]);
 
   return (

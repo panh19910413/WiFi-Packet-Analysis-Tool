@@ -44,6 +44,18 @@ export function ContextInspector() {
     return list;
   }, [anomaly, state.byIdx]);
 
+  // Hook 必须无条件调用：treeOpen 与协议树懒解码不能放在 early-return 之后，
+  // 否则「未选择 → 已选择」切换时 hook 数量变化触发 Rendered more hooks 崩溃
+  const centerFrame = anomaly ? state.byIdx.get(anomaly.frameIndex) : undefined;
+  const [treeOpen, setTreeOpen] = useState(true);
+  const dissect = useMemo(() => {
+    if (!centerFrame) return null;
+    const d = ensureDissect(centerFrame, frameReader(state.source));
+    // 修复验证日志：选中异常点后协议树应无条件完成懒解码（不再触发 hooks 顺序崩溃）
+    console.info('[ContextInspector] dissect ok', { anomalyId: anomaly?.id, frameIndex: centerFrame.index, layers: d?.layers.length ?? 0, fields: d?.fields.length ?? 0 });
+    return d;
+  }, [centerFrame, state.source]);
+
   if (!state.summary) return null;
 
   if (!anomaly) {
@@ -62,14 +74,6 @@ export function ContextInspector() {
 
   const sev = SEV_META[anomaly.severity];
   const meta = FRAME_STATUS_META[anomaly.type as FrameStatus] ?? FRAME_STATUS_META['retransmit'];
-
-  // 中心帧协议树（懒解码，缓存到 f.dissect）
-  const centerFrame = state.byIdx.get(anomaly.frameIndex);
-  const [treeOpen, setTreeOpen] = useState(true);
-  const dissect = useMemo(() => {
-    if (!centerFrame) return null;
-    return ensureDissect(centerFrame, frameReader(state.source));
-  }, [centerFrame, state.source]);
 
   const handleExport = () => {
     if (!state.source || !ctxFrames.length) return;

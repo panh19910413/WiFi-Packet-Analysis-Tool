@@ -174,14 +174,18 @@ export async function parseFile(file: File, dispatch: (a: Action) => void) {
   }
 }
 
-/** 演示数据 */
-export function loadDemo(dispatch: (a: Action) => void) {
+/** 演示数据（selAnomalyId 用于验收复现「点击异常行→检查器渲染」路径） */
+export function loadDemo(dispatch: (a: Action) => void, selAnomalyId?: string) {
   dispatch({ type: 'PARSE_START' });
   try {
     const buf = buildSamplePcap();
     const summary = analyzePcap(buf, 'demo_office_5g.pcap', buf.byteLength);
     const frames = parsePcap(buf).frames as PcapFrame[];
     dispatch({ type: 'PARSE_DONE', summary, frames, source: buf });
+    if (selAnomalyId && summary.anomalies.some((a) => a.id === selAnomalyId)) {
+      console.info('[loadDemo] auto-select anomaly for verification', selAnomalyId);
+      dispatch({ type: 'SELECT_ANOMALY', id: selAnomalyId });
+    }
   } catch (e) {
     dispatch({ type: 'PARSE_ERROR', message: e instanceof Error ? e.message : String(e) });
   }
@@ -195,8 +199,8 @@ export function downloadDemoPcap(): void {
   });
 }
 
-/** 载入指定典型异常场景 demo pcap 并进入分析 */
-export function loadDemoScenario(id: string, dispatch: (a: Action) => void): void {
+/** 载入指定典型异常场景 demo pcap 并进入分析（selAnomalyId 用于验收复现选中路径） */
+export function loadDemoScenario(id: string, dispatch: (a: Action) => void, selAnomalyId?: string): void {
   const sc = DEMO_SCENARIOS.find((s) => s.id === id);
   if (!sc) return;
   dispatch({ type: 'PARSE_START' });
@@ -205,6 +209,10 @@ export function loadDemoScenario(id: string, dispatch: (a: Action) => void): voi
     const summary = analyzePcap(buf, sc.fileName, buf.byteLength);
     const frames = parsePcap(buf).frames as PcapFrame[];
     dispatch({ type: 'PARSE_DONE', summary, frames, source: buf });
+    if (selAnomalyId && summary.anomalies.some((a) => a.id === selAnomalyId)) {
+      console.info('[loadDemoScenario] auto-select anomaly for verification', id, selAnomalyId);
+      dispatch({ type: 'SELECT_ANOMALY', id: selAnomalyId });
+    }
   } catch (e) {
     dispatch({ type: 'PARSE_ERROR', message: e instanceof Error ? e.message : String(e) });
   }
