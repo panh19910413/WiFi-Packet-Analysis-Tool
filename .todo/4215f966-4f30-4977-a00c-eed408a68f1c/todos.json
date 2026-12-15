@@ -1,0 +1,44 @@
+[
+  {
+    "id": "p1",
+    "status": "completed",
+    "content": "P1 工程清理：tmp探针残留+chunk引用警告",
+    "priority": "medium",
+    "skills": []
+  },
+  {
+    "id": "p2",
+    "status": "completed",
+    "content": "P2 解析Web Worker化+逐帧容错错误聚合",
+    "priority": "high",
+    "skills": []
+  },
+  {
+    "id": "p3",
+    "status": "completed",
+    "content": "P3 长列表虚拟化+解密分片",
+    "priority": "high",
+    "skills": []
+  },
+  {
+    "id": "p4",
+    "status": "completed",
+    "content": "P4 WPA3-SAE/OWE握手识别+PMF+新demo场景",
+    "priority": "high",
+    "skills": []
+  },
+  {
+    "id": "p5",
+    "status": "completed",
+    "content": "P5 时序图+过滤表达式+URL分享+键盘导航",
+    "priority": "medium",
+    "skills": []
+  },
+  {
+    "id": "p6",
+    "status": "completed",
+    "content": "P6 dissect LRU内存治理+vitest回归固化",
+    "priority": "medium",
+    "skills": []
+  }
+]
