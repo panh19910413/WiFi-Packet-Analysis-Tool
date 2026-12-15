@@ -50,44 +50,10 @@ export function downloadBlob(blob: Blob, name: string): void {
 
 /** 打包多个异常点上下文为 ZIP（store 模式，无需依赖库） */
 export function buildZip(entries: { name: string; data: ArrayBufferView }[]): Blob {
-  const enc = new TextEncoder();
-  const chunks: Uint8Array<ArrayBuffer>[] = [];
-  const central: Uint8Array<ArrayBuffer>[] = [];
-  let offset = 0;
-  for (const e of entries) {
-    const src = new Uint8Array(e.data.buffer, e.data.byteOffset, e.data.byteLength);
-    const bytes = new Uint8Array(src.length);
-    bytes.set(src);
-    const nameBytes = enc.encode(e.name);
-    const crc = crc32(bytes);
-    const local = new Uint8Array(30 + nameBytes.length);
-    const lv = new DataView(local.buffer);
-    lv.setUint32(0, 0x04034b50, true);
-    lv.setUint16(4, 20, true); lv.setUint16(8, 0, true); // store
-    lv.setUint32(14, crc, true);
-    lv.setUint32(18, bytes.length, true); lv.setUint32(22, bytes.length, true);
-    lv.setUint16(26, nameBytes.length, true);
-    local.set(nameBytes, 30);
-    chunks.push(local, bytes);
-    const cen = new Uint8Array(46 + nameBytes.length);
-    const cv = new DataView(cen.buffer);
-    cv.setUint32(0, 0x02014b50, true);
-    cv.setUint16(4, 20, true); cv.setUint16(6, 20, true); cv.setUint16(10, 0, true);
-    cv.setUint32(16, crc, true);
-    cv.setUint32(20, bytes.length, true); cv.setUint32(24, bytes.length, true);
-    cv.setUint16(28, nameBytes.length, true);
-    cv.setUint32(42, offset, true);
-    cen.set(nameBytes, 46);
-    central.push(cen);
-    offset += local.length + bytes.length;
-  }
-  const centralSize = central.reduce((s, c) => s + c.length, 0);
-  const end = new Uint8Array(22);
-  const ev = new DataView(end.buffer);
-  ev.setUint32(0, 0x06054b50, true);
-  ev.setUint16(8, entries.length, true); ev.setUint16(10, entries.length, true);
-  ev.setUint32(12, centralSize, true); ev.setUint32(16, offset, true);
-  return new Blob([...chunks, ...central, end], { type: 'application/zip' });
+  const zb = new ZipBuilder();
+  // 同步兼容路径：直接按条目字节写入，不走 arrayBuffer 回读
+  for (const e of entries) zb.addSync(e.name, new Uint8Array(e.data.buffer, e.data.byteOffset, e.data.byteLength));
+  return zb.finalize();
 }
 
 let CRC_TABLE: Uint32Array | null = null;
@@ -103,4 +69,57 @@ function crc32(data: Uint8Array): number {
   let c = 0xffffffff;
   for (let i = 0; i < data.length; i++) c = CRC_TABLE[(c ^ data[i]) & 0xff] ^ (c >>> 8);
   return (c ^ 0xffffffff) >>> 0;
+}
+
+/**
+ * 流式 ZIP 构建器：add() 逐条追加（内部即时算 CRC 并释放单帧字节），
+ * 大 PCAP 全量备份时避免所有条目字节同时驻留内存。
+ */
+export class ZipBuilder {
+  private enc = new TextEncoder();
+  private parts: Blob[] = [];
+  private central: Uint8Array<ArrayBuffer>[] = [];
+  private offset = 0;
+  private count = 0;
+
+  async add(name: string, blob: Blob): Promise<void> {
+    this.addSync(name, new Uint8Array(await blob.arrayBuffer()));
+  }
+
+  /** 同步追加一条（调用方保证 bytes 为独立拷贝或可安全读取） */
+  addSync(name: string, bytes: Uint8Array): void {
+    const nameBytes = this.enc.encode(name);
+    const crc = crc32(bytes);
+    const local = new Uint8Array(30 + nameBytes.length);
+    const lv = new DataView(local.buffer);
+    lv.setUint32(0, 0x04034b50, true);
+    lv.setUint16(4, 20, true); lv.setUint16(8, 0, true); // store
+    lv.setUint32(14, crc, true);
+    lv.setUint32(18, bytes.length, true); lv.setUint32(22, bytes.length, true);
+    lv.setUint16(26, nameBytes.length, true);
+    local.set(nameBytes, 30);
+    this.parts.push(new Blob([local]), new Blob([bytes.slice().buffer as ArrayBuffer]));
+    const cen = new Uint8Array(46 + nameBytes.length);
+    const cv = new DataView(cen.buffer);
+    cv.setUint32(0, 0x02014b50, true);
+    cv.setUint16(4, 20, true); cv.setUint16(6, 20, true); cv.setUint16(10, 0, true);
+    cv.setUint32(16, crc, true);
+    cv.setUint32(20, bytes.length, true); cv.setUint32(24, bytes.length, true);
+    cv.setUint16(28, nameBytes.length, true);
+    cv.setUint32(42, this.offset, true);
+    cen.set(nameBytes, 46);
+    this.central.push(cen);
+    this.offset += local.length + bytes.length;
+    this.count++;
+  }
+
+  finalize(): Blob {
+    const centralBlob = new Blob(this.central);
+    const end = new Uint8Array(22);
+    const ev = new DataView(end.buffer);
+    ev.setUint32(0, 0x06054b50, true);
+    ev.setUint16(8, this.count, true); ev.setUint16(10, this.count, true);
+    ev.setUint32(12, centralBlob.size, true); ev.setUint32(16, this.offset, true);
+    return new Blob([...this.parts, centralBlob, end], { type: 'application/zip' });
+  }
 }

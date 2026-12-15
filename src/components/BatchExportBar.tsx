@@ -1,14 +1,17 @@
-// ============ 批量导出：全部异常点上下文 → 小 pcap 打包 ZIP ============
-import { useMemo, useState } from 'react';
+// ============ 批量导出：全部异常点上下文 → 小 pcap 打包 ZIP（流式分片，支持大 PCAP 全量遍历）============
+import { useMemo, useRef, useState } from 'react';
 import { Archive, CheckCircle2, Loader2, PackageOpen } from 'lucide-react';
 import { useAnalysis } from '@/lib/analysis-store';
-import { buildSubPcap, buildZip, downloadBlob } from '@/lib/pcap-export';
+import { buildSubPcap, downloadBlob, ZipBuilder } from '@/lib/pcap-export';
 import { STATUS_GROUPS, type AnomalyPoint, type FrameStatus, type PcapFrame } from '@/types/pcap';
 
 type Phase = 'idle' | 'working' | 'done';
 type GroupKey = keyof typeof STATUS_GROUPS;
 
 const GROUP_LABEL: Record<GroupKey, string> = { radio: '空口层', mgmt: '管理/认证', transport: '传输层', app: '应用层' };
+
+/** 每处理多少个异常点让出一次主线程（保持进度条与 UI 响应） */
+const YIELD_EVERY = 16;
 
 const shortMac = (m: string) => m.replace(/:/g, '').slice(-6).toUpperCase();
 
@@ -20,14 +23,22 @@ function contextFrames(frames: PcapFrame[], a: AnomalyPoint): PcapFrame[] {
 export function BatchExportBar() {
   const { state } = useAnalysis();
   const [phase, setPhase] = useState<Phase>('idle');
+  const [progress, setProgress] = useState({ done: 0, total: 0 });
   const [backupCount, setBackupCount] = useState(0);
   const [groups, setGroups] = useState<Set<GroupKey>>(new Set(['radio', 'mgmt', 'transport', 'app']));
+  const cancelRef = useRef(false);
 
   const anomalies = state.summary?.anomalies ?? [];
   const selected = useMemo(
     () => anomalies.filter((a) => groups.has(GROUPS_OF[a.type] ?? 'transport')),
     [anomalies, groups],
   );
+  // 真实窗口统计：逐点 ±帧数取中位数，不再用 anomalies[0] 估算
+  const windowHalf = useMemo(() => {
+    if (!selected.length) return 0;
+    const spans = selected.map((a) => Math.max(1, a.contextEnd - a.contextStart + 1)).sort((x, y) => x - y);
+    return Math.round(spans[Math.floor(spans.length / 2)] / 2);
+  }, [selected]);
   const flowLabel = useMemo(() => {
     const map = new Map<string, string>();
     for (const fl of state.summary?.flows ?? []) {
@@ -40,27 +51,38 @@ export function BatchExportBar() {
 
   async function exportAll() {
     if (!state.source || !state.summary) return;
+    cancelRef.current = false;
     setPhase('working');
-    // 让出主线程，避免大文件同步打包卡 UI
-    await new Promise((r) => setTimeout(r, 30));
+    setProgress({ done: 0, total: selected.length });
+    console.log('[batch-export] start', { total: selected.length, all: anomalies.length, linktype: state.summary.linktype });
     try {
-      const linktype = state.summary.linktype;
-      const entries = selected.map((a) => {
+      const zb = new ZipBuilder();
+      let i = 0;
+      for (const a of selected) {
+        if (cancelRef.current) {
+          console.log('[batch-export] cancelled at', i);
+          setPhase('idle');
+          return;
+        }
         const list = contextFrames(state.frames, a);
-        const blob = buildSubPcap(state.source!, linktype, list);
+        const blob = buildSubPcap(state.source, state.summary.linktype, list);
         const name = `ctx_${a.id}_${flowLabel.get(a.flowId) ?? 'global'}_f${a.contextStart}-${a.contextEnd}.pcap`;
-        return { name, blob };
-      });
-      // 读取每个 blob 为字节（arrayBuffer 兼容性优于 array）
-      const resolved = await Promise.all(
-        entries.map(async (e) => ({ name: e.name, data: new Uint8Array(await e.blob.arrayBuffer()) })),
-      );
-      const zip = buildZip(resolved);
+        await zb.add(name, blob);
+        i++;
+        if (i % YIELD_EVERY === 0 || i === selected.length) {
+          setProgress({ done: i, total: selected.length });
+          // 让出主线程，避免大文件同步打包卡 UI
+          await new Promise((r) => setTimeout(r, 0));
+        }
+      }
+      const zip = zb.finalize();
       const base = state.summary.fileName.replace(/\.(pcap|pcapng|cap)$/i, '');
       downloadBlob(zip, `${base}_anomaly_contexts.zip`);
-      setBackupCount(selected.length);
+      console.log('[batch-export] done', { count: i, zipSize: zip.size });
+      setBackupCount(i);
       setPhase('done');
-    } catch {
+    } catch (e) {
+      console.error('[batch-export] failed', e);
       setPhase('idle');
     }
   }
@@ -72,9 +94,21 @@ export function BatchExportBar() {
       </div>
       <div className="min-w-0 flex-1">
         <p className="truncate text-[12px] font-semibold leading-tight">异常上下文批量备份</p>
-        <p className="text-[10.5px] leading-tight text-muted-foreground">
-          共 {anomalies.length} 个异常点 · 已选 {selected.length} 个生成 ±{Math.max(1, Math.round((anomalies[0]?.contextEnd ?? 11) - (anomalies[0]?.contextStart ?? 1)) / 2)} 帧窗口的小 pcap，打包 ZIP
-        </p>
+        {phase === 'working' ? (
+          <div className="mt-0.5 flex items-center gap-2">
+            <div className="h-1 w-32 overflow-hidden rounded-full bg-secondary">
+              <div
+                className="h-full rounded-full bg-primary transition-[width] duration-150"
+                style={{ width: progress.total ? `${Math.round((progress.done / progress.total) * 100)}%` : '0%' }}
+              />
+            </div>
+            <span className="font-hex text-[10.5px] text-muted-foreground">{progress.done}/{progress.total}</span>
+          </div>
+        ) : (
+          <p className="text-[10.5px] leading-tight text-muted-foreground">
+            共 {anomalies.length} 个异常点 · 已选 {selected.length} 个生成 ±{Math.max(1, windowHalf)} 帧窗口的小 pcap，打包 ZIP
+          </p>
+        )}
       </div>
       {/* 按协议层分组过滤 */}
       <div className="flex items-center gap-1">
@@ -101,21 +135,23 @@ export function BatchExportBar() {
           <CheckCircle2 size={13} /> 已备份 {backupCount} 个窗口
         </span>
       )}
-      <button
-        onClick={exportAll}
-        disabled={phase === 'working' || selected.length === 0}
-        className="flex items-center gap-1.5 rounded border border-primary/50 bg-primary/15 px-3 py-1.5 text-[12px] font-semibold text-primary transition-colors duration-200 hover:bg-primary/25 disabled:cursor-not-allowed disabled:opacity-40"
-      >
-        {phase === 'working' ? (
-          <>
-            <Loader2 size={13} className="animate-spin" /> 打包中…
-          </>
-        ) : (
-          <>
-            <PackageOpen size={13} /> 导出全部 ZIP
-          </>
-        )}
-      </button>
+      {phase === 'working' ? (
+        <button
+          onClick={() => { cancelRef.current = true; }}
+          className="rounded border border-border/60 px-3 py-1.5 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+        >
+          取消
+        </button>
+      ) : (
+        <button
+          onClick={exportAll}
+          disabled={selected.length === 0}
+          className="flex items-center gap-1.5 rounded border border-primary/50 bg-primary/15 px-3 py-1.5 text-[12px] font-semibold text-primary transition-colors duration-200 hover:bg-primary/25 disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          <PackageOpen size={13} /> 导出全部 ZIP
+        </button>
+      )}
+      {phase === 'working' && <Loader2 size={13} className="animate-spin text-primary" />}
     </div>
   );
 }

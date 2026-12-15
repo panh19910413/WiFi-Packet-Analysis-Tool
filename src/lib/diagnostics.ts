@@ -5,6 +5,9 @@ import { getFrameBytes } from './pcap-parser';
 
 type Ext = PcapFrame & { staMac?: string; apMac?: string; ssid?: string };
 
+/** 异常点输出上限：大 PCAP 全量备份场景可调高（每点约 ±10 帧窗口，内存与 UI 列表渲染随之增长） */
+export const ANOMALY_CAP = 5000;
+
 const TCP_FLAG = { FIN: 0x01, SYN: 0x02, RST: 0x04, PSH: 0x08, ACK: 0x10 };
 
 /** 基于 seq/ack 的 TCP 重传、乱序、快重传、窗口停滞、keepalive、挥手异常标注（就地修改 frames） */
@@ -355,7 +358,7 @@ export function detectAnomalies(frames: Ext[], flows: StaApFlow[], byIdx: Map<nu
         severity: SEV[st], title: meta.title, conclusion: meta.why,
         evidence: buildEvidence(f, related), contextStart: ctxStart, contextEnd: ctxEnd, tsMs: f.tsMs,
       });
-      if (out.length > 600) return out; // 上限保护
+      if (out.length > ANOMALY_CAP) return out; // 上限保护（大 PCAP 全量备份可调高，见 AGENTS.md）
     }
   }
   return out.sort((a, b) => a.tsMs - b.tsMs);
