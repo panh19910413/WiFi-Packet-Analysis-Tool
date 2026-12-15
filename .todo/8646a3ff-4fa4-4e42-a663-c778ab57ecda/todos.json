@@ -1,0 +1,26 @@
+[
+  {
+    "id": "u1",
+    "status": "completed",
+    "content": "协议树默认收起，点击再展开",
+    "skills": []
+  },
+  {
+    "id": "u2",
+    "status": "completed",
+    "content": "沙箱模拟用户全场景点UI压测",
+    "skills": []
+  },
+  {
+    "id": "u3",
+    "status": "completed",
+    "content": "沙箱模拟用户全测试库数据压测",
+    "skills": []
+  },
+  {
+    "id": "u4",
+    "status": "completed",
+    "content": "复核测试数据库按需增量下载支持",
+    "skills": []
+  }
+]

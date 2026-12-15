@@ -199,13 +199,16 @@ export function downloadDemoPcap(): void {
   });
 }
 
-/** 载入指定典型异常场景 demo pcap 并进入分析（selAnomalyId 用于验收复现选中路径） */
-export function loadDemoScenario(id: string, dispatch: (a: Action) => void, selAnomalyId?: string): void {
+/** 载入指定典型异常场景 demo pcap 并进入分析（首次使用会增量下载该场景组 chunk；selAnomalyId 用于验收复现选中路径） */
+export async function loadDemoScenario(id: string, dispatch: (a: Action) => void, selAnomalyId?: string): Promise<void> {
   const sc = DEMO_SCENARIOS.find((s) => s.id === id);
   if (!sc) return;
   dispatch({ type: 'PARSE_START' });
   try {
-    const buf = sc.build();
+    const t0 = performance.now();
+    const buf = await buildDemoPcap(id); // 动态 import 场景组 chunk → 按需增量下载
+    if (!buf) throw new Error('未知场景 id: ' + id);
+    console.info('[loadDemoScenario] chunk+build done', id, Math.round(performance.now() - t0) + 'ms');
     const summary = analyzePcap(buf, sc.fileName, buf.byteLength);
     const frames = parsePcap(buf).frames as PcapFrame[];
     dispatch({ type: 'PARSE_DONE', summary, frames, source: buf });
@@ -218,12 +221,13 @@ export function loadDemoScenario(id: string, dispatch: (a: Action) => void, selA
   }
 }
 
-/** 下载指定典型异常场景的 pcap 文件 */
+/** 下载指定典型异常场景的 pcap 文件（同样走场景组 chunk 增量加载） */
 export function downloadDemoScenarioPcap(id: string): void {
   const sc = DEMO_SCENARIOS.find((s) => s.id === id);
   if (!sc) return;
-  import('./pcap-export').then(({ downloadBlob }) => {
-    downloadBlob(new Blob([sc.build()], { type: 'application/vnd.tcpdump.pcap' }), sc.fileName);
+  Promise.all([buildDemoPcap(id), import('./pcap-export')] as const).then(([buf, { downloadBlob }]) => {
+    if (!buf) return;
+    downloadBlob(new Blob([buf], { type: 'application/vnd.tcpdump.pcap' }), sc.fileName);
   });
 }
 
