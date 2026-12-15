@@ -1,30 +1,26 @@
 [
   {
-    "content": "Node脚本驱动13场景+边界输入引擎级回归",
-    "id": "t1",
-    "status": "completed",
-    "skills": [],
-    "priority": "high"
+    "content": "协议树默认收起，点击再展开",
+    "id": "u1",
+    "status": "in_progress",
+    "skills": []
   },
   {
-    "content": "修复测试发现的引擎/数据问题",
-    "id": "t2",
-    "status": "completed",
-    "skills": [],
-    "priority": "high"
+    "content": "沙箱模拟用户全场景点UI压测",
+    "id": "u2",
+    "status": "pending",
+    "skills": []
   },
   {
-    "content": "UI关键视图截图验收(空态/异常/AP利用率/6G)",
-    "id": "t3",
-    "status": "completed",
-    "skills": [],
-    "priority": "medium"
+    "content": "沙箱模拟用户全测试库数据压测",
+    "id": "u3",
+    "status": "pending",
+    "skills": []
   },
   {
-    "content": "汇总测试报告交付",
-    "id": "t4",
-    "status": "completed",
-    "skills": [],
-    "priority": "medium"
+    "content": "复核测试数据库按需增量下载支持",
+    "id": "u4",
+    "status": "pending",
+    "skills": []
   }
 ]

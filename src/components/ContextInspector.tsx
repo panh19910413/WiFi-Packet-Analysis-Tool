@@ -47,7 +47,7 @@ export function ContextInspector() {
   // Hook 必须无条件调用：treeOpen 与协议树懒解码不能放在 early-return 之后，
   // 否则「未选择 → 已选择」切换时 hook 数量变化触发 Rendered more hooks 崩溃
   const centerFrame = anomaly ? state.byIdx.get(anomaly.frameIndex) : undefined;
-  const [treeOpen, setTreeOpen] = useState(true);
+  const [treeOpen, setTreeOpen] = useState(false); // 协议树默认收起，点击标题栏再展开
   const dissect = useMemo(() => {
     if (!centerFrame) return null;
     const d = ensureDissect(centerFrame, frameReader(state.source));
