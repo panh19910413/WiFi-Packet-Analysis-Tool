@@ -1,7 +1,8 @@
 // ============ 密钥与解密控制面板 ============
 import { useEffect, useRef, useState } from 'react';
-import { FileKey2, KeyRound, Trash2, Upload, CheckCircle2, XCircle, ShieldCheck } from 'lucide-react';
+import { Eye, EyeOff, FileKey2, KeyRound, Trash2, Upload, CheckCircle2, XCircle, ShieldCheck } from 'lucide-react';
 import { useAnalysis, importEapol } from '@/lib/analysis-store';
+import { loadStoredKeys, saveStoredKeys, clearStoredKeys, isMasked, setMasked, type StoredKey } from '@/lib/key-store';
 import type { KeyInput } from '@/types/pcap';
 
 export function KeyPanel() {
@@ -11,10 +12,31 @@ export function KeyPanel() {
   const [ssid, setSsid] = useState('');
   const [value, setValue] = useState('');
   const [err, setErr] = useState<string | null>(null);
+  const [masked, setMaskedUI] = useState(isMasked());
   const fileRef = useRef<HTMLInputElement>(null);
 
   const canSubmit =
     value.trim().length > 0 && (kind === 'pmk' ? /^[0-9a-fA-F]{64}$/.test(value.trim()) : ssid.trim().length > 0);
+
+  // 启动时恢复上次录入的密钥（store 侧 ADD_KEY 在 source 未就绪时会暂存，解析完成后自动重放推导链路）
+  const restored = useRef(false);
+  useEffect(() => {
+    if (restored.current) return;
+    restored.current = true;
+    const stored = loadStoredKeys();
+    if (stored.length) {
+      console.info('[key-panel] 恢复持久化密钥', stored.length, '条');
+      for (const k of stored) dispatch({ type: 'ADD_KEY', key: { kind: k.kind, ssid: k.ssid, value: k.value } });
+    }
+  }, [dispatch]);
+
+  // 密钥列表变化时同步持久化（去重口径与 store 一致：kind+ssid+value）
+  useEffect(() => {
+    if (!restored.current) return;
+    const uniq = new Map<string, StoredKey>();
+    for (const k of dec.keys) uniq.set(`${k.kind}|${k.ssid ?? ''}|${k.value}`, { kind: k.kind, ssid: k.ssid, value: k.value });
+    saveStoredKeys([...uniq.values()]);
+  }, [dec.keys]);
 
   // 验收辅助：?ssid=<SSID>&pass=<密码> 时自动应用一次口令（仅首轮、去重）
   const autoApplied = useRef(false);
@@ -38,6 +60,18 @@ export function KeyPanel() {
     const key: KeyInput = { kind, ssid: kind === 'passphrase' ? ssid.trim() : undefined, value: value.trim() };
     dispatch({ type: 'ADD_KEY', key });
     setValue('');
+  }
+
+  function toggleMask() {
+    const v = !masked;
+    setMaskedUI(v);
+    setMasked(v);
+  }
+
+  function onClearStored() {
+    clearStoredKeys();
+    // 逐个移除当前会话密钥（每次删 index 0，直到清空）
+    for (let i = dec.keys.length; i > 0; i--) dispatch({ type: 'REMOVE_KEY', index: 0 });
   }
 
   function onPickFile(e: React.ChangeEvent<HTMLInputElement>) {
@@ -110,7 +144,9 @@ export function KeyPanel() {
             <li key={i} className="flex items-center gap-1.5 rounded border border-border/40 bg-secondary/40 px-2 py-1 text-[11px]">
               <FileKey2 size={11} className="shrink-0 text-muted-foreground" />
               <span className="truncate">
-                {k.kind === 'passphrase' ? `${k.ssid ?? '?'} / ${'*'.repeat(Math.min(k.value.length, 12))}` : `PMK ${k.value.slice(0, 10)}…`}
+                {k.kind === 'passphrase'
+                  ? `${k.ssid ?? '?'} / ${masked ? '*'.repeat(Math.min(k.value.length, 12)) : k.value}`
+                  : masked ? `PMK ${k.value.slice(0, 10)}…` : `PMK ${k.value}`}
               </span>
               <button
                 onClick={() => dispatch({ type: 'REMOVE_KEY', index: i })}
@@ -123,6 +159,28 @@ export function KeyPanel() {
           ))}
         </ul>
       )}
+
+      {/* 持久化控制：掩码切换 + 清除已存密钥 */}
+      <div className="flex items-center justify-between gap-1 text-[10.5px] text-muted-foreground">
+        <button
+          onClick={toggleMask}
+          title={masked ? '点击显示明文密钥' : '点击隐藏密钥内容'}
+          className="flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-secondary hover:text-foreground"
+        >
+          {masked ? <Eye size={11} /> : <EyeOff size={11} />}
+          {masked ? '显示密钥' : '隐藏密钥'}
+        </button>
+        <span className="truncate">密钥仅存本机，下次启动自动恢复</span>
+        {dec.keys.length > 0 && (
+          <button
+            onClick={onClearStored}
+            title="清除本机保存的全部密钥"
+            className="shrink-0 rounded px-1.5 py-0.5 transition-colors hover:bg-secondary hover:text-red-400"
+          >
+            清除已存
+          </button>
+        )}
+      </div>
 
       {/* 握手状态 */}
       {dec.handshakes.length > 0 && (

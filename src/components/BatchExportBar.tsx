@@ -4,7 +4,6 @@ import { Archive, CheckCircle2, Loader2, PackageOpen } from 'lucide-react';
 import { useAnalysis, buildContextPcap } from '@/lib/analysis-store';
 import { downloadBlob, ZipBuilder } from '@/lib/pcap-export';
 import { saveBackupZip } from '@/lib/backup-store';
-import { BackupSettings } from './BackupSettings';
 import { STATUS_GROUPS, type AnomalyPoint, type FrameStatus, type PcapFrame } from '@/types/pcap';
 
 type Phase = 'idle' | 'working' | 'done';
@@ -154,7 +153,6 @@ export function BatchExportBar() {
           {savedTo ? `已写入「${savedTo}」共 ${backupCount} 个窗口` : `已备份 ${backupCount} 个窗口`}
         </span>
       )}
-      <BackupSettings />
       {phase === 'working' ? (
         <button
           onClick={() => { cancelRef.current = true; }}
