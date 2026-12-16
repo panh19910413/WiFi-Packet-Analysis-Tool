@@ -12,6 +12,7 @@ import { derivePmk, derivePtk, verifyEapolMic, computePmkid, hexToBytes, bytesTo
 import { cacheTemporalKey, ccmpDecryptFrames, ccmpDecryptFramesAsync, clearTkCache } from './ccmp-run';
 import { analyzeApUtilization } from './ap-utilization';
 import { scanPcapIndex, makeAsyncFrameReader, readRawRange, STREAM_THRESHOLD, type FsaFileHandle } from './pcap-index';
+import { loadBackupDir } from './backup-store';
 import { makeGiantPcapHandle } from './giant-pcap-synth';
 
 export interface AppState {
@@ -322,6 +323,8 @@ export function AnalysisProvider({ children }: { children: ReactNode }) {
     decryption: emptyDec, utilization: [],
   });
   useEffect(() => { setDecryptPump(dispatch); return () => setDecryptPump(null); }, [dispatch]);
+  // 启动时恢复上次配置的备份目录（句柄存 IndexedDB，写入前再确认权限）
+  useEffect(() => { void loadBackupDir(); }, []);
   const value = useMemo(() => ({ state, dispatch }), [state]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

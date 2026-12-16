@@ -3,6 +3,8 @@ import { useMemo, useRef, useState } from 'react';
 import { Archive, CheckCircle2, Loader2, PackageOpen } from 'lucide-react';
 import { useAnalysis, buildContextPcap } from '@/lib/analysis-store';
 import { downloadBlob, ZipBuilder } from '@/lib/pcap-export';
+import { saveBackupZip } from '@/lib/backup-store';
+import { BackupSettings } from './BackupSettings';
 import { STATUS_GROUPS, type AnomalyPoint, type FrameStatus, type PcapFrame } from '@/types/pcap';
 
 type Phase = 'idle' | 'working' | 'done';
@@ -32,6 +34,7 @@ export function BatchExportBar() {
   const [phase, setPhase] = useState<Phase>('idle');
   const [progress, setProgress] = useState({ done: 0, total: 0 });
   const [backupCount, setBackupCount] = useState(0);
+  const [savedTo, setSavedTo] = useState<string | null>(null);
   const [groups, setGroups] = useState<Set<GroupKey>>(new Set(['radio', 'mgmt', 'transport', 'app']));
   const cancelRef = useRef(false);
 
@@ -88,7 +91,11 @@ export function BatchExportBar() {
       }
       const zip = zb.finalize();
       const base = state.summary.fileName.replace(/\.(pcap|pcapng|cap)$/i, '');
-      downloadBlob(zip, `${base}_anomaly_contexts.zip`);
+      const zipName = `${base}_anomaly_contexts.zip`;
+      // 已配置备份目录则直写磁盘，否则回退浏览器下载
+      const saved = await saveBackupZip(zip, zipName);
+      if (!saved) downloadBlob(zip, zipName);
+      setSavedTo(saved);
       setBackupCount(i);
       setPhase('done');
     } catch (e) {
@@ -143,9 +150,11 @@ export function BatchExportBar() {
       </div>
       {phase === 'done' && (
         <span className="flex items-center gap-1 text-[11px] font-medium text-emerald-400">
-          <CheckCircle2 size={13} /> 已备份 {backupCount} 个窗口
+          <CheckCircle2 size={13} />
+          {savedTo ? `已写入「${savedTo}」共 ${backupCount} 个窗口` : `已备份 ${backupCount} 个窗口`}
         </span>
       )}
+      <BackupSettings />
       {phase === 'working' ? (
         <button
           onClick={() => { cancelRef.current = true; }}

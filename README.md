@@ -13,7 +13,7 @@ Wi-Fi 抓包本地分析工作台。拖入 `.pcap` / `.pcapng` 文件，即可�
 | 协议树 | Wireshark 风格逐字段解码，覆盖 LLC/SNAP、IPv4/IPv6/ARP、TCP/UDP/ICMP、DNS/DHCP/TLS/HTTP/RADIUS/MQTT |
 | WPA2 解密 | 从四次握手推导 PMK/PTK，校验 MIC，CCMP 解密数据帧 |
 | 大文件 | 数十 GB 文件流式索引，元数据常驻内存、payload 常驻磁盘 |
-| 批量导出 | 按异常层过滤，导出带上下文的小 pcap ZIP |
+| 批量导出 | 按异常层过滤，导出带上下文的小 pcap ZIP；可设置本地备份目录直写（跨启动延续，不支持的浏览器回退下载） |
 | 演示场景 | 内置 13 个典型异常场景，无需准备抓包即可体验 |
 
 ## 快速开始
