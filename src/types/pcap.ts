@@ -201,6 +201,121 @@ export interface AnomalyPoint {
   tsMs: number;
 }
 
+// ==================== P0：目标组 / 周期流 / 事件 / 校验 契约 ====================
+
+/** 目标组定位：SSID → BSSID → STA 清单，含候选打分与握手匹配摘要 */
+export interface TargetGroup {
+  id: string;
+  ssid?: string;
+  bssid: string;
+  /** 该 BSSID 下观测到的 STA（按帧数降序） */
+  stas: Array<{ mac: string; frames: number; upFrames: number; downFrames: number }>;
+  /** 候选置信度 0-100（帧量、双向性、握手完整度综合） */
+  score: number;
+  /** 判定依据（人类可读） */
+  reasons: string[];
+  /** 握手匹配摘要：该组内完整/不完整握手数 */
+  handshake: { total: number; complete: number; pmkid?: string };
+  /** 模式判定：A=可解密（有完整握手或已装密钥），B=仅观测（无密钥） */
+  mode: 'A' | 'B';
+  /** 是否由用户人工指定（人工兜底优先于自动打分） */
+  manual?: boolean;
+}
+
+/** 周期流识别结果（模式 A：udp.stream；模式 B：STA×方向节奏签名） */
+export interface StreamPattern {
+  id: string;
+  flowId: string;
+  /** A = 应用层周期流（UDP 端口对稳定）；B = 空口节奏签名（无应用层可见性） */
+  mode: 'A' | 'B';
+  /** 识别依据：udp.stream / cadence / frame-length-signature */
+  detector: 'udp.stream' | 'cadence' | 'frame-length-signature';
+  /** 周期估计（ms） */
+  periodMs: number;
+  /** 周期抖动（ms，标准差） */
+  jitterMs: number;
+  /** 置信分层：high ≥0.8 / medium ≥0.5 / low <0.5 */
+  confidence: 'high' | 'medium' | 'low';
+  confidenceScore: number;
+  /** 参与识别的帧数 */
+  samples: number;
+  /** 双向探测：是否上下行都观测到节奏 */
+  bidirectional: boolean;
+  /** 端点描述，如 "192.168.1.50:51234 → 10.0.0.5:5000/udp" */
+  endpoint?: string;
+}
+
+/** Δt 指标与分级（RFC 3550 J + 30/60ms 双口径） */
+export interface DeltaMetrics {
+  /** 样本数 */
+  samples: number;
+  /** 平均 Δt（ms） */
+  meanMs: number;
+  /** Δt 偏差 d = |Δt - 期望周期| 的均值（ms） */
+  meanDeviationMs: number;
+  /** RFC 3550 抖动 J（ms） */
+  jitterMs: number;
+  /** 30ms 口径超阈帧数 */
+  over30: number;
+  /** 60ms 口径超阈帧数 */
+  over60: number;
+  /** 疑似套包（30ms 口径命中但未达 60ms） */
+  suspected: number;
+  /** 确认套包（60ms 口径命中） */
+  confirmed: number;
+  /** 被剔除的 retry/重复帧数 */
+  excluded: number;
+}
+
+/** 事件状态机：由异常点/套包证据聚合而成，带生命周期 */
+export interface StreamEvent {
+  id: string;
+  flowId: string;
+  /** 事件类型（取主导异常类型） */
+  type: FrameStatus;
+  severity: 'critical' | 'warning' | 'info';
+  /** 生命周期状态 */
+  state: 'open' | 'closed' | 'merged' | 'escalated' | 'orphan';
+  /** 开始/结束时间（epoch ms） */
+  startMs: number;
+  endMs: number;
+  /** 持续时长（ms） */
+  durationMs: number;
+  /** 事件内异常点 id 列表 */
+  anomalyIds: string[];
+  /** 事件内帧 index 范围 */
+  frameStart: number;
+  frameEnd: number;
+  /** 峰值指标（如最大 Δt / 最大抖动） */
+  peakMs: number;
+  /** 峰值发生时刻 */
+  peakAtMs: number;
+  /** 合并来源事件 id（state=merged 时） */
+  mergedFrom?: string[];
+  /** 升级来源事件 id（state=escalated 时） */
+  escalatedFrom?: string;
+  /** 结论摘要 */
+  summary: string;
+}
+
+/** verify 五项门禁结果 */
+export interface VerifyReport {
+  /** 1. 覆盖完整性：解析帧 / 总帧 */
+  coverage: { parsed: number; total: number; skipped: number; ok: boolean };
+  /** 2. 事件一致性：事件帧范围是否落在已解析帧内 */
+  events: { total: number; consistent: number; ok: boolean };
+  /** 3. 切片可读性：导出切片能否回读为合法 pcap */
+  slices: { total: number; readable: number; ok: boolean };
+  /** 4. 清单完整性：sha256 清单条目数是否与产物数一致 */
+  manifest: { entries: number; expected: number; ok: boolean };
+  /** 5. 报告完整性：CSV/JSON 是否含必需列/字段 */
+  reports: { checked: number; ok: boolean };
+  /** 总体是否通过 */
+  pass: boolean;
+  /** 未通过项说明 */
+  failures: string[];
+}
+
 export interface AnalysisSummary {
   fileName: string;
   fileSize: number;
