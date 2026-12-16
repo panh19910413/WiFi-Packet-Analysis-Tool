@@ -1,0 +1,58 @@
+[
+  {
+    "id": "p1",
+    "status": "completed",
+    "content": "P0-1 流式模式应用层异常漏检：detectAnomaliesAsync + MERGE_ANOMALIES 回写",
+    "priority": "high",
+    "skills": []
+  },
+  {
+    "id": "p2",
+    "status": "completed",
+    "content": "P0-2 测试改覆盖新入口，删除 buildSubPcap/buildZip 旧实现",
+    "priority": "high",
+    "skills": []
+  },
+  {
+    "id": "p3",
+    "status": "completed",
+    "content": "P1-3 ap-utilization 单次遍历分桶（核实已达标）",
+    "priority": "high",
+    "skills": []
+  },
+  {
+    "id": "p4",
+    "status": "completed",
+    "content": "P1-4 diagnostics 无响应检测改单次线性扫描",
+    "priority": "high",
+    "skills": []
+  },
+  {
+    "id": "p5",
+    "status": "completed",
+    "content": "P1-5 BatchExportBar 上下文帧改二分定位",
+    "priority": "high",
+    "skills": []
+  },
+  {
+    "id": "p6",
+    "status": "completed",
+    "content": "P2-6 FlowList 流列表虚拟化",
+    "priority": "medium",
+    "skills": []
+  },
+  {
+    "id": "p7",
+    "status": "completed",
+    "content": "P2-7 ContextInspector 上下文帧行点击跳转生效",
+    "priority": "medium",
+    "skills": []
+  },
+  {
+    "id": "p8",
+    "status": "completed",
+    "content": "pnpm test + pnpm run build 收敛验证",
+    "priority": "high",
+    "skills": []
+  }
+]
