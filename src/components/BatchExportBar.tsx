@@ -55,16 +55,11 @@ export function BatchExportBar() {
     cancelRef.current = false;
     setPhase('working');
     setProgress({ done: 0, total: selected.length });
-    console.log('[batch-export] start', {
-      total: selected.length, all: anomalies.length, linktype: state.summary.linktype,
-      mode: state.fileHandle ? 'streaming' : 'memory',
-    });
     try {
       const zb = new ZipBuilder();
       let i = 0;
       for (const a of selected) {
         if (cancelRef.current) {
-          console.log('[batch-export] cancelled at', i);
           setPhase('idle');
           return;
         }
@@ -87,7 +82,6 @@ export function BatchExportBar() {
       const zip = zb.finalize();
       const base = state.summary.fileName.replace(/\.(pcap|pcapng|cap)$/i, '');
       downloadBlob(zip, `${base}_anomaly_contexts.zip`);
-      console.log('[batch-export] done', { count: i, zipSize: zip.size });
       setBackupCount(i);
       setPhase('done');
     } catch (e) {

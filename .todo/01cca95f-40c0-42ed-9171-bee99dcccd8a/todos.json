@@ -1,0 +1,44 @@
+[
+  {
+    "content": "全面 review：核心链路（首页/store/DropZone/检查器/异常表）",
+    "id": "r1",
+    "priority": "high",
+    "skills": [],
+    "status": "completed"
+  },
+  {
+    "content": "全面 review：其余组件与 lib 模块（Explore 代理）",
+    "id": "r2",
+    "priority": "high",
+    "skills": [],
+    "status": "completed"
+  },
+  {
+    "content": "修复 P0 真实 bug：ARP 字段名、PMF 全局误标、ccmp-run undefined MAC、日志清理误伤",
+    "id": "r3",
+    "priority": "high",
+    "skills": [],
+    "status": "completed"
+  },
+  {
+    "content": "修复 P1 健壮性/体验：DropZone 校验、AnomalyTable 键盘、FlowList 搜索、DecryptedViewer 行高、KeyPanel 截断提示",
+    "id": "r4",
+    "priority": "high",
+    "skills": [],
+    "status": "completed"
+  },
+  {
+    "content": "清理 51 处调试日志与性能热点（O(n²) 扫描）",
+    "id": "r5",
+    "priority": "medium",
+    "skills": [],
+    "status": "completed"
+  },
+  {
+    "content": "pnpm test + pnpm run build 收敛验证",
+    "id": "r6",
+    "priority": "high",
+    "skills": [],
+    "status": "completed"
+  }
+]

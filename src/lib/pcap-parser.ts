@@ -164,7 +164,7 @@ export function decodeFrame(data: Uint8Array, origLen: number, index: number, ts
         if (!(present & (1 << bit))) continue;
         switch (bit) {
           case 0: p += 4; break;                 // TSFT(u64)
-          case 1: f.flags = rd8(); if (f.flags & 0x04) { f.fcsError = true; console.log('[parser] frame', index, 'radiotap flags bit2 → FCS bad'); } break; // Flags（bit2 = FCS bad）
+          case 1: f.flags = rd8(); if (f.flags & 0x04) f.fcsError = true; break; // Flags（bit2 = FCS bad）
           case 2: f.rateKbps = rd8() / 2; break; // Rate(500kbps 单位)
           case 3: rd16(); break;                 // Channel
           case 4: rd8(); break;                  // FHSS
@@ -210,7 +210,7 @@ function parse80211(f: FrameExt, d: Uint8Array) {
   f.moreFrags = !!(fc & 0x0008);
   f.powerSave = !!(fc & 0x0040);
   f.encrypted = !!(fc & 0x4000); // Protected Frames bit
-  if (type === 2) { f.order = !!(fc & 0x8000); if (f.order) console.log('[parser] frame', f.index, 'QoS order bit set (A-MSDU)'); }
+  if (type === 2) f.order = !!(fc & 0x8000); // QoS order 位 = A-MSDU 携带
   if (f.retry && type === 2) f.status.push('retry-bit');
   const toDS = !!(fc & 0x0100), fromDS = !!(fc & 0x0200);
   f.addr1 = MAC(d, 4); f.addr2 = MAC(d, 10); f.addr3 = MAC(d, 16);
@@ -219,8 +219,8 @@ function parse80211(f: FrameExt, d: Uint8Array) {
   else if (!toDS && fromDS) { f.dir = 'dl'; f.staMac = f.addr1; f.apMac = f.addr3; }
   else if (toDS && fromDS) { f.dir = 'ds'; f.addr4 = MAC(d, 24); hdr = 30; f.staMac = f.addr4; f.apMac = f.addr3; }
   else { f.dir = 'unknown'; f.staMac = f.addr2; f.apMac = f.addr1; }
-  if (type === 2 && subtype >= 8) { if (hdr !== 30) hdr = 26; console.log('[parser] frame', f.index, 'QoS data → hdr=', hdr, 'order =', !!(fc & 0x8000), 'protected =', !!(fc & 0x4000)); } // QoS：+2B seqctl（4地址帧保持 30）
-  if (f.fcsError) { f.status.push('bad-fcs'); console.log('[parser] frame', f.index, 'bad-fcs (radiotap fcsError)'); }
+  if (type === 2 && subtype >= 8 && hdr !== 30) hdr = 26; // QoS：+2B seqctl（4地址帧保持 30）
+  if (f.fcsError) f.status.push('bad-fcs');
   if (type === 0 && (subtype === 12 || subtype === 13)) {
     f.status.push('deauth');
     if (d.length >= hdr + 2) f.statusReason = d[hdr] | (d[hdr + 1] << 8); // Reason Code

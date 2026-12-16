@@ -125,7 +125,6 @@ export async function scanPcapIndex(
   } else {
     throw new Error('不是有效的 pcap/pcapng 文件（魔数不匹配）');
   }
-  console.info('[pcap-index] streaming scan start', { name: file.name, sizeMB: Math.round(size / 1048576), mode, linktype });
 
   // ---- 分块扫描 ----
   let idx = 1;
@@ -209,7 +208,6 @@ export async function scanPcapIndex(
 
   if (truncated) warnings.push(`帧数超过索引预算 ${MAX_INDEX_FRAMES.toLocaleString()}，仅索引前 ${frames.length.toLocaleString()} 帧`);
   warnings.push('大文件流式模式：原始数据常驻磁盘，查看/导出时按需读取');
-  console.info('[pcap-index] scan done', { frames: frames.length, truncated, ms: Math.round(performance.now() - t0) });
   return { frames: frames as PcapFrame[], linktype, fileSize: size, truncated, warnings };
 }
 

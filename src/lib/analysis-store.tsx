@@ -93,7 +93,6 @@ function reducer(s: AppState, a: Action): AppState {
     // 无源数据时仅暂存口令（例如验收 URL ?ssid=&pass= 早于 pcap 载入），PARSE_DONE 的 withDerived→runKeys 会补跑
     case 'ADD_KEY': {
       const ns = { ...s, decryption: { ...s.decryption, keys: [...s.decryption.keys, a.key], lastError: undefined } };
-      console.log('[analysis-store] ADD_KEY sourceReady =', !!((s.source || s.fileHandle) && s.frames.length), 'keys =', ns.decryption.keys.length);
       return s.frames.length && (s.source || s.fileHandle) ? runKeys(ns) : ns;
     }
     case 'DECRYPT_CONTINUE': {
@@ -109,7 +108,6 @@ function reducer(s: AppState, a: Action): AppState {
           .then((res) => {
             decryptRunning = false;
             if (!pump || res.done >= s.decryption.encryptedTotal || res.added === 0) {
-              console.info('[decrypt] streaming pass done', res);
               return;
             }
             pump({ type: 'MERGE_DECRYPTED', added: res.added, done: res.done });
@@ -122,7 +120,6 @@ function reducer(s: AppState, a: Action): AppState {
       if (s.summary) for (const fl of s.summary.flows) fl.decryptedFrames = fl.frames.filter((i) => s.byIdx.get(i)?.decrypted).length;
       const next = { ...s, decryption: { ...s.decryption, decryptedCount: total } };
       if (added > 0 && total < s.decryption.encryptedTotal && pump) queueMicrotask(() => pump({ type: 'DECRYPT_CONTINUE' }));
-      else console.info('[decrypt] chunked pass done', { total, encryptedTotal: s.decryption.encryptedTotal });
       return next;
     }
     case 'MERGE_DECRYPTED': {
@@ -163,10 +160,8 @@ function withDerivedStream(s: AppState): AppState {
   const encryptedTotal = s.frames.filter((f) => f.encrypted).length;
   const base: AppState = { ...s, decryption: { ...s.decryption, encryptedTotal } };
   const handle = s.fileHandle;
-  console.log('[analysis-store] stream handshake extraction start', { frames: s.frames.length, encryptedTotal });
   void extractHandshakesAsync(s.frames, makeAsyncFrameReader(handle))
     .then((hs) => {
-      console.log('[analysis-store] stream handshakes found', hs.length);
       decryptPump?.({ type: 'MERGE_HANDSHAKES', extra: hs });
     })
     .catch((e) => console.error('[analysis-store] stream handshake extraction failed', e));
@@ -262,7 +257,6 @@ async function runKeysStream(
     }
   }
   const err = pairs.length ? undefined : lastErr ?? (s.decryption.keys.length ? 'MIC 校验未通过：口令/PMK 不匹配，或抓包缺少完整四次握手（msg1+msg2）' : undefined);
-  console.log('[analysis-store] runKeysStream done', { pairs: pairs.length, err });
   return { installed: pairs, lastError: err };
 }
 
@@ -287,7 +281,6 @@ function eapolBodyOf(source: ArrayBuffer, f: PcapFrame): Uint8Array | null {
   const blen = (bytes[off + 2] << 8) | bytes[off + 3];
   const start = off + 4;
   const end = Math.min(bytes.length, start + (blen > 0 ? blen : 124));
-  console.log('[analysis-store] eapolBodyOf frame', f.index, 'snapOff =', off, 'bodyLen field =', blen, 'start =', start, 'end =', end, 'frameLen =', bytes.length);
   return bytes.subarray(start, end);
 }
 
@@ -324,10 +317,8 @@ export function useAnalysis() {
 async function runAnalyze(buf: ArrayBuffer, name: string, dispatch: (a: Action) => void, selAnomalyId?: string) {
   const t0 = performance.now();
   const summary = await analyzePcapAsync(buf, name, buf.byteLength);
-  console.info('[analyze] worker done', name, `frames=${summary.totalFrames} skipped=${summary.skippedFrames ?? 0}`, Math.round(performance.now() - t0) + 'ms');
   dispatch({ type: 'PARSE_DONE', summary, frames: summary.frames, source: buf });
   if (selAnomalyId && summary.anomalies.some((a) => a.id === selAnomalyId)) {
-    console.info('[analyze] auto-select anomaly for verification', selAnomalyId);
     dispatch({ type: 'SELECT_ANOMALY', id: selAnomalyId });
   }
 }
@@ -377,7 +368,6 @@ function buildStreamSummary(frames: PcapFrame[], linktype: number, fileName: str
   }
   flows.sort((a, b) => b.frames.length - a.frames.length);
   const anomalies = frames.length ? safeDetect(frames, flows, byIdx) : [];
-  console.info('[pcap-index] stream summary built', { flows: flows.length, anomalies: anomalies.length, ms: Math.round(performance.now() - t0) });
   return {
     fileName, fileSize, linktype,
     captureStart: frames[0]?.tsMs ?? 0,
@@ -437,7 +427,6 @@ export async function loadGiantVirtual(
 ) {
   const GiB = 1024 * 1024 * 1024;
   const totalSize = Math.max(1, Math.round(sizeGiB)) * GiB;
-  console.info('[analysis-store] loadGiantVirtual start', { sizeGiB, totalSize });
   await parseFileStreaming(makeGiantPcapHandle(totalSize), `virtual_${Math.round(sizeGiB)}gb.pcap`, totalSize, dispatch, onProgress, signal);
 }
 
@@ -464,7 +453,6 @@ export async function loadDemoScenario(id: string, dispatch: (a: Action) => void
     const t0 = performance.now();
     const buf = await buildDemoPcap(id); // 动态 import 场景组 chunk → 按需增量下载
     if (!buf) throw new Error('未知场景 id: ' + id);
-    console.info('[loadDemoScenario] chunk+build done', id, Math.round(performance.now() - t0) + 'ms');
     await runAnalyze(buf, sc.fileName, dispatch, selAnomalyId);
   } catch (e) {
     dispatch({ type: 'PARSE_ERROR', message: e instanceof Error ? e.message : String(e) });
@@ -522,6 +510,5 @@ export async function buildContextPcap(state: AppState, list: PcapFrame[]): Prom
     ? last.offset + ((last as unknown as { _ngBlockLen?: number })._ngBlockLen ?? last.capturedLen + 40)
     : last.offset + 16 + last.capturedLen;
   const raw = await readRawRange(state.fileHandle, start, end);
-  console.log('[analysis-store] context range read', { frames: list.length, bytes: raw.length, from: first.index, to: last.index });
   return buildSubPcapFromSegments(raw.buffer as ArrayBuffer, linktype, list, start);
 }

@@ -42,7 +42,6 @@ function encryptedDataFrame(tk: Uint8Array, pn6: number[], prio: number, plainL3
   ccmpHdr[4] = pn6[2]; ccmpHdr[5] = pn6[3]; ccmpHdr[6] = pn6[4]; ccmpHdr[7] = pn6[5];
   const out = new Uint8Array(hdr.length + ccmpHdr.length + body.length);
   out.set(hdr); out.set(ccmpHdr, 26); out.set(body, 34);
-  console.log('[eapol-decrypt] encrypted frame bytes =', out.length, 'pn =', pn6.join(','), 'fc1 =', hdr[1].toString(16), 'ccmp@26 prioByte =', ccmpHdr[2]);
   return out;
 }
 
@@ -60,7 +59,6 @@ function ipv4TcpHttp(path: string, host: string): Uint8Array {
   d[20] = sp >> 8; d[21] = sp & 0xff; d[22] = dp >> 8; d[23] = dp & 0xff;
   d[32] = 0x50; d[33] = 0x18; d[34] = 0xff; d[35] = 0xff;
   d.set(http, 40);
-  console.log('[eapol-decrypt] ipv4TcpHttp total =', total, 'sp@20..23 =', d[20], d[21], d[22], d[23], 'http@40.. =', JSON.stringify(new TextDecoder().decode(d.subarray(40, 60))));
   return d;
 }
 

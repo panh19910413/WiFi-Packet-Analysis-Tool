@@ -72,10 +72,9 @@ function findEapol(d: Uint8Array, linktype: number): number {
     let hdr = toDS && fromDS ? 30 : 24;
     // QoS 数据帧（subtype≥8）恒有 2B seqctl，与 Protected 位无关（与 parser L219 口径一致）
     if (type === 2 && subtype >= 8 && !(toDS && fromDS)) hdr = 26;
-    console.log('[eapol-extract] findEapol fc =', fc.toString(16), 'type', type, 'subtype', subtype, 'protected', protectedBit, '→ hdr =', hdr);
     if (d.length < hdr + 8) return -1;
     // LLC SNAP: aa aa 03 00 00 00 + ethertype 88-8e
-    if (d[hdr] === 0xaa && d[hdr + 1] === 0xaa && ((d[hdr + 6] << 8) | d[hdr + 7]) === 0x888e) { console.log('[eapol-extract] EAPOL found at hdr =', hdr, 'subtype =', subtype); return hdr + 8; }
+    if (d[hdr] === 0xaa && d[hdr + 1] === 0xaa && ((d[hdr + 6] << 8) | d[hdr + 7]) === 0x888e) return hdr + 8;
     return -1;
   }
   if (linktype === 1) {
@@ -107,7 +106,6 @@ function parseEapol(d: Uint8Array, off: number): EapolInfo | null {
   const kedLen = (d[kedOff] << 8) | d[kedOff + 1];
   const mic = d.subarray(kedOff + 2, kedOff + 34);
   const keyData = d.subarray(kedOff + 34, Math.min(d.length, kedOff + 34 + kedLen));
-  console.log('[eapol-extract] parseEapol off =', off, 'replay =', replay, 'nonce[0..8] =', Array.from(nonce.subarray(0, 8), (b) => b.toString(16)), 'mic[0..4] =', Array.from(mic.subarray(0, 4), (b) => b.toString(16)));
   return { descVer, keyInfo, replay, nonce, mic, keyData };
 }
 
@@ -137,18 +135,17 @@ export function extractHandshakes(frames: PcapFrame[], readBytes: FrameBytesRead
   for (const f of frames) {
     if (!f.eapol || !f.staMac || !f.apMac) continue;
     const bytes = readBytes(f);
-    if (!bytes) { console.log('[eapol-extract] frame', f.index, 'readBytes = null offset =', f.offset, 'capLen =', f.capturedLen); continue; }
+    if (!bytes) continue;
     const off = findEapol(bytes, f.linktype);
-    if (off < 0) { console.log('[eapol-extract] frame', f.index, 'findEapol = -1 len =', bytes.length, 'linktype =', f.linktype, 'bytes[24..34] =', Array.from(bytes.subarray(24, 34), (b) => b.toString(16))); continue; }
+    if (off < 0) continue;
     const info = parseEapol(bytes, off);
-    if (!info) { console.log('[eapol-extract] frame', f.index, 'parseEapol = null off =', off, 'd[off] =', bytes[off], 'bodyLen =', (bytes[off + 2] << 8) | bytes[off + 3], 'descType =', bytes[off + 4]); continue; }
+    if (!info) continue;
     // 方向判定：msg1/msg3 来自 AP（Install bit 在 msg3），msg2/msg4 来自 STA
     const fromAp = f.dir === 'dl' || (info.keyInfo & 0x0080) !== 0 && f.dir !== 'ul';
     const isMsg1 = fromAp && !(info.keyInfo & 0x0040) && info.nonce.length === 32 && hasBits(info.nonce);
     const isMsg3 = fromAp && (info.keyInfo & 0x0040) !== 0; // Install bit
     const isMsg2 = !fromAp && !(info.keyInfo & 0x0040) && hasBits(info.mic);
     const isMsg4 = !fromAp && (info.keyInfo & 0x0040) !== 0 || (!fromAp && !hasBits(info.mic) && !isMsg2);
-    console.log('[eapol-extract] frame', f.index, 'dir =', f.dir, 'keyInfo = 0x' + info.keyInfo.toString(16), 'replay =', info.replay, '→ m1', isMsg1, 'm2', isMsg2, 'm3', isMsg3, 'm4', isMsg4);
     const key = `${f.staMac}|${f.apMac}`;
     let rec = map.get(key);
     if (!rec) {
@@ -195,7 +192,6 @@ export async function extractHandshakesAsync(frames: PcapFrame[], readBytes: Asy
     const bytes = await readBytes(f);
     if (bytes) syncFrames.push({ frame: f, bytes });
   }
-  console.log('[eapol-extract] async loaded eapol candidate frames', syncFrames.length);
   const bytesByIdx = new Map<number, Uint8Array>(syncFrames.map((x) => [x.frame.index, x.bytes]));
   return extractHandshakes(syncFrames.map((x) => x.frame), (f) => bytesByIdx.get(f.index) ?? null);
 }

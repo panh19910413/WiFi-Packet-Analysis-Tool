@@ -28,7 +28,7 @@ export function DropZone() {
   const handleFiles = (files: FileList | null) => {
     const file = files?.[0];
     if (!file) return;
-    const ok = ACCEPT_EXT.some((e) => file.name.toLowerCase().endsWith(e)) || file.size > 0;
+    const ok = ACCEPT_EXT.some((e) => file.name.toLowerCase().endsWith(e));
     if (!ok) {
       dispatch({ type: 'PARSE_ERROR', message: '请选择 .pcap / .pcapng 抓包文件' });
       return;
@@ -45,7 +45,6 @@ export function DropZone() {
     }
     // 非 Chromium 无 FSA：大文件只能整内存载入，明确告知风险后仍尝试
     if (file.size > STREAM_THRESHOLD) {
-      console.warn('[dropzone] large file without streaming support, falling back to in-memory parse', file.name, file.size);
       dispatch({ type: 'PARSE_ERROR', message: `该浏览器不支持流式索引，${(file.size / 1073741824).toFixed(1)} GB 文件将尝试整载内存（可能失败），建议使用 Chrome/Edge` });
     }
     void parseFile(file, dispatch);
@@ -56,7 +55,6 @@ export function DropZone() {
     try {
       const picked = await pickLargePcapFile();
       if (!picked) return; // 用户取消选择
-      console.log('[dropzone] streaming open', { name: picked.name, sizeGB: +(picked.size / 1073741824).toFixed(2) });
       const ac = new AbortController();
       abortRef.current = ac;
       setScan({ name: picked.name, bytesRead: 0, totalBytes: picked.size, frames: 0 });
@@ -72,13 +70,11 @@ export function DropZone() {
   };
 
   const cancelScan = () => {
-    console.log('[dropzone] scan cancelled by user');
     abortRef.current?.abort();
   };
 
   /** 载入虚拟几十 GB 测试样本：零磁盘占用，走与真实大文件相同的流式扫描链路 */
   const handleLoadGiant = async (sizeGiB: number) => {
-    console.log('[dropzone] virtual giant load', sizeGiB + 'GB');
     const ac = new AbortController();
     abortRef.current = ac;
     setScan({ name: `virtual_${sizeGiB}gb.pcap（合成）`, bytesRead: 0, totalBytes: sizeGiB * 1073741824, frames: 0 });

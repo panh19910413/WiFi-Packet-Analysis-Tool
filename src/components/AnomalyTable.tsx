@@ -60,8 +60,9 @@ export function AnomalyTable() {
     const onKey = (e: KeyboardEvent) => {
       if (!list.length) return;
       const t = e.target as HTMLElement | null;
-      const inInput = !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA');
-      if (inInput && e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+      const inInput = !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
+      // 输入框内保留原生光标移动，不劫持方向键
+      if (inInput) return;
       if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Enter') return;
       const cur = list.findIndex((a) => a.id === state.selectedAnomalyId);
       if (e.key === 'Enter') {

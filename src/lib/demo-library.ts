@@ -35,7 +35,6 @@ async function loadGroup(group: keyof typeof scenarioLoaders): Promise<ScenarioB
   const hit = groupCache.get(group);
   if (hit) return hit;
   const mod = await scenarioLoaders[group]();
-  console.info('[demo-library] scenario group chunk loaded', group);
   groupCache.set(group, mod.builders);
   return mod.builders;
 }

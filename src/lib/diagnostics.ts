@@ -41,12 +41,9 @@ export function annotateTcp(frames: Ext[]): void {
       const m = seqAck.match(/^(\d+)\s*\/\s*(\d+)$/);
       if (m) { tcpSeq = +m[1]; tcpAck = +m[2]; }
     }
-    const ipTotal = f.dissect?.fields.find((x) => x.name === 'IP 头长');
-    void ipTotal;
     // L2 头长：按 subtype/地址数推断（QoS +2B，四地址再 +4B）；再加 LLC/SNAP 8 + IPv4 20 + TCP 20
     const l2 = (f.fcType === 2 && (f.subtype ?? 0) >= 8 ? 26 : 24) + (f.addr4 ? 4 : 0);
     const payloadLen = Math.max(0, f.capturedLen - l2 - 8 - 20 - 20);
-    if (payloadLen > 0 && tcpSeq === undefined) console.log('[diagnostics] frame', f.index, 'seqAck missing → nextSeq fallback', 'l2 =', l2, 'capturedLen =', f.capturedLen);
     if (payloadLen > 0 && tcpSeq !== undefined) {
       if (expected !== undefined) {
         if (tcpSeq < expected) {
@@ -93,7 +90,7 @@ export function annotateTcp(frames: Ext[]): void {
     // Keepalive：纯 ACK 无载荷且距上次活动 45~75s 区间
     if (payloadLen === 0 && (f.tcpFlags & TCP_FLAG.ACK) && !(f.tcpFlags & (TCP_FLAG.FIN | TCP_FLAG.RST | TCP_FLAG.SYN))) {
       const idle = f.tsMs - prevAct;
-      if (idle > 45000 && idle < 75000) { f.status.push('keepalive'); console.log('[diagnostics] keepalive hit frame', f.index, 'idle =', idle, 'ms'); }
+      if (idle > 45000 && idle < 75000) f.status.push('keepalive');
     }
     // 四次挥手异常：FIN 后 2s 内未见对向 FIN/ACK 完成
     if (f.tcpFlags & TCP_FLAG.FIN) {
@@ -128,22 +125,23 @@ export function annotateNoResponse(frames: Ext[]): void {
     const svc = f.serviceHint ?? '';
     const isQuery = svc.includes('DNS') && f.dissect?.fields.some((x) => x.name === 'Flags' && x.value.includes('query'));
     const isReply = svc.includes('DNS') && f.dissect?.fields.some((x) => x.name === 'Flags' && x.value.includes('response'));
-    const isArpReq = f.ethertype === 0x0806 && f.dissect?.fields.some((x) => x.name === 'Op' && x.value === '1');
-    const isArpRep = f.ethertype === 0x0806 && f.dissect?.fields.some((x) => x.name === 'Op' && x.value === '2');
+    // ARP 操作码字段在 dissect 中名为「操作」，值为 'who-has <ip>' / 'reply <ip> is <mac>'
+    const arpOp = f.ethertype === 0x0806 ? f.dissect?.fields.find((x) => x.name === '操作')?.value : undefined;
+    const isArpReq = arpOp !== undefined && arpOp.startsWith('who-has');
+    const isArpRep = arpOp !== undefined && arpOp.startsWith('reply');
     if (isQuery || isArpReq) {
-      const key = isArpReq ? `arp:${f.dstIP ?? f.dissect?.fields.find((x) => x.name === 'TPA')?.value ?? '?'}` : dnsPairKey(f);
+      const key = isArpReq ? `arp:${arpOp!.slice(8).trim()}` : dnsPairKey(f);
       pendingReq.push({ f, kind: isArpReq ? 'arp' : 'dns', key });
     } else if (isReply || isArpRep) {
       const key = isArpRep ? `arp:${f.srcIP ?? '?'}` : dnsPairKey(f);
       answered.add(key);
     }
   }
-  const byIdx = new Map(frames.map((x) => [x.index, x]));
+  // 单次线性扫描：记录每个请求之后是否还存在「时间差 > 1s」的帧（避免 O(pending×n)）
+  const lastTs = frames.length ? frames[frames.length - 1].tsMs : 0;
   for (const p of pendingReq) {
     if (answered.has(p.key)) continue;
-    // 查找其后是否有任意帧时间超过 1s（说明已静默足够久仍无响应）
-    const later = [...byIdx.values()].find((x) => x.index > p.f.index && x.tsMs - p.f.tsMs > 1000);
-    if (later) p.f.status.push('no-response');
+    if (lastTs - p.f.tsMs > 1000) p.f.status.push('no-response');
   }
 }
 
@@ -156,14 +154,19 @@ export function annotateEapol(frames: Ext[]): void {
     if (!seen.has(k)) seen.set(k, []);
     seen.get(k)!.push(f.tsMs);
   }
-  for (const [, tsList] of seen) {
-    if (tsList.length > 8) {
-      // 握手反复：标记最后一段密集 EAPOL 帧
-      for (let i = 4; i < tsList.length; i++) {
-        if (tsList[i] - tsList[i - 4] < 3000) {
-          const f = frames.find((x) => x.eapol && x.tsMs === tsList[i]);
-          if (f && !f.status.includes('eapol-retry')) f.status.push('eapol-retry');
-        }
+  // 握手反复：同 STA-AP 对 EAPOL 帧 >8 且存在 3s 内连续 5 帧的密集段 → 标记该段帧
+  const eapolByPair = new Map<string, Ext[]>();
+  for (const f of frames) {
+    if (!f.eapol) continue;
+    const k = `${f.staMac}|${f.apMac}`;
+    if (!eapolByPair.has(k)) eapolByPair.set(k, []);
+    eapolByPair.get(k)!.push(f);
+  }
+  for (const [, list] of eapolByPair) {
+    if (list.length <= 8) continue;
+    for (let i = 4; i < list.length; i++) {
+      if (list[i].tsMs - list[i - 4].tsMs < 3000 && !list[i].status.includes('eapol-retry')) {
+        list[i].status.push('eapol-retry');
       }
     }
   }
@@ -187,27 +190,23 @@ export function annotateAmsdu(frames: Ext[]): void {
 
 /** 应用层补充标注：ICMP 不可达 / RADIUS Access-Reject（dissect 已解析字段，此处映射为异常状态） */
 export function annotateIcmpRadius(frames: Ext[]): void {
-  let hits = 0;
   for (const f of frames) {
     if (!f.dissect) continue;
     const find = (name: string) => f.dissect!.fields.find((x) => x.name === name)?.value;
     const type = find('类型'); // ICMP：'3 code X（不可达）'
-    if (type && /^3\s/.test(type)) { f.status.push('icmp-unreachable'); hits++; }
+    if (type && /^3\s/.test(type)) f.status.push('icmp-unreachable');
     const code = find('Code'); // RADIUS：'3（Access-Reject） · Identifier N'
-    if (code && code.includes('Access-Reject')) { f.status.push('radius-reject'); hits++; }
+    if (code && code.includes('Access-Reject')) f.status.push('radius-reject');
   }
-  console.log('[diagnostics] annotateIcmpRadius hits =', hits);
 }
 
 /** PS-Poll 超时：STA 发出 PS-Poll（subtype 6）后 1s 内 AP 无任何下行帧响应 */
 export function annotatePsPoll(frames: Ext[]): void {
-  let hits = 0;
   for (const f of frames) {
     if (f.fcType !== 0 || f.subtype !== 6 || !f.staMac || !f.apMac) continue;
     const resp = frames.find((x) => x.index > f.index && x.dir === 'dl' && x.apMac === f.apMac && x.tsMs - f.tsMs <= 1000);
-    if (!resp) { f.status.push('ps-poll-timeout'); hits++; }
+    if (!resp) f.status.push('ps-poll-timeout');
   }
-  console.log('[diagnostics] annotatePsPoll hits =', hits);
 }
 
 /** 弱信号：RSSI < -70dBm */

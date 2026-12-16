@@ -109,7 +109,7 @@ export function DecryptedViewer() {
 
       <VirtualList
         items={decrypted}
-        itemHeight={45}
+        itemHeight={38}
         className="thin-scroll min-h-0 flex-1 overflow-y-auto p-2.5"
         empty={
           <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center">

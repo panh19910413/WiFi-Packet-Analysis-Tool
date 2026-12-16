@@ -34,7 +34,6 @@ export const builders: ScenarioBuilders = {
     fr.push({ dt: 0.2, f: { dir: 'dl', sta: '01:00:5E:7F:00:FB', ap: AP, eapolMsg: 3, eapolAnonce: ANONCE, eapolSnonce: SNONCE, eapolMic: MIC_FAKE } });
     fr.push({ dt: 6.0, f: { dir: 'dl', sta: STA1, ap: AP, srcIP: GW, dstIP: '192.168.1.50', sport: 443, dport: 51234, seq: 30000, ack: 9000, payload: 200 } });
     // assemble6（linktype 127 + radiotap flags bit2 = FailFCS）→ parser case 1 置 fcsError → bad-fcs
-    console.log('[mgmt-ext] bad-fcs-gtk frames =', fr.length, '(assemble6 fcsBad=true)');
     return assemble6(fr, 36, -55, true);
   },
 };

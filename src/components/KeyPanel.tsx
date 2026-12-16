@@ -25,7 +25,6 @@ export function KeyPanel() {
     const s = q.get('ssid'); const p = q.get('pass');
     if (s && p && p.length >= 8) {
       autoApplied.current = true;
-      console.log('[KeyPanel] auto apply key from URL ssid =', s, 'passLen =', p.length, 'summaryReady =', !!state.summary);
       dispatch({ type: 'ADD_KEY', key: { kind: 'passphrase', ssid: s, value: p } });
     }
   }, [state.decryption.keys.length, dispatch]);
@@ -143,6 +142,11 @@ export function KeyPanel() {
               </div>
             );
           })}
+          {dec.handshakes.length > 4 && (
+            <p className="px-2 text-[10px] text-muted-foreground">
+              另有 {dec.handshakes.length - 4} 组握手未展开（仅显示前 4 组）
+            </p>
+          )}
         </div>
       )}
 

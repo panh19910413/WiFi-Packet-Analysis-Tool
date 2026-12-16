@@ -55,7 +55,6 @@ export function buildFrame(o: DemoFrameInput): Uint8Array {
   if (o.fc !== undefined) {
     const d = new Uint8Array(24 + (o.mgmtBody?.length ?? 0));
     d[0] = o.fc & 0xff; d[1] = (o.fc >> 8) & 0xff; // 完整 16 位 frame control（subtype≥8 需高位）
-  console.log('[demo-synth] mgmt fc =', o.fc.toString(16), '→ type', (o.fc >> 2) & 3, 'subtype', (o.fc >> 4) & 15);
     d[2] = 0x3c; d[3] = 0x00;
     const a1 = o.ap === 'ff:ff:ff:ff:ff:ff' && o.dir === 'ul' ? o.ap : o.dir === 'dl' ? o.sta : o.ap;
     const a2 = o.dir === 'dl' ? o.ap : o.sta;
@@ -69,7 +68,6 @@ export function buildFrame(o: DemoFrameInput): Uint8Array {
   if (o.icmpPayload) {
     // icmpPayload 是完整 ICMP 报文，必须作为 L3 body；payload 缺省/过短/为数字占位时以其回填
     pl = o.icmpPayload;
-    console.log('[demo-synth] icmpPayload len =', pl.length, '回填 ipBody');
   }
   // DNS 快捷构造：payload 由 dnsName/dnsTxid 生成，UDP 承载
   let dnsQ: number[] | null = null;
@@ -82,7 +80,6 @@ export function buildFrame(o: DemoFrameInput): Uint8Array {
   const isRawL3 = !!o.ethertype && !o.icmpPayload; // ARP 等：SNAP 后直接是 L3 载荷
   const isQos = o.order || o.protected; // A-MSDU/加密帧均为 QoS 数据帧（subtype 8，头 24B + 2B seqctl）
   const fc1 = (isQos ? 0x08 : 0) | (o.dir === 'ul' ? 0x01 : 0x02) | (o.retry ? 0x08 : 0) | (o.order ? 0x80 : 0);
-  console.log('[demo-synth] buildFrame fc1 =', fc1.toString(16), 'order =', !!o.order, 'protected =', !!o.protected);
   const qosOff = isQos ? 2 : 0; // QoS 数据帧在地址区后多 2B seqctl，LLC/SNAP 整体后移
   const snapO = 24 + qosOff;
   if (o.rawFrame && o.wrapUdp) {
@@ -109,7 +106,6 @@ export function buildFrame(o: DemoFrameInput): Uint8Array {
     const ulu = 8 + pl.length;
     d[l4u + 4] = ulu >> 8; d[l4u + 5] = ulu & 0xff;
     d.set(pl, l4u + 8);
-    console.log('[demo-synth] rawFrame+UDP wrap len =', d.length, 'sport/dport =', spu, dpu);
     return d;
   }
   if (o.rawFrame) {
@@ -179,7 +175,6 @@ function eapolFrame(o: DemoFrameInput): Uint8Array {
   const descStart = snap + 4; // key descriptor 起点 = 12（snap+4），EAPOL 头占 snap..snap+3
   eapol[snap] = 0x03; eapol[snap + 1] = 0x00; eapol[snap + 2] = bodyLen >> 8; eapol[snap + 3] = bodyLen & 0xff; // EAPOL header (type=3, len)
   p = descStart; // 描述符从 snap+4 起写入
-  console.log('[demo-synth] eapol msg', m, 'descStart =', descStart, 'bodyLen =', bodyLen, 'hdr bytes =', eapol[snap], eapol[snap + 1], eapol[snap + 2], eapol[snap + 3]);
   eapol[p++] = 0x02; // descriptor type RSN
   eapol[p++] = 0x03; // descriptor version 2 = WPA2
   eapol[p++] = keyInfo >> 8; eapol[p++] = keyInfo & 0xff;
@@ -196,7 +191,6 @@ function eapolFrame(o: DemoFrameInput): Uint8Array {
     eapol.fill(0, descStart + 80, descStart + 96);
     const body = eapol.subarray(descStart);
     const mic = o.eapolMicFn(body);
-    console.log('[demo-synth] eapol msg', m, 'real MIC =', Array.from(mic, (b) => b.toString(16).padStart(2, '0')).join(''), 'bodyLen =', body.length, 'descStart =', descStart);
     eapol.set(mic, descStart + 80);
   } else {
     eapol.set(hexToBytesLocal(o.eapolMic ?? '').subarray(0, 32), p);
@@ -206,10 +200,8 @@ function eapolFrame(o: DemoFrameInput): Uint8Array {
     // GTK IE：id=254 len=... 简化填充
     for (let i = 0; i < ked; i++) eapol[p++] = (i * 7) & 0xff;
   }
-  console.log('[demo-synth] eapol msg', m, 'written bytes =', p, 'buffer =', eapol.length, bodyLen > 0 ? '' : '');
   const hdr = new Uint8Array(24);
   hdr[0] = 0x08; hdr[1] = (fromAp ? 0x02 : 0x01) | (o.protected ? 0x40 : 0); // 非 QoS 数据帧（subtype 0，头 24B）+ Protected(bit14→d1|=0x40)
-  console.log('[demo-synth] eapol msg', m, 'protected =', !!o.protected, 'fc =', hdr[0].toString(16), hdr[1].toString(16), 'hdr = 24B (non-QoS)');
   hdr[2] = 0x3c; hdr[3] = 0x01;
   const a1 = fromAp ? o.sta : o.ap, a2 = fromAp ? o.ap : o.sta;
   macBytes(a1).forEach((b, i) => (hdr[4 + i] = b));
@@ -217,7 +209,6 @@ function eapolFrame(o: DemoFrameInput): Uint8Array {
   macBytes(o.ap).forEach((b, i) => (hdr[16 + i] = b));
   const out = new Uint8Array(hdr.length + eapol.length);
   out.set(hdr); out.set(eapol, hdr.length);
-  console.log('[demo-synth] eapol msg', m, 'fromAp =', fromAp, 'bytes =', out.length);
   return out;
 }
 
@@ -343,7 +334,7 @@ function rtWrap(ch: number, sigDbm: number, body: Uint8Array, fcsBad = false): U
   iv.setUint32(4, (1 << 1) | (1 << 5) | (1 << 11), true); // flags + dbmsignal + channel
   // present 字段按位序对齐遍历：flags(bit1,align1)→it[8]，signal(bit5,align1)→it[9]，channel(bit11,align2)→it[10]
   iv.setUint8(8, fcsBad ? 0x04 : 0); // Flags bit2 = FailFCS
-  if (fcsBad) console.log('[demo-synth] rtWrap flags@it[8] = 0x04 (FailFCS) sigDbm =', sigDbm);
+  
   iv.setInt8(9, sigDbm);
   iv.setUint16(10, f6(ch) & 0xffff, true);
   iv.setUint16(12, 0x140, true);

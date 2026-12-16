@@ -55,7 +55,6 @@ export function ContextInspector() {
   const syncDissect = useMemo(() => {
     if (!centerFrame || streaming) return null;
     const d = ensureDissect(centerFrame, frameReader(state.source));
-    console.info('[ContextInspector] dissect ok', { anomalyId: anomaly?.id, frameIndex: centerFrame.index, layers: d?.layers.length ?? 0, fields: d?.fields.length ?? 0 });
     return d;
   }, [centerFrame, state.source, streaming, anomaly?.id]);
 
@@ -71,7 +70,6 @@ export function ContextInspector() {
         if (cancelled) return;
         if (!bytes) { console.warn('[ContextInspector] stream read failed for frame', centerFrame.index); setAsyncDissect(null); return; }
         const d = centerFrame.dissect ?? ensureDissect(centerFrame, () => bytes);
-        console.info('[ContextInspector] stream dissect ok', { anomalyId: anomaly?.id, frameIndex: centerFrame.index, layers: d?.layers.length ?? 0 });
         if (!cancelled) setAsyncDissect(d ?? null);
       } catch (e) {
         console.error('[ContextInspector] stream dissect failed', e);

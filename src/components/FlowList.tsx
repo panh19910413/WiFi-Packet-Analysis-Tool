@@ -1,6 +1,6 @@
 // ============ STA-AP 流列表：健康分环 + 流量统计，点击过滤异常表 ============
-import { useMemo } from 'react';
-import { ArrowDown, ArrowUp, CheckCircle2, Search, Wifi } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { ArrowDown, ArrowUp, CheckCircle2, Search, Wifi, X } from 'lucide-react';
 import { useAnalysis } from '@/lib/analysis-store';
 import type { StaApFlow } from '@/types/pcap';
 
@@ -120,24 +120,58 @@ function FlowCard({ flow, active, onClick }: { flow: StaApFlow; active: boolean;
 export function FlowList() {
   const { state, dispatch } = useAnalysis();
   const flows = state.summary?.flows ?? [];
+  const [q, setQ] = useState('');
   const totalAnomalies = flows.reduce((s, f) => s + f.anomalyCount, 0);
+
+  const shown = useMemo(() => {
+    const kw = q.trim().toLowerCase();
+    if (!kw) return flows;
+    return flows.filter(
+      (f) =>
+        (f.ssid ?? '').toLowerCase().includes(kw) ||
+        f.staMac.toLowerCase().includes(kw) ||
+        f.apMac.toLowerCase().includes(kw) ||
+        (f.dominantService ?? '').toLowerCase().includes(kw),
+    );
+  }, [flows, q]);
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-background">
       <div className="flex shrink-0 items-center gap-2 border-b border-border/60 px-3 py-2">
-        <Search size={13} className="text-muted-foreground" />
         <h2 className="text-[12px] font-bold tracking-wide">STA-AP 流</h2>
         <span className="font-hex ml-auto rounded bg-muted/70 px-1.5 py-0.5 text-[10px] text-muted-foreground">
           {flows.length} 条 · {totalAnomalies} 异常
         </span>
+      </div>
+      <div className="relative shrink-0 border-b border-border/40 px-2.5 py-1.5">
+        <Search size={12} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-muted-foreground" />
+        <input
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          placeholder="按 SSID / MAC / 协议过滤"
+          className="h-6 w-full rounded border border-border/50 bg-background pl-6 pr-6 text-[11px] outline-none transition-colors focus:border-primary/60"
+        />
+        {q && (
+          <button
+            onClick={() => setQ('')}
+            aria-label="清除过滤"
+            className="absolute right-4 top-1/2 -translate-y-1/2 text-muted-foreground transition-colors hover:text-foreground"
+          >
+            <X size={11} />
+          </button>
+        )}
       </div>
       <div className="thin-scroll min-h-0 flex-1 space-y-2 overflow-y-auto p-2.5">
         {flows.length === 0 ? (
           <p className="px-2 py-8 text-center text-[11px] text-muted-foreground">
             未识别到 STA↔AP 数据流（文件可能不含 802.11 数据帧）
           </p>
+        ) : shown.length === 0 ? (
+          <p className="px-2 py-8 text-center text-[11px] text-muted-foreground">
+            没有匹配「{q}」的流
+          </p>
         ) : (
-          flows.map((f) => (
+          shown.map((f) => (
             <FlowCard
               key={f.id}
               flow={f}

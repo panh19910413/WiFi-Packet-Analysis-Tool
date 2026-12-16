@@ -51,6 +51,8 @@ export function analyzeApUtilization(frames: PcapFrame[], apFilter?: Set<string>
     airtime: number; total: number; retry: number; mgmt: number; bytes: number;
     stas: Map<string, number>; channels: Map<number, number>; ssids: Set<string>;
     buckets: Map<number, { air: number; span: number }>; // bucket(ms) → 该桶内 airtime 与首末帧时刻
+    bands: Map<'2.4G' | '5G' | '6G', number>; // 频段投票（单次扫描内累计，避免二次全帧扫描）
+    pmfRequired: boolean; pmfCapable: boolean;
     firstTs: number; lastTs: number;
   }
   const map = new Map<string, Acc>();
@@ -62,7 +64,7 @@ export function analyzeApUtilization(frames: PcapFrame[], apFilter?: Set<string>
     if (apFilter && !apFilter.has(ap)) continue;
     let a = map.get(ap);
     if (!a) {
-      a = { airtime: 0, total: 0, retry: 0, mgmt: 0, bytes: 0, stas: new Map(), channels: new Map(), ssids: new Set(), buckets: new Map(), firstTs: f.tsMs, lastTs: f.tsMs };
+      a = { airtime: 0, total: 0, retry: 0, mgmt: 0, bytes: 0, stas: new Map(), channels: new Map(), ssids: new Set(), buckets: new Map(), bands: new Map(), pmfRequired: false, pmfCapable: false, firstTs: f.tsMs, lastTs: f.tsMs };
       map.set(ap, a);
     }
     const at = frameAirtimeMs(f);
@@ -74,6 +76,10 @@ export function analyzeApUtilization(frames: PcapFrame[], apFilter?: Set<string>
     if (f.staMac) a.stas.set(f.staMac, (a.stas.get(f.staMac) ?? 0) + 1);
     if (f.channel) a.channels.set(f.channel, (a.channels.get(f.channel) ?? 0) + 1);
     if (f.ssid) a.ssids.add(f.ssid);
+    const bd = f.band ?? freqToBandOf(f);
+    if (bd) a.bands.set(bd, (a.bands.get(bd) ?? 0) + 1);
+    if (f.pmfRequired) a.pmfRequired = true;
+    else if (f.pmfCapable) a.pmfCapable = true;
     a.firstTs = Math.min(a.firstTs, f.tsMs);
     a.lastTs = Math.max(a.lastTs, f.tsMs);
     // 500ms 时间桶用于趋势
@@ -103,15 +109,9 @@ export function analyzeApUtilization(frames: PcapFrame[], apFilter?: Set<string>
     // 主导信道
     let channel: number | undefined; let best = 0;
     for (const [ch, n] of a.channels) if (n > best) { best = n; channel = ch; }
-    // 主导频段（按帧数投票）
-    const bandVotes = new Map<'2.4G' | '5G' | '6G', number>();
-    for (const f of frames) {
-      if (!f.apMac || f.apMac !== ap) continue;
-      const bd = f.band ?? freqToBandOf(f);
-      if (bd) bandVotes.set(bd, (bandVotes.get(bd) ?? 0) + 1);
-    }
+    // 主导频段（按帧数投票，已在主循环内累计）
     let band: '2.4G' | '5G' | '6G' | undefined; let bb = 0;
-    for (const [b, n] of bandVotes) if (n > bb) { bb = n; band = b; }
+    for (const [b, n] of a.bands) if (n > bb) { bb = n; band = b; }
     // 同信道其他 BSSID
     const co = channel !== undefined ? Math.max(0, (chanBss.get(channel)?.size ?? 1) - 1) : 0;
     // 趋势线（最多 40 点，归一化到 %）
@@ -128,8 +128,8 @@ export function analyzeApUtilization(frames: PcapFrame[], apFilter?: Set<string>
       ssid: [...a.ssids][0],
       channel,
       band,
-      pmfRequired: frames.some((f) => f.pmfRequired),
-      pmfCapable: frames.some((f) => f.pmfCapable && !f.pmfRequired),
+      pmfRequired: a.pmfRequired,
+      pmfCapable: a.pmfCapable,
       airtimeUtilPct: Math.round(util * 10) / 10,
       retryPct: Math.round(retryPct * 10) / 10,
       fairnessIndex: Math.round(fairness * 1000) / 1000,

@@ -245,7 +245,6 @@ function findSni(p: Uint8Array): string | undefined {
         const host = STR(p, o + 9, o + 9 + hostLen);
         // SNI 域名可打印且无 NUL/控制字符才算命中，避免把随机填充误判为域名
         if (/^[\x20-\x7e]+$/.test(host)) {
-          console.log('[dissect] findSni hit @', o, 'hostLen =', hostLen, '→', host);
           return host;
         }
       }
