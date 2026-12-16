@@ -1,8 +1,10 @@
 // ============ 已解密帧明文查看器（摘要 / hex / ascii 可折叠）============
 import { useMemo, useState } from 'react';
-import { ChevronDown, ChevronRight, EyeOff, LockKeyholeOpen, ShieldQuestion } from 'lucide-react';
+import { ChevronDown, ChevronRight, Download, EyeOff, LockKeyholeOpen, ShieldQuestion } from 'lucide-react';
 import type { PcapFrame } from '@/types/pcap';
 import { useAnalysis } from '@/lib/analysis-store';
+import { buildDecryptedPcap } from '@/lib/decrypted-export';
+import { outputArtifact } from '@/lib/output-store';
 import { VirtualList } from '@/components/VirtualList';
 
 type Mode = 'ascii' | 'hex';
@@ -90,11 +92,34 @@ function FrameRow({ frame }: { frame: PcapFrame }) {
 
 export function DecryptedViewer() {
   const { state } = useAnalysis();
+  const [exporting, setExporting] = useState(false);
+  const [exportMsg, setExportMsg] = useState<string | null>(null);
 
   const decrypted = useMemo(
     () => state.frames.filter((f) => f.decrypted).sort((a, b) => a.index - b.index),
     [state.frames],
   );
+
+  async function onExport() {
+    if (exporting) return;
+    setExporting(true);
+    setExportMsg(null);
+    try {
+      const res = await buildDecryptedPcap(state);
+      if (!res) {
+        setExportMsg('没有可导出的解密帧（明文重解失败或会话已失效，请重新应用密钥）');
+        return;
+      }
+      const base = (state.summary?.fileName ?? 'capture').replace(/\.(pcap|pcapng|cap)$/i, '');
+      const out = await outputArtifact(res.blob, `${base}_decrypted.pcap`, 'decrypted-pcap');
+      setExportMsg(out.mode === 'written' ? `已写入「${out.fileName}」共 ${res.count} 帧` : `已下载 ${res.count} 帧明文 pcap`);
+    } catch (e) {
+      console.error('[decrypted-export] failed', e);
+      setExportMsg('导出失败，请重试');
+    } finally {
+      setExporting(false);
+    }
+  }
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -105,7 +130,20 @@ export function DecryptedViewer() {
           {decrypted.length}
         </span>
         <span className="ml-auto text-[10.5px] text-muted-foreground">点击行展开 hex / ascii</span>
+        <button
+          onClick={onExport}
+          disabled={!decrypted.length || exporting}
+          title="把全部解密明文重封装为 Ethernet pcap，走结果输出目录"
+          className="flex shrink-0 items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/10 px-2 py-1 text-[11px] font-medium text-emerald-400 transition-colors duration-150 hover:bg-emerald-500/20 disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          <Download size={12} />
+          {exporting ? '导出中…' : '导出明文 pcap'}
+        </button>
       </header>
+
+      {exportMsg && (
+        <p className="shrink-0 border-b border-border/50 bg-card/30 px-3 py-1.5 text-[11px] text-emerald-400/90">{exportMsg}</p>
+      )}
 
       <VirtualList
         items={decrypted}
