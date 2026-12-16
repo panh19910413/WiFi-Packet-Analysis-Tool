@@ -22,6 +22,7 @@ interface FileSystemFileHandleLike {
 interface FileSystemDirectoryHandleLike {
   readonly name: string;
   getFileHandle(name: string, opts?: { create?: boolean }): Promise<FileSystemFileHandleLike>;
+  getDirectoryHandle(name: string, opts?: { create?: boolean }): Promise<FileSystemDirectoryHandleLike>;
   queryPermission(opts?: FsaPermissionsDef): Promise<FsaPermissionResult>;
   requestPermission(opts?: FsaPermissionsDef): Promise<FsaPermissionResult>;
 }
@@ -174,6 +175,33 @@ export async function saveBackupZip(zip: Blob, name: string): Promise<string | n
     return target;
   } catch (e) {
     console.error('[backup-store] write failed', e);
+    return null;
+  }
+}
+
+/**
+ * 按相对路径写入结果输出目录（逐级创建子目录），用于「每源文件分析根目录树」归档。
+ * relPath 形如 `demo_20260101-120000/slices/xxx.pcap`；成功返回完整相对路径，失败返回 null。
+ */
+export async function saveBackupFile(relPath: string, blob: Blob): Promise<string | null> {
+  if (!dirHandle) return null;
+  if (!(await ensurePermission(dirHandle))) {
+    await clearBackupDir();
+    return null;
+  }
+  const parts = relPath.split('/').filter(Boolean);
+  if (!parts.length) return null;
+  const fileName = parts.pop()!;
+  try {
+    let dir = dirHandle;
+    for (const seg of parts) dir = await dir.getDirectoryHandle(seg, { create: true });
+    const fh = await dir.getFileHandle(fileName, { create: true });
+    const w = await fh.createWritable();
+    await w.write(blob);
+    await w.close();
+    return relPath;
+  } catch (e) {
+    console.error('[backup-store] write file failed', e);
     return null;
   }
 }

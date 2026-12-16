@@ -4,7 +4,7 @@
 import { saveBackupZip } from './backup-store';
 import { downloadBlob } from './pcap-export';
 
-export type OutputKind = 'context-zip' | 'context-pcap' | 'report-csv' | 'demo-pcap' | 'decrypted-pcap';
+export type OutputKind = 'context-zip' | 'context-pcap' | 'report-csv' | 'demo-pcap' | 'decrypted-pcap' | 'archive-zip' | 'event-slice';
 
 const KIND_LABEL: Record<OutputKind, string> = {
   'context-zip': '异常上下文批量备份',
@@ -12,6 +12,8 @@ const KIND_LABEL: Record<OutputKind, string> = {
   'report-csv': '诊断报告',
   'demo-pcap': '演示抓包样本',
   'decrypted-pcap': '解密明文帧',
+  'archive-zip': '整案归档（事件/切片/报告/清单）',
+  'event-slice': '事件窗口切片',
 };
 
 export interface OutputResult {

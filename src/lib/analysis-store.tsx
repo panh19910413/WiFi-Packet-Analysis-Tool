@@ -1,6 +1,6 @@
 // ============ 分析会话全局状态（Context + reducer）============
 import { createContext, useContext, useEffect, useMemo, useReducer, type ReactNode } from 'react';
-import type { AnalysisSummary, PcapFrame, AnomalyPoint, DecryptionState, HandshakeRecord, KeyInput, ApUtilization, StaApFlow } from '@/types/pcap';
+import type { AnalysisSummary, PcapFrame, AnomalyPoint, DecryptionState, HandshakeRecord, KeyInput, ApUtilization, StaApFlow, TargetGroup, StreamPattern, StreamEvent } from '@/types/pcap';
 import { parsePcap, getFrameBytes } from './pcap-parser';
 import { detectAnomalies, detectAnomaliesAsync } from './diagnostics';
 import { analyzePcapAsync } from './analyze-worker';
@@ -15,6 +15,9 @@ import { analyzeApUtilization } from './ap-utilization';
 import { scanPcapIndex, makeAsyncFrameReader, readRawRange, STREAM_THRESHOLD, type FsaFileHandle } from './pcap-index';
 import { loadBackupDir } from './backup-store';
 import { makeGiantPcapHandle } from './giant-pcap-synth';
+import { detectTargetGroups, pinTargetGroup } from './target-group';
+import { detectStreamPatterns } from './stream-pattern';
+import { buildEvents } from './event-engine';
 
 export interface AppState {
   summary: AnalysisSummary | null;
@@ -31,6 +34,14 @@ export interface AppState {
   parseError: string | null;
   decryption: DecryptionState;
   utilization: ApUtilization[];
+  /** P0-1 目标组候选（按置信度降序） */
+  targetGroups: TargetGroup[];
+  /** 当前锁定的目标组 id（null = 未锁定，全量分析） */
+  activeGroupId: string | null;
+  /** P0-2 周期流识别结果 */
+  patterns: StreamPattern[];
+  /** P0-4 事件状态机结果 */
+  events: StreamEvent[];
 }
 
 const emptyDec: DecryptionState = { handshakes: [], keys: [], installed: [], decryptedCount: 0, encryptedTotal: 0 };
@@ -55,7 +66,10 @@ type Action =
   | { type: 'MERGE_HANDSHAKES'; extra: HandshakeRecord[] }
   | { type: 'DECRYPT_CONTINUE' }
   | { type: 'MERGE_DECRYPTED'; added: number; done: number }
-  | { type: 'APPLY_KEYS_STREAM'; installed: Array<{ staMac: string; apMac: string; via: 'passphrase' | 'pmk'; micOk: boolean }>; lastError?: string };
+  | { type: 'APPLY_KEYS_STREAM'; installed: Array<{ staMac: string; apMac: string; via: 'passphrase' | 'pmk'; micOk: boolean }>; lastError?: string }
+  | { type: 'SELECT_GROUP'; id: string | null }
+  | { type: 'PIN_GROUP'; bssid: string }
+  | { type: 'MERGE_EVENTS'; events: StreamEvent[] };
 
 function reducer(s: AppState, a: Action): AppState {
   switch (a.type) {
@@ -70,6 +84,7 @@ function reducer(s: AppState, a: Action): AppState {
         fileHandle: a.type === 'PARSE_DONE_STREAM' ? a.fileHandle : null,
         selectedFlowId: a.summary.flows[0]?.id ?? null, selectedAnomalyId: null, selectedFrameIndex: null,
         decryption: { ...emptyDec }, utilization: analyzeApUtilization(a.frames),
+        targetGroups: [], activeGroupId: null, patterns: [], events: [],
       };
       if (a.type === 'PARSE_DONE_STREAM') return withDerivedStream(ns);
       return withDerived(ns);
@@ -78,13 +93,17 @@ function reducer(s: AppState, a: Action): AppState {
     case 'SELECT_FLOW': return { ...s, selectedFlowId: a.id };
     case 'SELECT_ANOMALY': return { ...s, selectedAnomalyId: a.id, selectedFrameIndex: null };
     case 'SELECT_FRAME': return { ...s, selectedFrameIndex: a.index };
+    case 'SELECT_GROUP': return { ...s, activeGroupId: a.id };
+    case 'PIN_GROUP': return { ...s, targetGroups: pinTargetGroup(s.targetGroups, a.bssid), activeGroupId: `tg_${a.bssid.replace(/:/g, '')}` };
+    case 'MERGE_EVENTS': return { ...s, events: a.events };
     case 'MERGE_ANOMALIES': {
       // 流式补检回写：替换 anomalies 并同步各流异常计数
       if (!s.summary) return s;
       const counts = new Map<string, number>();
       for (const ap of a.anomalies) counts.set(ap.flowId, (counts.get(ap.flowId) ?? 0) + 1);
       const flows = s.summary.flows.map((fl) => ({ ...fl, anomalyCount: counts.get(fl.id) ?? 0 }));
-      return { ...s, summary: { ...s.summary, anomalies: a.anomalies, flows } };
+      // 异常点变化后事件状态机需重算
+      return { ...s, summary: { ...s.summary, anomalies: a.anomalies, flows }, events: buildEvents(a.anomalies) };
     }
     case 'MERGE_HANDSHAKES': {
       const merged = mergeHs(s.decryption.handshakes, a.extra);
@@ -166,7 +185,17 @@ function withDerived(s: AppState): AppState {
   const reader = makeFrameReader(s.source);
   const hs = mergeHs(s.decryption.handshakes, extractHandshakes(s.frames, reader));
   const encryptedTotal = s.frames.filter((f) => f.encrypted).length;
-  return runKeys({ ...s, decryption: { ...s.decryption, handshakes: hs, encryptedTotal } });
+  const base = runKeys({ ...s, decryption: { ...s.decryption, handshakes: hs, encryptedTotal } });
+  return withP0Derived(base);
+}
+
+/** P0 派生：目标组候选 + 周期流识别 + 事件状态机（纯计算，不读盘） */
+function withP0Derived(s: AppState): AppState {
+  if (!s.summary) return s;
+  const targetGroups = detectTargetGroups(s.frames, s.decryption.handshakes);
+  const patterns = detectStreamPatterns(s.frames);
+  const events = buildEvents(s.summary.anomalies);
+  return { ...s, targetGroups, patterns, events };
 }
 
 /** 流式模式派生：握手提取需读盘 → 异步完成后经 MERGE_HANDSHAKES 回写并触发 runKeys */
@@ -186,7 +215,7 @@ function withDerivedStream(s: AppState): AppState {
       if (anomalies.length) decryptPump?.({ type: 'MERGE_ANOMALIES', anomalies });
     })
     .catch((e) => console.error('[analysis-store] stream anomaly detection failed', e));
-  return base;
+  return withP0Derived(base);
 }
 
 /** 用每个 passphrase/pmk × 每个完整握手派生 PTK 校验 MIC；成功则缓存 TK 并批量解密 */
@@ -321,7 +350,7 @@ export function AnalysisProvider({ children }: { children: ReactNode }) {
   const [state, dispatch] = useReducer(reducer, {
     summary: null, frames: [], byIdx: new Map(), source: null, fileHandle: null,
     selectedFlowId: null, selectedAnomalyId: null, selectedFrameIndex: null, parsing: false, parseError: null,
-    decryption: emptyDec, utilization: [],
+    decryption: emptyDec, utilization: [], targetGroups: [], activeGroupId: null, patterns: [], events: [],
   });
   useEffect(() => { setDecryptPump(dispatch); return () => setDecryptPump(null); }, [dispatch]);
   // 启动时恢复上次配置的结果输出目录（句柄存 IndexedDB，写入前再确认权限）
