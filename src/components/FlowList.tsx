@@ -2,7 +2,11 @@
 import { useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, CheckCircle2, Search, Wifi, X } from 'lucide-react';
 import { useAnalysis } from '@/lib/analysis-store';
+import { VirtualList } from './VirtualList';
 import type { StaApFlow } from '@/types/pcap';
+
+/** 单张流卡片固定高度（px）：VirtualList 依赖固定行高做定位，卡片内容需在此高度内 */
+const FLOW_CARD_HEIGHT = 132;
 
 function fmtBytes(n: number) {
   if (n < 1024) return `${n}B`;
@@ -161,7 +165,7 @@ export function FlowList() {
           </button>
         )}
       </div>
-      <div className="thin-scroll min-h-0 flex-1 space-y-2 overflow-y-auto p-2.5">
+      <div className="thin-scroll min-h-0 flex-1 overflow-y-auto p-2.5">
         {flows.length === 0 ? (
           <p className="px-2 py-8 text-center text-[11px] text-muted-foreground">
             未识别到 STA↔AP 数据流（文件可能不含 802.11 数据帧）
@@ -171,14 +175,20 @@ export function FlowList() {
             没有匹配「{q}」的流
           </p>
         ) : (
-          shown.map((f) => (
-            <FlowCard
-              key={f.id}
-              flow={f}
-              active={state.selectedFlowId === f.id}
-              onClick={() => dispatch({ type: 'SELECT_FLOW', id: state.selectedFlowId === f.id ? null : f.id })}
-            />
-          ))
+          <VirtualList
+            items={shown}
+            itemHeight={FLOW_CARD_HEIGHT}
+            overscan={4}
+            renderItem={(f) => (
+              <div style={{ height: FLOW_CARD_HEIGHT }} className="pb-2">
+                <FlowCard
+                  flow={f}
+                  active={state.selectedFlowId === f.id}
+                  onClick={() => dispatch({ type: 'SELECT_FLOW', id: state.selectedFlowId === f.id ? null : f.id })}
+                />
+              </div>
+            )}
+          />
         )}
       </div>
     </div>

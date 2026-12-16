@@ -320,6 +320,36 @@ export function detectAnomalies(frames: Ext[], flows: StaApFlow[], byIdx: Map<nu
     const read = (f: PcapFrame) => getFrameBytes(source, f);
     for (const f of frames) if (f.fcType === 2 && !f.dissect) ensureDissect(f, read);
   }
+  return detectCore(frames, flows, byIdx);
+}
+
+/**
+ * 流式会话专用：source 为 null 时按需异步读盘补齐 dissect，再跑同一套检测。
+ * 只对可能承载应用层协议的帧（有 IP 层或 ARP）解码，避免几十 GB 文件全量读盘。
+ */
+export async function detectAnomaliesAsync(
+  frames: Ext[],
+  flows: StaApFlow[],
+  byIdx: Map<number, Ext>,
+  readBytes: (f: PcapFrame) => Promise<Uint8Array | null>,
+  onProgress?: (done: number, total: number) => void,
+): Promise<AnomalyPoint[]> {
+  const need = frames.filter(
+    (f) => !f.dissect && (f.ipProto !== undefined || f.ethertype === 0x0806 || f.fcType === 2),
+  );
+  const total = need.length;
+  let done = 0;
+  for (const f of need) {
+    const bytes = await readBytes(f);
+    if (bytes) ensureDissect(f, () => bytes);
+    done++;
+    if (onProgress && done % 2000 === 0) onProgress(done, total);
+  }
+  if (onProgress && total) onProgress(total, total);
+  return detectCore(frames, flows, byIdx);
+}
+
+function detectCore(frames: Ext[], flows: StaApFlow[], byIdx: Map<number, Ext>): AnomalyPoint[] {
   annotateTcp(frames);
   annotateIcmpRadius(frames);
   annotatePsPoll(frames);

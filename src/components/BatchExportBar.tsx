@@ -15,9 +15,16 @@ const YIELD_EVERY = 16;
 
 const shortMac = (m: string) => m.replace(/:/g, '').slice(-6).toUpperCase();
 
-/** 从帧列表构建单个异常点的上下文子 pcap */
+/** 从帧列表构建单个异常点的上下文子 pcap（frames 按 index 升序，二分定位窗口，避免逐点全量 filter） */
 function contextFrames(frames: PcapFrame[], a: AnomalyPoint): PcapFrame[] {
-  return frames.filter((f) => f.index >= a.contextStart && f.index <= a.contextEnd);
+  let lo = 0, hi = frames.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (frames[mid].index < a.contextStart) lo = mid + 1; else hi = mid;
+  }
+  const out: PcapFrame[] = [];
+  for (let i = lo; i < frames.length && frames[i].index <= a.contextEnd; i++) out.push(frames[i]);
+  return out;
 }
 
 export function BatchExportBar() {

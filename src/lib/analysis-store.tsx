@@ -2,7 +2,7 @@
 import { createContext, useContext, useEffect, useMemo, useReducer, type ReactNode } from 'react';
 import type { AnalysisSummary, PcapFrame, AnomalyPoint, DecryptionState, HandshakeRecord, KeyInput, ApUtilization, StaApFlow } from '@/types/pcap';
 import { parsePcap, getFrameBytes } from './pcap-parser';
-import { detectAnomalies } from './diagnostics';
+import { detectAnomalies, detectAnomaliesAsync } from './diagnostics';
 import { analyzePcapAsync } from './analyze-worker';
 import { downloadBlob, buildSubPcapFromSegments } from './pcap-export';
 import { buildSamplePcap } from './sample-data';
@@ -23,6 +23,8 @@ export interface AppState {
   fileHandle: FsaFileHandle | null;
   selectedFlowId: string | null;
   selectedAnomalyId: string | null;
+  /** 检查器上下文帧表中被点选的帧序号（用于高亮定位） */
+  selectedFrameIndex: number | null;
   parsing: boolean;
   parseError: string | null;
   decryption: DecryptionState;
@@ -44,6 +46,8 @@ type Action =
   | { type: 'PARSE_ERROR'; message: string }
   | { type: 'SELECT_FLOW'; id: string | null }
   | { type: 'SELECT_ANOMALY'; id: string | null }
+  | { type: 'SELECT_FRAME'; index: number | null }
+  | { type: 'MERGE_ANOMALIES'; anomalies: AnomalyPoint[] }
   | { type: 'ADD_KEY'; key: KeyInput }
   | { type: 'REMOVE_KEY'; index: number }
   | { type: 'MERGE_HANDSHAKES'; extra: HandshakeRecord[] }
@@ -62,7 +66,7 @@ function reducer(s: AppState, a: Action): AppState {
         ...s, parsing: false, summary: a.summary, frames: a.frames, byIdx,
         source: a.type === 'PARSE_DONE' ? a.source : null,
         fileHandle: a.type === 'PARSE_DONE_STREAM' ? a.fileHandle : null,
-        selectedFlowId: a.summary.flows[0]?.id ?? null, selectedAnomalyId: null,
+        selectedFlowId: a.summary.flows[0]?.id ?? null, selectedAnomalyId: null, selectedFrameIndex: null,
         decryption: { ...emptyDec }, utilization: analyzeApUtilization(a.frames),
       };
       if (a.type === 'PARSE_DONE_STREAM') return withDerivedStream(ns);
@@ -70,7 +74,16 @@ function reducer(s: AppState, a: Action): AppState {
     }
     case 'PARSE_ERROR': return { ...s, parsing: false, parseError: a.message };
     case 'SELECT_FLOW': return { ...s, selectedFlowId: a.id };
-    case 'SELECT_ANOMALY': return { ...s, selectedAnomalyId: a.id };
+    case 'SELECT_ANOMALY': return { ...s, selectedAnomalyId: a.id, selectedFrameIndex: null };
+    case 'SELECT_FRAME': return { ...s, selectedFrameIndex: a.index };
+    case 'MERGE_ANOMALIES': {
+      // 流式补检回写：替换 anomalies 并同步各流异常计数
+      if (!s.summary) return s;
+      const counts = new Map<string, number>();
+      for (const ap of a.anomalies) counts.set(ap.flowId, (counts.get(ap.flowId) ?? 0) + 1);
+      const flows = s.summary.flows.map((fl) => ({ ...fl, anomalyCount: counts.get(fl.id) ?? 0 }));
+      return { ...s, summary: { ...s.summary, anomalies: a.anomalies, flows } };
+    }
     case 'MERGE_HANDSHAKES': {
       const merged = mergeHs(s.decryption.handshakes, a.extra);
       // 流式模式：握手合并后把暂存的口令全部重放一遍，触发异步 MIC 校验链路
@@ -165,6 +178,12 @@ function withDerivedStream(s: AppState): AppState {
       decryptPump?.({ type: 'MERGE_HANDSHAKES', extra: hs });
     })
     .catch((e) => console.error('[analysis-store] stream handshake extraction failed', e));
+  // 应用层异常补检：按需读盘补齐 dissect 后回写 anomalies（DNS/HTTP/TLS/RADIUS/ICMP/无响应）
+  void detectStreamingAsync(s.frames, s.summary.flows, s.byIdx, handle)
+    .then((anomalies) => {
+      if (anomalies.length) decryptPump?.({ type: 'MERGE_ANOMALIES', anomalies });
+    })
+    .catch((e) => console.error('[analysis-store] stream anomaly detection failed', e));
   return base;
 }
 
@@ -299,7 +318,7 @@ const Ctx = createContext<{ state: AppState; dispatch: (a: Action) => void } | n
 export function AnalysisProvider({ children }: { children: ReactNode }) {
   const [state, dispatch] = useReducer(reducer, {
     summary: null, frames: [], byIdx: new Map(), source: null, fileHandle: null,
-    selectedFlowId: null, selectedAnomalyId: null, parsing: false, parseError: null,
+    selectedFlowId: null, selectedAnomalyId: null, selectedFrameIndex: null, parsing: false, parseError: null,
     decryption: emptyDec, utilization: [],
   });
   useEffect(() => { setDecryptPump(dispatch); return () => setDecryptPump(null); }, [dispatch]);
@@ -384,6 +403,28 @@ function safeDetect(frames: PcapFrame[], flows: StaApFlow[], byIdx: Map<number, 
     return detectAnomalies(frames as never, flows, byIdx as never, null);
   } catch (e) {
     console.error('[pcap-index] anomaly detection failed', e);
+    return [];
+  }
+}
+
+/**
+ * 流式会话的应用层异常补检：按需读盘补齐 dissect 后重跑检测，
+ * 让 DNS/HTTP/TLS/RADIUS/ICMP/无响应等依赖协议树的异常在大文件下也能产出。
+ */
+async function detectStreamingAsync(
+  frames: PcapFrame[],
+  flows: StaApFlow[],
+  byIdx: Map<number, PcapFrame>,
+  handle: FsaFileHandle,
+): Promise<AnomalyPoint[]> {
+  try {
+    const read = makeAsyncFrameReader(handle);
+    return await detectAnomaliesAsync(
+      frames as never, flows, byIdx as never,
+      async (f) => (await read(f)) ?? null,
+    );
+  } catch (e) {
+    console.error('[pcap-index] streaming anomaly detection failed', e);
     return [];
   }
 }

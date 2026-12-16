@@ -1,15 +1,6 @@
 // ============ 上下文帧窗口 → 小 pcap 备份文件导出 ============
 import type { PcapFrame } from '@/types/pcap';
 
-/** 从原始 buffer 中按帧列表重建一个合法的经典 pcap 文件 */
-export function buildSubPcap(
-  source: ArrayBuffer,
-  linktype: number,
-  frames: PcapFrame[],
-): Blob {
-  return buildSubPcapFromSegments(source, linktype, frames, 0);
-}
-
 /**
  * 分段版构建器：frames 的 offset 为绝对文件偏移，base 为本段数据在 source 中的起始绝对偏移。
  * 流式模式下调用方先 readRawRange 读出连续区间，再以 base=区间起点传入。
@@ -60,14 +51,6 @@ export function downloadBlob(blob: Blob, name: string): void {
   a.href = url; a.download = name;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 4000);
-}
-
-/** 打包多个异常点上下文为 ZIP（store 模式，无需依赖库） */
-export function buildZip(entries: { name: string; data: ArrayBufferView }[]): Blob {
-  const zb = new ZipBuilder();
-  // 同步兼容路径：直接按条目字节写入，不走 arrayBuffer 回读
-  for (const e of entries) zb.addSync(e.name, new Uint8Array(e.data.buffer, e.data.byteOffset, e.data.byteLength));
-  return zb.finalize();
 }
 
 let CRC_TABLE: Uint32Array | null = null;

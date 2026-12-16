@@ -1,42 +1,56 @@
 [
   {
-    "content": "全面 review：核心链路（首页/store/DropZone/检查器/异常表）",
-    "id": "r1",
+    "content": "P0-1 流式模式应用层异常漏检：detectAnomaliesAsync + MERGE_ANOMALIES 回写",
+    "id": "p1",
     "priority": "high",
     "skills": [],
     "status": "completed"
   },
   {
-    "content": "全面 review：其余组件与 lib 模块（Explore 代理）",
-    "id": "r2",
+    "content": "P0-2 测试改覆盖新入口，删除 buildSubPcap/buildZip 旧实现",
+    "id": "p2",
     "priority": "high",
     "skills": [],
     "status": "completed"
   },
   {
-    "content": "修复 P0 真实 bug：ARP 字段名、PMF 全局误标、ccmp-run undefined MAC、日志清理误伤",
-    "id": "r3",
+    "content": "P1-3 ap-utilization 单次遍历分桶（核实已达标）",
+    "id": "p3",
     "priority": "high",
     "skills": [],
     "status": "completed"
   },
   {
-    "content": "修复 P1 健壮性/体验：DropZone 校验、AnomalyTable 键盘、FlowList 搜索、DecryptedViewer 行高、KeyPanel 截断提示",
-    "id": "r4",
+    "content": "P1-4 diagnostics 无响应检测改单次线性扫描",
+    "id": "p4",
     "priority": "high",
     "skills": [],
     "status": "completed"
   },
   {
-    "content": "清理 51 处调试日志与性能热点（O(n²) 扫描）",
-    "id": "r5",
+    "content": "P1-5 BatchExportBar 上下文帧改二分定位",
+    "id": "p5",
+    "priority": "high",
+    "skills": [],
+    "status": "completed"
+  },
+  {
+    "content": "P2-6 FlowList 流列表虚拟化",
+    "id": "p6",
+    "priority": "medium",
+    "skills": [],
+    "status": "completed"
+  },
+  {
+    "content": "P2-7 ContextInspector 上下文帧行点击跳转生效",
+    "id": "p7",
     "priority": "medium",
     "skills": [],
     "status": "completed"
   },
   {
     "content": "pnpm test + pnpm run build 收敛验证",
-    "id": "r6",
+    "id": "p8",
     "priority": "high",
     "skills": [],
     "status": "completed"

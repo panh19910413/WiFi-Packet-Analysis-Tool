@@ -218,8 +218,8 @@ export function ContextInspector() {
               {ctxFrames.map((f) => (
                 <tr
                   key={f.index}
-                  onClick={() => dispatch({ type: 'SELECT_ANOMALY', id: anomaly.id })}
-                  className={`cursor-default border-b border-border/30 transition-colors duration-100 hover:bg-accent/40 ${rowClass(f, anomaly.frameIndex)}`}
+                  onClick={() => dispatch({ type: 'SELECT_FRAME', index: f.index })}
+                  className={`cursor-pointer border-b border-border/30 transition-colors duration-100 hover:bg-accent/40 ${rowClass(f, anomaly.frameIndex)}`}
                 >
                   <td className="px-1.5 py-1 font-hex text-muted-foreground">{f.index}</td>
                   <td className="px-1.5 py-1 font-hex whitespace-nowrap text-foreground/80">{fmtTime(f.tsMs)}</td>
