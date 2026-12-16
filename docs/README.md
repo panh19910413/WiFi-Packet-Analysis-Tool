@@ -8,6 +8,7 @@
 |---|---|
 | [../README.md](../README.md) | 项目是什么、怎么跑起来、支持哪些能力 |
 | [../CONTRIBUTING.md](../CONTRIBUTING.md) | 文件归属边界、提交规范、PR 要求 |
+| [onboarding.md](./onboarding.md) | 同伴上手清单：clone / 分支 / PR 全流程操作路径 |
 | [development.md](./development.md) | 本地开发环境、命令、调试技巧、常见坑 |
 
 ## 我想理解设计
