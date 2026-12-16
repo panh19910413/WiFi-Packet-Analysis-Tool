@@ -1,0 +1,101 @@
+// ============ P0-2/3 周期流与 Δt 指标面板：模式 A/B 识别 + 双口径套包分级 ============
+import { useMemo, useState } from 'react';
+import { Activity, ArrowLeftRight, Radio, Waves } from 'lucide-react';
+import { useAnalysis } from '@/lib/analysis-store';
+import { computeDeltaMetrics, gradeDelta } from '@/lib/metrics';
+
+const CONF_TONE: Record<string, string> = {
+  high: 'text-emerald-400 ring-emerald-400/40 bg-emerald-400/10',
+  medium: 'text-amber-400 ring-amber-400/40 bg-amber-400/10',
+  low: 'text-muted-foreground ring-border bg-secondary/60',
+};
+
+export function StreamPatternPanel() {
+  const { state } = useAnalysis();
+  const [selId, setSelId] = useState<string | null>(null);
+  const patterns = state.patterns;
+
+  // 选中流的 Δt 指标（按 flowId 取帧，剔除 retry/重复帧后计算）
+  const metrics = useMemo(() => {
+    const p = patterns.find((x) => x.id === selId) ?? patterns[0];
+    if (!p) return null;
+    const frames = state.frames.filter((f) => `${f.staMac}>${f.apMac}` === p.flowId);
+    return { pattern: p, m: computeDeltaMetrics(frames, p.periodMs), grade: gradeDelta(computeDeltaMetrics(frames, p.periodMs)) };
+  }, [selId, patterns, state.frames]);
+
+  if (!patterns.length) {
+    return (
+      <div className="px-3 py-2 text-[11px] text-muted-foreground">
+        未识别到周期流（需同一端点/方向至少 8 帧且节奏稳定）
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-col">
+      <div className="flex items-center justify-between px-3 py-1.5">
+        <span className="flex items-center gap-1.5 text-[11px] font-semibold text-foreground">
+          <Waves size={12} className="text-primary" /> 周期流识别
+        </span>
+        <span className="text-[10px] text-muted-foreground">{patterns.length} 条</span>
+      </div>
+      <div className="max-h-[180px] overflow-y-auto px-2">
+        {patterns.slice(0, 30).map((p) => (
+          <button
+            key={p.id}
+            onClick={() => setSelId(p.id)}
+            className={`mb-1 flex w-full items-center gap-1.5 rounded border px-2 py-1 text-left transition-colors duration-150 ${
+              (selId ?? patterns[0]?.id) === p.id
+                ? 'border-primary/50 bg-primary/10'
+                : 'border-border/60 bg-card/40 hover:bg-secondary/60'
+            }`}
+          >
+            {p.mode === 'A' ? (
+              <Radio size={11} className="shrink-0 text-sky-400" />
+            ) : (
+              <Activity size={11} className="shrink-0 text-violet-400" />
+            )}
+            <span className="shrink-0 font-hex text-[10.5px] font-semibold text-foreground">{p.periodMs}ms</span>
+            <span className="truncate text-[10px] text-muted-foreground">{p.endpoint ?? p.flowId}</span>
+            {p.bidirectional && <ArrowLeftRight size={10} className="shrink-0 text-emerald-400" />}
+            <span className={`ml-auto shrink-0 rounded px-1 py-px text-[9px] ring-1 ${CONF_TONE[p.confidence]}`}>
+              {p.mode}
+            </span>
+          </button>
+        ))}
+      </div>
+      {metrics && (
+        <div className="mx-2 mb-2 rounded border border-border/60 bg-card/50 p-2">
+          <div className="mb-1 flex items-center gap-1.5 text-[10px] font-semibold text-foreground">
+            <Activity size={11} className="text-primary" /> Δt 指标（{metrics.pattern.detector}）
+          </div>
+          <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 font-hex text-[10px]">
+            <span className="text-muted-foreground">平均 Δt</span>
+            <span className="text-right text-foreground">{metrics.m.meanMs}ms</span>
+            <span className="text-muted-foreground">偏差 d</span>
+            <span className="text-right text-foreground">{metrics.m.meanDeviationMs}ms</span>
+            <span className="text-muted-foreground">抖动 J</span>
+            <span className="text-right text-foreground">{metrics.m.jitterMs}ms</span>
+            <span className="text-muted-foreground">&gt;30ms / &gt;60ms</span>
+            <span className="text-right text-foreground">
+              {metrics.m.over30} / {metrics.m.over60}
+            </span>
+            <span className="text-muted-foreground">剔除 retry/重复</span>
+            <span className="text-right text-foreground">{metrics.m.excluded}</span>
+          </div>
+          <div
+            className={`mt-1.5 rounded px-1.5 py-1 text-[10px] leading-snug ${
+              metrics.grade.level === 'confirmed'
+                ? 'bg-red-500/10 text-red-400'
+                : metrics.grade.level === 'suspected'
+                  ? 'bg-amber-500/10 text-amber-400'
+                  : 'bg-emerald-500/10 text-emerald-400'
+            }`}
+          >
+            {metrics.grade.text}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

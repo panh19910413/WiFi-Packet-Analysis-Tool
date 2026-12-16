@@ -1,7 +1,7 @@
 // ============ pcap 分析工作台首页装配 ============
 import { useEffect, useState } from 'react';
 import { createFileRoute } from '@tanstack/react-router';
-import { Activity, GaugeCircle, GitCommitHorizontal, KeyRound, RadioTower, ShieldAlert, UploadCloud, Waves } from 'lucide-react';
+import { Activity, GaugeCircle, GitBranch, GitCommitHorizontal, KeyRound, RadioTower, ShieldAlert, UploadCloud, Waves } from 'lucide-react';
 import { AnalysisProvider, useAnalysis, loadDemo, loadDemoScenario } from '@/lib/analysis-store';
 import { DropZone } from '@/components/DropZone';
 import { FlowList } from '@/components/FlowList';
@@ -14,6 +14,9 @@ import { ApUtilizationPanel } from '@/components/ApUtilizationPanel';
 import { DecryptedViewer } from '@/components/DecryptedViewer';
 import { ParseDiagnostics } from '@/components/ParseDiagnostics';
 import { TimeSequenceView } from '@/components/TimeSequenceView';
+import { TargetGroupPanel } from '@/components/TargetGroupPanel';
+import { StreamPatternPanel } from '@/components/StreamPatternPanel';
+import { EventTimeline } from '@/components/EventTimeline';
 
 const autoDemo = typeof window!=='undefined' && new URLSearchParams(window.location.search).get('autoDemo')==='1' || new URLSearchParams(window.location.search).get('demo')!==null;
 
@@ -39,7 +42,7 @@ function StatChip({ Icon, label, value, tone }: { Icon: typeof Activity; label: 
   );
 }
 
-type CenterView = 'anomaly' | 'utilization' | 'decrypted' | 'sequence';
+type CenterView = 'anomaly' | 'events' | 'utilization' | 'decrypted' | 'sequence';
 
 function Workbench() {
   return (
@@ -53,7 +56,7 @@ function WorkbenchInner() {
   const { state, dispatch } = useAnalysis();
   const [view, setView] = useState<CenterView>(() => {
     const v = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('view') : null;
-    return v === 'utilization' || v === 'decrypted' || v === 'sequence' ? v : 'anomaly';
+    return v === 'utilization' || v === 'decrypted' || v === 'sequence' || v === 'events' ? v : 'anomaly';
   });
   const s = state.summary;
   const dec = state.decryption;
@@ -131,8 +134,14 @@ function WorkbenchInner() {
           <DropZone />
         ) : (
           <div className="grid h-full min-h-0 grid-cols-1 gap-px overflow-y-auto bg-border/40 xl:grid-cols-[300px_minmax(0,1fr)_420px] xl:overflow-hidden">
-            {/* 左列：流列表 + 密钥面板 */}
+            {/* 左列：目标组 + 周期流 + 流列表 + 密钥面板 */}
             <section className="flex min-h-0 flex-col bg-background xl:overflow-hidden">
+              <div className="shrink-0 border-b border-border/60">
+                <TargetGroupPanel />
+              </div>
+              <div className="shrink-0 border-b border-border/60">
+                <StreamPatternPanel />
+              </div>
               <div className="min-h-0 flex-1">
                 <FlowList />
               </div>
@@ -140,11 +149,12 @@ function WorkbenchInner() {
                 <KeyPanel />
               </div>
             </section>
-            {/* 中列：异常表 / 资源利用率 / 解密明文 / 时序图 四视图 */}
+            {/* 中列：异常表 / 事件时间线 / 资源利用率 / 解密明文 / 时序图 五视图 */}
             <section className="flex min-h-0 flex-col bg-background xl:overflow-hidden">
               <div className="flex shrink-0 items-center gap-1 border-b border-border/60 bg-card/40 px-3 py-1.5">
                 {([
                     ['anomaly', '异常事件', ShieldAlert],
+                    ['events', '事件时间线', GitBranch],
                     ['sequence', '时序分布', GitCommitHorizontal],
                     ['utilization', 'AP 资源利用率', GaugeCircle],
                     ['decrypted', '解密明文', KeyRound],
@@ -165,6 +175,8 @@ function WorkbenchInner() {
                   <AnomalyTable />
                   <BatchExportBar />
                 </>
+              ) : view === 'events' ? (
+                <EventTimeline />
               ) : view === 'sequence' ? (
                 <TimeSequenceView />
               ) : view === 'utilization' ? (
