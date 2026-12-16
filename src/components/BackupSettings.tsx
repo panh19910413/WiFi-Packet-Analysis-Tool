@@ -1,4 +1,4 @@
-// ============ 异常点快照备份存储路径设置（内联 FolderCog 子组件）============
+// ============ 结果输出目录设置：批量备份 ZIP 的落盘位置（内联 FolderCog 子组件）============
 import { useEffect, useState } from 'react';
 import { Check, FolderCog, X } from 'lucide-react';
 import { supportsBackupDir, getBackupDirName, pickBackupDir, clearBackupDir, ensureBackupDirLoaded } from '@/lib/backup-store';
@@ -18,7 +18,7 @@ export function BackupSettings() {
   if (!supportsBackupDir()) {
     return (
       <p className="text-[10.5px] leading-tight text-muted-foreground">
-        当前浏览器不支持选择本地备份目录，ZIP 将通过浏览器下载保存。
+        当前浏览器不支持选择本地结果输出目录，ZIP 将通过浏览器下载保存。
       </p>
     );
   }
@@ -47,14 +47,14 @@ export function BackupSettings() {
       <button
         onClick={onPick}
         disabled={busy}
-        title="选择异常点快照 ZIP 的备份存储目录"
+        title="选择分析结果（批量备份 ZIP 等）的输出目录"
         className="flex items-center gap-1 rounded border border-border/60 px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors duration-150 hover:bg-secondary hover:text-foreground disabled:opacity-40"
       >
         <FolderCog size={12} />
         {name ? (
           <span className="max-w-28 truncate">{name}</span>
         ) : (
-          <span>备份目录</span>
+          <span>结果输出目录</span>
         )}
       </button>
       {saved && (
@@ -65,7 +65,7 @@ export function BackupSettings() {
       {name && !saved && (
         <button
           onClick={onClear}
-          title="清除备份目录，恢复为浏览器下载"
+          title="清除结果输出目录，恢复为浏览器下载"
           className="rounded p-0.5 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
         >
           <X size={11} />

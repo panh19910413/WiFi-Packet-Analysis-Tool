@@ -323,7 +323,7 @@ export function AnalysisProvider({ children }: { children: ReactNode }) {
     decryption: emptyDec, utilization: [],
   });
   useEffect(() => { setDecryptPump(dispatch); return () => setDecryptPump(null); }, [dispatch]);
-  // 启动时恢复上次配置的备份目录（句柄存 IndexedDB，写入前再确认权限）
+  // 启动时恢复上次配置的结果输出目录（句柄存 IndexedDB，写入前再确认权限）
   useEffect(() => { void loadBackupDir(); }, []);
   const value = useMemo(() => ({ state, dispatch }), [state]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

@@ -1,4 +1,4 @@
-// ============ 异常点快照备份存储路径：目录句柄持久化 + ZIP 直写 ============
+// ============ 结果输出目录：目录句柄持久化 + ZIP 直写 ============
 // 浏览器无法像桌面应用那样保存任意文件系统路径；这里用 File System Access API 的
 // 目录句柄作为「路径」载体：句柄本身存入 IndexedDB，下次启动读取并申请权限后即可延续。
 
@@ -77,17 +77,17 @@ async function kvDel(key: string): Promise<void> {
   db.close();
 }
 
-/** 是否支持选择本地目录作为备份存储路径 */
+/** 是否支持选择本地结果输出目录 */
 export function supportsBackupDir(): boolean {
   return typeof window !== 'undefined' && 'showDirectoryPicker' in window;
 }
 
-/** 当前已配置的备份目录显示名（未配置为 null） */
+/** 当前已配置的结果输出目录显示名（未配置为 null） */
 export function getBackupDirName(): string | null {
   return dirName;
 }
 
-/** 启动时调用：从 IndexedDB 恢复上次选择的备份目录（权限需首次写入前再确认） */
+/** 启动时调用：从 IndexedDB 恢复上次选择的结果输出目录（权限需首次写入前再确认） */
 export async function loadBackupDir(): Promise<void> {
   try {
     const h = await kvGet<FileSystemDirectoryHandleLike>(KEY_DIR);
@@ -95,14 +95,14 @@ export async function loadBackupDir(): Promise<void> {
     if (h) {
       dirHandle = h;
       dirName = n ?? h.name;
-      console.info('[backup-store] 已恢复备份目录:', dirName);
+      console.info('[backup-store] 已恢复结果输出目录:', dirName);
     }
   } catch (e) {
     console.warn('[backup-store] restore failed', e);
   }
 }
 
-/** 用户点击「选择目录」：弹出目录选择器并持久化句柄 */
+/** 用户点击「结果输出目录」：弹出目录选择器并持久化句柄 */
 export async function pickBackupDir(): Promise<string | null> {
   if (!supportsBackupDir()) return null;
   const h = await window.showDirectoryPicker!({ id: 'packetscope-backup', mode: 'readwrite' });
@@ -113,13 +113,13 @@ export async function pickBackupDir(): Promise<string | null> {
   return h.name;
 }
 
-/** 已配置的备份目录名；未配置时尝试从 IndexedDB 恢复（供组件挂载后同步显示名） */
+/** 已配置的结果输出目录名；未配置时尝试从 IndexedDB 恢复（供组件挂载后同步显示名） */
 export async function ensureBackupDirLoaded(): Promise<string | null> {
   if (!dirHandle) await loadBackupDir();
   return dirName;
 }
 
-/** 清除备份目录设置 */
+/** 清除结果输出目录设置 */
 export async function clearBackupDir(): Promise<void> {
   dirHandle = null;
   dirName = null;
@@ -138,7 +138,7 @@ async function ensurePermission(h: FileSystemDirectoryHandleLike): Promise<boole
 type FileSystemPermissionsDef = { mode: 'read' | 'readwrite' };
 
 /**
- * 把 ZIP 写入备份目录；同名文件自动追加序号避免覆盖。
+ * 把 ZIP 写入结果输出目录；同名文件自动追加序号避免覆盖。
  * 成功返回文件名；未配置目录或权限被拒返回 null（调用方回退浏览器下载）。
  */
 export async function saveBackupZip(zip: Blob, name: string): Promise<string | null> {

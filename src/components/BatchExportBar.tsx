@@ -91,7 +91,7 @@ export function BatchExportBar() {
       const zip = zb.finalize();
       const base = state.summary.fileName.replace(/\.(pcap|pcapng|cap)$/i, '');
       const zipName = `${base}_anomaly_contexts.zip`;
-      // 已配置备份目录则直写磁盘，否则回退浏览器下载
+      // 已配置结果输出目录则直写磁盘，否则回退浏览器下载
       const saved = await saveBackupZip(zip, zipName);
       if (!saved) downloadBlob(zip, zipName);
       setSavedTo(saved);
