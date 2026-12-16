@@ -9,7 +9,7 @@
 - `src/lib/dissect.ts` — Wireshark 风格协议树解码器：`dissectFrame()` / `ensureDissect(f, readBytes)`（懒解码并缓存到 `f.dissect`）。覆盖 LLC/SNAP、IPv4/IPv6/ARP/EAPOL、TCP/UDP/ICMP、DNS/DHCP/TLS(SNI)/HTTP/RADIUS/MQTT。
 - `src/lib/diagnostics.ts` — 异常检测引擎（annotateTcp/NoResponse/Eapol/Amsdu/Signal 等），SEV/CONCLUSION 表须覆盖全部 FrameStatus；detectAnomalies 输出上限 600。
 - `src/lib/analysis-store.tsx` — Context+useReducer 全局会话状态；解密管线：extractHandshakes → derivePmk/Ptk → verifyEapolMic → cacheTemporalKey → ccmpDecryptFrames。UI 懒解码用 `frameReader(state.source)`。
-- 三视图工作台（`src/routes/index.tsx`）：异常事件 / AP 资源利用率 / 解密明文；ContextInspector 展示结论卡+协议树+上下文帧窗口；BatchExportBar 按 STATUS_GROUPS 四层过滤后批量导出小 pcap ZIP。
+- 三视图工作台（`src/routes/index.tsx`）：异常事件 / AP 资源利用率 / 解密明文；ContextInspector 展示结论卡+协议树+上下文帧窗口；BatchExportBar 按 STATUS_GROUPS 四层过滤后批量导出小 pcap ZIP。DropZone 不再提供「打开大文件」独立按钮——超过 STREAM_THRESHOLD 的文件在拖入/选择时自动改走 parseFileStreaming 流式链路。
 - URL 参数 `?autoDemo=1` 自动载入演示抓包，`?demo=<场景id>` 自动载入测试数据库指定场景，仅供截图验收使用。
 - `src/lib/demo-library.ts` — 典型异常 pcap 合成库（DEMO_SCENARIOS 共 13 场景：10 个 2.4G/5G + 3 个 6GHz WiFi 6E/7）；手工构造 Radiotap+802.11 字节流，linktype 0（无 radiotap）或 127（带 radiotap，6GHz 场景用）。
 - 频段识别链路：`pcap-parser.ts` 导出 `freqToBand(mhz)`（2.4G/5G/6G 划分）与 `freqOfChannel(ch, f?)`（信道号→中心频点，6GHz 为 5950+5n）；PcapFrame.band 在解析时打标；`ap-utilization.ts` 按帧投票输出 AP 主导 band；ApUtilizationPanel 以徽标展示（6G=violet、5G=sky、2.4G=emerald）。

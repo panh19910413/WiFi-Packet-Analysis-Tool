@@ -107,8 +107,8 @@ Wireshark 风格的协议树解码器。与解析层的区别：解析层只解�
 ### 4.2 流式模式（>512MB）
 
 ```
-用户点击「打开大文件」
-  → pickLargePcapFile() 拿 FileSystemFileHandle
+拖入/选择文件时 file.size > STREAM_THRESHOLD 自动改走流式链路（DropZone.handleFiles），无需用户区分入口
+  → parseFileStreaming({ getFile: async () => file }) 建索引，原始数据常驻磁盘
   → scanPcapIndex(handle) 32MB 分块扫描，只留元数据
   → dispatch PARSE_DONE_STREAM
   → withDerivedStream() 启动三条异步支线：

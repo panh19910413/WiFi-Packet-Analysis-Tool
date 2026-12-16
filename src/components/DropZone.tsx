@@ -2,7 +2,7 @@
 import { useRef, useState } from 'react';
 import { AlertTriangle, BookOpenCheck, Download, FileSearch, HardDriveDownload, DatabaseZap, UploadCloud, XCircle } from 'lucide-react';
 import { parseFile, loadDemo, downloadDemoPcap, loadDemoScenario, downloadDemoScenarioPcap, loadGiantVirtual, useAnalysis } from '@/lib/analysis-store';
-import { pickLargePcapFile, supportsStreaming, STREAM_THRESHOLD } from '@/lib/pcap-index';
+import { supportsStreaming, STREAM_THRESHOLD } from '@/lib/pcap-index';
 import { parseFileStreaming } from '@/lib/analysis-store';
 import { DemoLibraryPanel } from './DemoLibraryPanel';
 
@@ -48,25 +48,6 @@ export function DropZone() {
       dispatch({ type: 'PARSE_ERROR', message: `该浏览器不支持流式索引，${(file.size / 1073741824).toFixed(1)} GB 文件将尝试整载内存（可能失败），建议使用 Chrome/Edge` });
     }
     void parseFile(file, dispatch);
-  };
-
-  /** 大文件流式打开：句柄分块扫描建索引，原始数据常驻磁盘 */
-  const handleOpenBig = async () => {
-    try {
-      const picked = await pickLargePcapFile();
-      if (!picked) return; // 用户取消选择
-      const ac = new AbortController();
-      abortRef.current = ac;
-      setScan({ name: picked.name, bytesRead: 0, totalBytes: picked.size, frames: 0 });
-      await parseFileStreaming(picked.handle, picked.name, picked.size, dispatch, (p) => {
-        setScan({ name: picked.name, ...p });
-      }, ac.signal);
-    } catch (e) {
-      dispatch({ type: 'PARSE_ERROR', message: e instanceof Error ? e.message : String(e) });
-    } finally {
-      abortRef.current = null;
-      setScan(null);
-    }
   };
 
   const cancelScan = () => {
@@ -178,19 +159,8 @@ export function DropZone() {
           </div>
         )}
 
-        {/* 演示数据入口 */}
+        {/* 演示数据入口（大文件由载入逻辑自动走流式索引，无需用户区分入口） */}
         <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
-          {supportsStreaming() && (
-            <button
-              type="button"
-              disabled={state.parsing || scanning}
-              onClick={handleOpenBig}
-              className="inline-flex items-center gap-2 rounded border border-primary/60 bg-primary/15 px-4 py-2 text-[12.5px] font-semibold text-primary transition-colors duration-200 hover:bg-primary/25 disabled:opacity-50"
-            >
-              <HardDriveDownload size={14} />
-              打开大文件（流式索引）
-            </button>
-          )}
           <button
             type="button"
             disabled={state.parsing || scanning}
@@ -231,7 +201,7 @@ export function DropZone() {
         </div>
         {supportsStreaming() && (
           <p className="mt-2 text-center text-[11px] leading-relaxed text-muted-foreground/80">
-            超过 {fmtBytes(STREAM_THRESHOLD)} 的抓包建议用「打开大文件」：分块扫描建立帧索引，原始数据不占内存，查看/导出时按需读盘
+            大抓包文件将自动采用流式索引：分块扫描建立帧索引，原始数据不占内存，查看/导出时按需读盘
           </p>
         )}
 
