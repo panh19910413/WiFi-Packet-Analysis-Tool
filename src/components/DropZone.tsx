@@ -1,0 +1,234 @@
+// ============ pcap 文件拖拽上传区（含解析动画/错误提示/演示数据/demo 场景库/大文件流式打开）============
+import { useRef, useState } from 'react';
+import { AlertTriangle, BookOpenCheck, Download, FileSearch, HardDriveDownload, DatabaseZap, UploadCloud, XCircle } from 'lucide-react';
+import { parseFile, loadDemo, downloadDemoPcap, loadDemoScenario, downloadDemoScenarioPcap, loadGiantVirtual, useAnalysis } from '@/lib/analysis-store';
+import { supportsStreaming, STREAM_THRESHOLD } from '@/lib/pcap-index';
+import { parseFileStreaming } from '@/lib/analysis-store';
+import { DemoLibraryPanel } from './DemoLibraryPanel';
+
+const ACCEPT_EXT = ['.pcap', '.pcapng', '.cap', '.dmp'];
+
+/** 字节数 → 可读大小 */
+function fmtBytes(n: number): string {
+  if (n >= 1099511627776) return (n / 1099511627776).toFixed(1) + ' TB';
+  if (n >= 1073741824) return (n / 1073741824).toFixed(1) + ' GB';
+  if (n >= 1048576) return (n / 1048576).toFixed(1) + ' MB';
+  return Math.round(n / 1024) + ' KB';
+}
+
+export function DropZone() {
+  const { state, dispatch } = useAnalysis();
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [dragOver, setDragOver] = useState(false);
+  const [showLib, setShowLib] = useState(false);
+  // 流式扫描进度（bytesRead/totalBytes），非空即处于扫描中
+  const [scan, setScan] = useState<{ name: string; bytesRead: number; totalBytes: number; frames: number } | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+
+  const handleFiles = (files: FileList | null) => {
+    const file = files?.[0];
+    if (!file) return;
+    const ok = ACCEPT_EXT.some((e) => file.name.toLowerCase().endsWith(e));
+    if (!ok) {
+      dispatch({ type: 'PARSE_ERROR', message: '请选择 .pcap / .pcapng 抓包文件' });
+      return;
+    }
+    // 超过阈值：整文件进内存必崩，自动改走流式句柄扫描
+    if (file.size > STREAM_THRESHOLD && supportsStreaming()) {
+      const ac = new AbortController();
+      abortRef.current = ac;
+      setScan({ name: file.name, bytesRead: 0, totalBytes: file.size, frames: 0 });
+      void parseFileStreaming({ getFile: async () => file }, file.name, file.size, dispatch, (p) => {
+        setScan({ name: file.name, ...p });
+      }, ac.signal).finally(() => { abortRef.current = null; setScan(null); });
+      return;
+    }
+    // 非 Chromium 无 FSA：大文件只能整内存载入，明确告知风险后仍尝试
+    if (file.size > STREAM_THRESHOLD) {
+      dispatch({ type: 'PARSE_ERROR', message: `该浏览器不支持流式索引，${(file.size / 1073741824).toFixed(1)} GB 文件将尝试整载内存（可能失败），建议使用 Chrome/Edge` });
+    }
+    void parseFile(file, dispatch);
+  };
+
+  const cancelScan = () => {
+    abortRef.current?.abort();
+  };
+
+  /** 载入虚拟几十 GB 测试样本：零磁盘占用，走与真实大文件相同的流式扫描链路 */
+  const handleLoadGiant = async (sizeGiB: number) => {
+    const ac = new AbortController();
+    abortRef.current = ac;
+    setScan({ name: `virtual_${sizeGiB}gb.pcap（合成）`, bytesRead: 0, totalBytes: sizeGiB * 1073741824, frames: 0 });
+    try {
+      await loadGiantVirtual(dispatch, sizeGiB, (p) => setScan({ name: `virtual_${sizeGiB}gb.pcap（合成）`, ...p }), ac.signal);
+    } finally {
+      abortRef.current = null;
+      setScan(null);
+    }
+  };
+
+  const scanning = !!scan;
+  const pct = scan && scan.totalBytes ? Math.min(100, Math.round((scan.bytesRead / scan.totalBytes) * 100)) : 0;
+
+  return (
+    <div className="flex h-full min-h-0 flex-col items-center justify-center gap-6 bg-background px-6 py-10">
+      {/* 装饰性网格背景 */}
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-0 opacity-[0.05]"
+        style={{
+          backgroundImage:
+            'linear-gradient(#38bdf8 1px, transparent 1px), linear-gradient(90deg, #38bdf8 1px, transparent 1px)',
+          backgroundSize: '48px 48px',
+        }}
+      />
+
+      <div className="relative w-full max-w-xl">
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => !state.parsing && !scanning && inputRef.current?.click()}
+          onKeyDown={(e) => e.key === 'Enter' && !state.parsing && !scanning && inputRef.current?.click()}
+          onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
+          onDragLeave={() => setDragOver(false)}
+          onDrop={(e) => { e.preventDefault(); setDragOver(false); handleFiles(e.dataTransfer.files); }}
+          className={[
+            'group relative flex cursor-pointer flex-col items-center gap-4 rounded-lg border-2 border-dashed px-8 py-14 text-center transition-colors duration-200',
+            dragOver
+              ? 'border-primary bg-primary/10'
+              : 'border-border bg-card/70 hover:border-primary/60 hover:bg-card',
+            state.parsing || scanning ? 'pointer-events-none' : '',
+          ].join(' ')}
+        >
+          <input
+            ref={inputRef}
+            type="file"
+            accept={ACCEPT_EXT.join(',')}
+            className="hidden"
+            onChange={(e) => handleFiles(e.target.files)}
+          />
+          <div className="grid size-14 place-items-center rounded-md bg-primary/15 ring-1 ring-primary/40 transition-transform duration-200 group-hover:-translate-y-0.5">
+            {state.parsing || scanning ? (
+              <FileSearch size={24} className="animate-pulse text-primary" />
+            ) : (
+              <UploadCloud size={24} className="text-primary" />
+            )}
+          </div>
+          <div>
+            <p className="text-[15px] font-semibold text-foreground">
+              {scanning ? '正在流式扫描大文件…' : state.parsing ? '正在解析抓包文件…' : '拖入或点击选择 pcap / pcapng 文件'}
+            </p>
+            <p className="mt-1 text-[12px] text-muted-foreground">
+              支持经典 pcap、pcapng 与 Radiotap 链路层 · 全部在浏览器本地解析，原始数据不出本机
+            </p>
+          </div>
+          {/* 流式扫描进度条 */}
+          {scanning && scan && (
+            <div className="w-full max-w-sm">
+              <div className="mb-1 flex items-center justify-between text-[11px] text-muted-foreground">
+                <span className="truncate pr-2">{scan.name}</span>
+                <span className="font-hex shrink-0">{fmtBytes(scan.bytesRead)} / {fmtBytes(scan.totalBytes)} · {scan.frames.toLocaleString()} 帧</span>
+              </div>
+              <div className="h-1.5 overflow-hidden rounded-full bg-secondary">
+                <div className="h-full rounded-full bg-primary transition-[width] duration-200" style={{ width: `${pct}%` }} />
+              </div>
+              <div className="mt-2 flex justify-center">
+                <button
+                  type="button"
+                  onClick={(e) => { e.stopPropagation(); cancelScan(); }}
+                  className="inline-flex items-center gap-1 rounded border border-border/60 px-3 py-1 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                >
+                  <XCircle size={12} /> 取消扫描
+                </button>
+              </div>
+            </div>
+          )}
+          {state.parsing && !scanning && (
+            <div className="scanline relative h-1 w-64 overflow-hidden rounded-full bg-secondary" />
+          )}
+        </div>
+
+        {/* 错误提示 */}
+        {state.parseError && (
+          <div className="mt-4 flex items-start gap-2.5 rounded border border-red-500/40 bg-red-500/10 px-4 py-3 text-[12.5px] text-red-300">
+            <AlertTriangle size={15} className="mt-0.5 shrink-0 text-red-400" />
+            <div>
+              <p className="font-semibold">解析失败</p>
+              <p className="mt-0.5 text-red-300/80">{state.parseError}</p>
+            </div>
+          </div>
+        )}
+
+        {/* 演示数据入口（大文件由载入逻辑自动走流式索引，无需用户区分入口） */}
+        <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+          <button
+            type="button"
+            disabled={state.parsing || scanning}
+            onClick={() => handleLoadGiant(30)}
+            className="inline-flex items-center gap-2 rounded border border-violet-500/50 bg-violet-500/10 px-4 py-2 text-[12.5px] font-medium text-violet-300 transition-colors duration-200 hover:bg-violet-500/20 disabled:opacity-50"
+          >
+            <DatabaseZap size={14} />
+            载入虚拟 30GB 测试样本
+          </button>
+          <button
+            type="button"
+            disabled={state.parsing}
+            onClick={() => loadDemo(dispatch)}
+            className="inline-flex items-center gap-2 rounded border border-border bg-secondary px-4 py-2 text-[12.5px] font-medium text-secondary-foreground transition-colors duration-200 hover:border-primary/50 hover:bg-accent disabled:opacity-50"
+          >
+            <HardDriveDownload size={14} className="text-primary" />
+            载入演示抓包（办公室 5G 环境）
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowLib((v) => !v)}
+            className={`inline-flex items-center gap-2 rounded border px-4 py-2 text-[12.5px] font-medium transition-colors duration-200 disabled:opacity-50 ${
+              showLib ? 'border-primary/60 bg-primary/15 text-primary' : 'border-border bg-card text-muted-foreground hover:border-primary/50 hover:text-foreground'
+            }`}
+          >
+            <BookOpenCheck size={14} className="text-primary" />
+            测试数据库（典型异常场景）
+          </button>
+          <button
+            type="button"
+            onClick={downloadDemoPcap}
+            className="inline-flex items-center gap-2 rounded border border-border/70 bg-card px-4 py-2 text-[12.5px] font-medium text-muted-foreground transition-colors duration-200 hover:border-primary/50 hover:text-foreground"
+          >
+            <Download size={14} className="text-primary" />
+            下载典型测试 pcap
+          </button>
+          <span className="text-[11px] text-muted-foreground">暂无文件？先看示例效果</span>
+        </div>
+        {supportsStreaming() && (
+          <p className="mt-2 text-center text-[11px] leading-relaxed text-muted-foreground/80">
+            大抓包文件将自动采用流式索引：分块扫描建立帧索引，原始数据不占内存，查看/导出时按需读盘
+          </p>
+        )}
+
+        {/* demo 场景库面板 */}
+        {showLib && (
+          <div className="mt-5 w-full">
+            <DemoLibraryPanel
+              onPick={(id) => loadDemoScenario(id, dispatch)}
+              onDownload={downloadDemoScenarioPcap}
+            />
+          </div>
+        )}
+      </div>
+
+      {/* 底部能力说明 */}
+      <div className="relative grid w-full max-w-xl grid-cols-1 gap-2 text-[11.5px] text-muted-foreground sm:grid-cols-3">
+        {[
+          ['STA↔AP 流拆解', '按 MAC 对聚合上下行帧与字节'],
+          ['异常点映射', '重传/零窗口/Deauth 定位到帧'],
+          ['数十 GB 流式载入', '分块索引 + 按需读盘，导出不占内存'],
+        ].map(([t, d]) => (
+          <div key={t} className="rounded border border-border/50 bg-card/50 px-3 py-2">
+            <p className="font-semibold text-foreground/90">{t}</p>
+            <p className="mt-0.5 leading-snug">{d}</p>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}

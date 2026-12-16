@@ -1,0 +1,175 @@
+// ============ 批量导出：全部异常点上下文 → 小 pcap 打包 ZIP（流式分片，兼容内存/磁盘两种会话）============
+import { useMemo, useRef, useState } from 'react';
+import { Archive, CheckCircle2, Loader2, PackageOpen } from 'lucide-react';
+import { useAnalysis, buildContextPcap } from '@/lib/analysis-store';
+import { downloadBlob, ZipBuilder } from '@/lib/pcap-export';
+import { STATUS_GROUPS, type AnomalyPoint, type FrameStatus, type PcapFrame } from '@/types/pcap';
+
+type Phase = 'idle' | 'working' | 'done';
+type GroupKey = keyof typeof STATUS_GROUPS;
+
+const GROUP_LABEL: Record<GroupKey, string> = { radio: '空口层', mgmt: '管理/认证', transport: '传输层', app: '应用层' };
+
+/** 每处理多少个异常点让出一次主线程（保持进度条与 UI 响应） */
+const YIELD_EVERY = 16;
+
+const shortMac = (m: string) => m.replace(/:/g, '').slice(-6).toUpperCase();
+
+/** 从帧列表构建单个异常点的上下文子 pcap（frames 按 index 升序，二分定位窗口，避免逐点全量 filter） */
+function contextFrames(frames: PcapFrame[], a: AnomalyPoint): PcapFrame[] {
+  let lo = 0, hi = frames.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (frames[mid].index < a.contextStart) lo = mid + 1; else hi = mid;
+  }
+  const out: PcapFrame[] = [];
+  for (let i = lo; i < frames.length && frames[i].index <= a.contextEnd; i++) out.push(frames[i]);
+  return out;
+}
+
+export function BatchExportBar() {
+  const { state } = useAnalysis();
+  const [phase, setPhase] = useState<Phase>('idle');
+  const [progress, setProgress] = useState({ done: 0, total: 0 });
+  const [backupCount, setBackupCount] = useState(0);
+  const [groups, setGroups] = useState<Set<GroupKey>>(new Set(['radio', 'mgmt', 'transport', 'app']));
+  const cancelRef = useRef(false);
+
+  const anomalies = state.summary?.anomalies ?? [];
+  const selected = useMemo(
+    () => anomalies.filter((a) => groups.has(GROUPS_OF[a.type] ?? 'transport')),
+    [anomalies, groups],
+  );
+  // 真实窗口统计：逐点 ±帧数取中位数，不再用 anomalies[0] 估算
+  const windowHalf = useMemo(() => {
+    if (!selected.length) return 0;
+    const spans = selected.map((a) => Math.max(1, a.contextEnd - a.contextStart + 1)).sort((x, y) => x - y);
+    return Math.round(spans[Math.floor(spans.length / 2)] / 2);
+  }, [selected]);
+  const flowLabel = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const fl of state.summary?.flows ?? []) {
+      map.set(fl.id, `${shortMac(fl.staMac)}→${shortMac(fl.apMac)}`);
+    }
+    return map;
+  }, [state.summary]);
+
+  if (!state.summary) return null;
+
+  async function exportAll() {
+    if (!state.summary) return;
+    if (!state.source && !state.fileHandle) return;
+    cancelRef.current = false;
+    setPhase('working');
+    setProgress({ done: 0, total: selected.length });
+    try {
+      const zb = new ZipBuilder();
+      let i = 0;
+      for (const a of selected) {
+        if (cancelRef.current) {
+          setPhase('idle');
+          return;
+        }
+        const list = contextFrames(state.frames, a);
+        // 内存会话直接切片；流式会话按需读盘取连续区间后重建
+        const blob = await buildContextPcap(state, list);
+        if (!blob) {
+          console.warn('[batch-export] skip empty window', a.id);
+          continue;
+        }
+        const name = `ctx_${a.id}_${flowLabel.get(a.flowId) ?? 'global'}_f${a.contextStart}-${a.contextEnd}.pcap`;
+        await zb.add(name, blob);
+        i++;
+        if (i % YIELD_EVERY === 0 || i === selected.length) {
+          setProgress({ done: i, total: selected.length });
+          // 让出主线程，避免大文件同步打包卡 UI
+          await new Promise((r) => setTimeout(r, 0));
+        }
+      }
+      const zip = zb.finalize();
+      const base = state.summary.fileName.replace(/\.(pcap|pcapng|cap)$/i, '');
+      downloadBlob(zip, `${base}_anomaly_contexts.zip`);
+      setBackupCount(i);
+      setPhase('done');
+    } catch (e) {
+      console.error('[batch-export] failed', e);
+      setPhase('idle');
+    }
+  }
+
+  return (
+    <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-border/70 bg-card/70 px-3 py-2">
+      <div className="grid size-7 place-items-center rounded bg-primary/12 ring-1 ring-primary/35">
+        <Archive size={14} className="text-primary" />
+      </div>
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-[12px] font-semibold leading-tight">异常上下文批量备份</p>
+        {phase === 'working' ? (
+          <div className="mt-0.5 flex items-center gap-2">
+            <div className="h-1 w-32 overflow-hidden rounded-full bg-secondary">
+              <div
+                className="h-full rounded-full bg-primary transition-[width] duration-150"
+                style={{ width: progress.total ? `${Math.round((progress.done / progress.total) * 100)}%` : '0%' }}
+              />
+            </div>
+            <span className="font-hex text-[10.5px] text-muted-foreground">{progress.done}/{progress.total}</span>
+          </div>
+        ) : (
+          <p className="text-[10.5px] leading-tight text-muted-foreground">
+            共 {anomalies.length} 个异常点 · 已选 {selected.length} 个生成 ±{Math.max(1, windowHalf)} 帧窗口的小 pcap，打包 ZIP
+            {state.fileHandle ? '（流式模式：按需读盘）' : ''}
+          </p>
+        )}
+      </div>
+      {/* 按协议层分组过滤 */}
+      <div className="flex items-center gap-1">
+        {(Object.keys(GROUP_LABEL) as GroupKey[]).map((g) => (
+          <button
+            key={g}
+            onClick={() =>
+              setGroups((prev) => {
+                const n = new Set(prev);
+                if (n.has(g)) n.delete(g); else n.add(g);
+                return n.size ? n : prev;
+              })
+            }
+            className={`rounded px-1.5 py-0.5 text-[10.5px] transition-colors duration-150 ${
+              groups.has(g) ? 'bg-primary/15 text-primary ring-1 ring-primary/40' : 'text-muted-foreground hover:bg-secondary'
+            }`}
+          >
+            {GROUP_LABEL[g]}
+          </button>
+        ))}
+      </div>
+      {phase === 'done' && (
+        <span className="flex items-center gap-1 text-[11px] font-medium text-emerald-400">
+          <CheckCircle2 size={13} /> 已备份 {backupCount} 个窗口
+        </span>
+      )}
+      {phase === 'working' ? (
+        <button
+          onClick={() => { cancelRef.current = true; }}
+          className="rounded border border-border/60 px-3 py-1.5 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+        >
+          取消
+        </button>
+      ) : (
+        <button
+          onClick={exportAll}
+          disabled={selected.length === 0}
+          className="flex items-center gap-1.5 rounded border border-primary/50 bg-primary/15 px-3 py-1.5 text-[12px] font-semibold text-primary transition-colors duration-200 hover:bg-primary/25 disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          <PackageOpen size={13} /> 导出全部 ZIP
+        </button>
+      )}
+      {phase === 'working' && <Loader2 size={13} className="animate-spin text-primary" />}
+    </div>
+  );
+}
+
+/** 状态 → 所属分组（与 STATUS_GROUPS 保持一致的反向映射） */
+const GROUPS_OF: Partial<Record<FrameStatus, GroupKey>> = (() => {
+  const m: Partial<Record<FrameStatus, GroupKey>> = {};
+  (Object.keys(STATUS_GROUPS) as GroupKey[]).forEach((g) => STATUS_GROUPS[g].forEach((s) => (m[s] = g)));
+  return m;
+})();

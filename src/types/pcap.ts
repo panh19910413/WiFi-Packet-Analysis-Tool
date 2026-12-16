@@ -1,0 +1,292 @@
+// ============ pcap 分析工具共享类型契约 ============
+
+/** 单帧解析结果 */
+export interface PcapFrame {
+  index: number;            // 全局帧序号（从1开始）
+  offset: number;           // 在原始文件中的字节偏移（用于导出子pcap）
+  capturedLen: number;      // 抓取长度
+  originalLen: number;      // 实际线长
+  tsMs: number;             // epoch 毫秒时间戳
+  linktype: number;
+  /** 802.11 字段 */
+  subtype?: number;         // 802.11 frame subtype
+  fcType?: number;          // 2=数据 0=管理
+  dir?: 'ul' | 'dl' | 'ds' | 'unknown'; // uplink/downlink
+  addr1?: string;           // RA/TA
+  addr2?: string;           // TA/BSS
+  addr3?: string;           // BSSID/DS
+  addr4?: string;
+  staMac?: string;          // 数据帧归属 STA
+  apMac?: string;           // 数据帧归属 AP
+  ssid?: string;            // Beacon 提取的 SSID
+  signalDbmHint?: number;   // radiotap dBM_AntSignal
+  channel?: number;         // radiotap/dsss 推导信道
+  band?: '2.4G' | '5G' | '6G'; // 工作频段（由中心频点推导）
+  moreFrags?: boolean;      // M 标志：分片未结束 → 重传风险
+  retry?: boolean;          // 802.11 retry 位
+  order?: boolean;
+  powerSave?: boolean;
+  /** 高层信息 */
+  ethertype?: number;
+  ipProto?: number;         // 6=tcp 17=udp
+  srcIP?: string;
+  dstIP?: string;
+  srcPort?: number;
+  dstPort?: number;
+  tcpFlags?: number;        // raw flags
+  tlsVersion?: string;      // e.g. "TLS 1.2" / "TLS Alert"
+  httpMethod?: string;
+  dnsName?: string;
+  icmpType?: number;
+  serviceHint?: string;     // 可读服务名，如 "TCP · HTTPS"
+  /** EAPOL / 加密状态 */
+  eapol?: boolean;          // 是 EAPOL 帧
+  eapolKeyMsg?: number;     // 4-way handshake 第几副（1-4，启发式）
+  encrypted?: boolean;      // Protected Frames bit 置位
+  keyId?: number;           // TKIP/CCMP key index
+  /** 解密结果 */
+  decrypted?: boolean;      // 已成功 CCMP 解密
+  decSummary?: string;      // 解密后摘要，如 "ARP · who-has 192.168.1.1"
+  decHex?: string;          // 解密后前 ~128 字节 hex dump
+  decAscii?: string;        // 可打印 ASCII 预览
+  /** 状态 */
+  status: FrameStatus[];    // 异常标签
+  /** 深度解码信息（由 dissect.ts 填充） */
+  dissect?: DissectInfo;
+  /** Radiotap 扩展字段 */
+  rateKbps?: number;        // 空口速率 (kbps)
+  noiseDbm?: number;        // 噪声底
+  ssiQuality?: number;      // 锁质量
+  ssiLevel?: number;        // RSSI 原始值
+  fcsError?: boolean;       // FCS 校验错误标记
+  flags?: number;           // radiotap flags 位图
+  preamble?: number;        // 前导码长度
+  mcsKnown?: boolean;       // 携带 MCS 字段
+  mcsIndex?: number;        // MCS 索引
+  channelFreqMHz?: number;  // 中心频点 MHz
+  /** 管理帧细节 */
+  statusReason?: number;
+  /** Authentication 帧算法号：0=Open 3=SAE(WPA3) 4=OWE */
+  authAlgo?: number;
+  /** RSN IE：PMF capable (MFPC) */
+  pmfCapable?: boolean;
+  /** RSN IE：PMF required (MFPC+MFPR，WPA3 强制管理帧保护) */
+  pmfRequired?: boolean;    // Auth/Assoc/Deauth reason code
+  probeReq?: boolean;       // Probe Request
+  actionCategory?: number;  // Action 帧类别（0=Spectrum Mgmt 1=QoS 3=BlockAck …）
+}
+
+/** 单帧协议树解码结果 */
+export interface DissectInfo {
+  /** 协议链，如 ["Radio","802.11 Management · Beacon","LLC/SNAP","IPv4","UDP","DNS"] */
+  layers: string[];
+  /** 逐字段明细（name/value 已格式化） */
+  fields: Array<{ name: string; value: string }>;
+}
+
+export type FrameStatus =
+  | 'sae-reject'
+  | 'retransmit'   // 重传
+  | 'dup-ack'      // 重复ACK
+  | 'zero-window'  // 零窗口
+  | 'rst'          // 连接重置
+  | 'frag'         // IP分片
+  | 'tls-alert'    // TLS告警
+  | 'deauth'       // 802.11 Deauth
+  | 'weak-signal'  // 信号弱
+  | 'retry-bit'    // 802.11重传位
+  | 'slow-resp'    // 响应慢
+  | 'timeout'      // 超时
+  | 'truncated'    // 截断帧
+  // ===== 802.11 空口层 =====
+  | 'assoc-fail'        // 关联/认证失败（status code ≠ 0）
+  | 'ps-poll-timeout'   // 省电轮询异常
+  | 'no-response'       // 请求无响应（ARP/DNS 超时）
+  | 'amsdu-anomaly'     // A-MSDU 聚合帧结构异常
+  | 'bad-fcs'           // Radiotap 标记 FCS 错误
+  | 'unknown-mgmt'      // 未知管理帧子类型
+  | 'eapol-retry'       // EAPOL 握手重传（认证不稳定）
+  | 'gtk-rekey-fail'    // GTK 组播密钥更新异常
+  // ===== TCP 传输层 =====
+  | 'out-of-order'      // 乱序
+  | 'fast-retransmit'   // 快重传（3+ dup-ack 后重传）
+  | 'window-update-stall' // 窗口不增长
+  | 'keepalive'         // TCP keepalive 探测
+  | 'fin-wait'          // 四次挥手异常
+  // ===== 应用层 =====
+  | 'http-error'        // HTTP 4xx/5xx
+  | 'dns-error'         // DNS NXDOMAIN/SERVFAIL
+  | 'dhcp-nak'          // DHCP NAK/拒绝
+  | 'tls-handshake-fail'// TLS 握手失败/版本协商降级
+  | 'radius-reject'     // RADIUS Access-Reject
+  | 'icmp-unreachable'; // ICMP 不可达/端口关闭
+
+export const FRAME_STATUS_META: Record<FrameStatus, { label: string; color: string; bg: string }> = {
+  'retransmit':  { label: 'TCP重传',   color: '#fbbf24', bg: 'rgba(251,191,36,.14)' },
+  'dup-ack':     { label: '重复ACK',   color: '#fb923c', bg: 'rgba(251,146,60,.14)' },
+  'zero-window': { label: '零窗口',     color: '#f87171', bg: 'rgba(248,113,113,.16)' },
+  'rst':         { label: 'RST重置',   color: '#ef4444', bg: 'rgba(239,68,68,.18)' },
+  'frag':        { label: 'IP分片',    color: '#a78bfa', bg: 'rgba(167,139,250,.14)' },
+  'tls-alert':   { label: 'TLS告警',   color: '#f472b6', bg: 'rgba(244,114,182,.16)' },
+  'deauth':      { label: 'Deauth',    color: '#ff5c5c', bg: 'rgba(255,92,92,.2)' },
+  'sae-reject':  { label: 'SAE认证拒绝', color: '#f97316', bg: 'rgba(249,115,22,.16)' },
+  'weak-signal': { label: '弱信号',     color: '#38bdf8', bg: 'rgba(56,189,248,.14)' },
+  'retry-bit':   { label: '空口重传',   color: '#facc15', bg: 'rgba(250,204,21,.14)' },
+  'slow-resp':   { label: '响应缓慢',   color: '#fb923c', bg: 'rgba(251,146,60,.14)' },
+  'timeout':     { label: '流中断',     color: '#ef4444', bg: 'rgba(239,68,68,.18)' },
+  'truncated':   { label: '截断帧',     color: '#94a3b8', bg: 'rgba(148,163,184,.14)' },
+  'assoc-fail':  { label: '关联失败',   color: '#ff5c5c', bg: 'rgba(255,92,92,.2)' },
+  'ps-poll-timeout': { label: 'PS-Poll超时', color: '#38bdf8', bg: 'rgba(56,189,248,.14)' },
+  'no-response': { label: '请求无响应', color: '#fb923c', bg: 'rgba(251,146,60,.14)' },
+  'amsdu-anomaly': { label: 'A-MSDU异常', color: '#a78bfa', bg: 'rgba(167,139,250,.14)' },
+  'bad-fcs':     { label: 'FCS错误',    color: '#94a3b8', bg: 'rgba(148,163,184,.14)' },
+  'unknown-mgmt': { label: '未知管理帧', color: '#94a3b8', bg: 'rgba(148,163,184,.14)' },
+  'eapol-retry': { label: '握手重传',   color: '#facc15', bg: 'rgba(250,204,21,.14)' },
+  'gtk-rekey-fail': { label: 'GTK更新异常', color: '#f472b6', bg: 'rgba(244,114,182,.16)' },
+  'out-of-order': { label: '乱序',      color: '#fbbf24', bg: 'rgba(251,191,36,.14)' },
+  'fast-retransmit': { label: '快重传', color: '#f87171', bg: 'rgba(248,113,113,.16)' },
+  'window-update-stall': { label: '窗口停滞', color: '#fb923c', bg: 'rgba(251,146,60,.14)' },
+  'keepalive':   { label: 'Keepalive',  color: '#38bdf8', bg: 'rgba(56,189,248,.14)' },
+  'fin-wait':    { label: '挥手异常',   color: '#a78bfa', bg: 'rgba(167,139,250,.14)' },
+  'http-error':  { label: 'HTTP错误',   color: '#f87171', bg: 'rgba(248,113,113,.16)' },
+  'dns-error':   { label: 'DNS解析失败', color: '#fb923c', bg: 'rgba(251,146,60,.14)' },
+  'dhcp-nak':    { label: 'DHCP拒绝',   color: '#ff5c5c', bg: 'rgba(255,92,92,.2)' },
+  'tls-handshake-fail': { label: 'TLS握手失败', color: '#f472b6', bg: 'rgba(244,114,182,.16)' },
+  'radius-reject': { label: 'RADIUS拒绝', color: '#ff5c5c', bg: 'rgba(255,92,92,.2)' },
+  'icmp-unreachable': { label: 'ICMP不可达', color: '#fbbf24', bg: 'rgba(251,191,36,.14)' },
+};
+
+/** 状态标签分组（供 UI 过滤） */
+export const STATUS_GROUPS: Record<'radio' | 'mgmt' | 'transport' | 'app', FrameStatus[]> = {
+  radio: ['weak-signal', 'retry-bit', 'bad-fcs', 'truncated'],
+  mgmt: ['deauth', 'sae-reject', 'assoc-fail', 'eapol-retry', 'gtk-rekey-fail', 'ps-poll-timeout', 'unknown-mgmt'],
+  transport: ['retransmit', 'dup-ack', 'fast-retransmit', 'out-of-order', 'zero-window', 'window-update-stall', 'rst', 'fin-wait', 'keepalive', 'frag', 'slow-resp', 'timeout', 'no-response', 'icmp-unreachable'],
+  app: ['tls-alert', 'tls-handshake-fail', 'http-error', 'dns-error', 'dhcp-nak', 'radius-reject', 'amsdu-anomaly'],
+};
+
+/** STA-AP 聚合流 */
+export interface StaApFlow {
+  id: string;
+  staMac: string;
+  apMac: string;
+  ssid?: string;
+  frames: number[];         // 帧 index 列表（升序）
+  upFrames: number;
+  downFrames: number;
+  bytesUp: number;
+  bytesDown: number;
+  firstTs: number;
+  lastTs: number;
+  durationMs: number;
+  retransmits: number;
+  anomalyCount: number;
+  healthScore: number;      // 0-100
+  dominantService?: string;
+  signalAvgDbm?: number;    // 由 radiotap 估算的平均信号
+  decryptedFrames?: number; // 成功解密的帧数
+}
+
+/** 异常点（可点击展开上下文） */
+export interface AnomalyPoint {
+  id: string;
+  flowId: string;
+  frameIndex: number;       // 主问题帧
+  type: FrameStatus;
+  severity: 'critical' | 'warning' | 'info';
+  title: string;
+  conclusion: string;       // 问题原因/结论
+  evidence: string;         // 映射证据描述
+  contextStart: number;     // 上下文窗口起始帧 index
+  contextEnd: number;       // 上下文窗口结束帧 index
+  tsMs: number;
+}
+
+export interface AnalysisSummary {
+  fileName: string;
+  fileSize: number;
+  linktype: number;
+  captureStart: number;
+  captureEnd: number;
+  totalFrames: number;
+  parsedFrames: number;
+  frames: PcapFrame[];      // 检测标注后的帧（含 status/dissect）
+  flows: StaApFlow[];
+  anomalies: AnomalyPoint[];
+  warnings: string[];
+  /** 逐帧容错：处理失败被跳过的统计单元数 */
+  skippedFrames?: number;
+  /** 解析错误按消息聚合（Top10） */
+  parseErrors?: Array<{ message: string; count: number }>;
+}
+
+/** 上下文窗口导出任务状态 */
+export type ExportState = 'idle' | 'pending' | 'done' | 'error';
+
+// ==================== WPA2 解密相关契约 ====================
+
+/** 一次 EAPOL 四次握手的完整记录 */
+export interface HandshakeRecord {
+  id: string;
+  apMac: string;
+  staMac: string;
+  msg1Frame?: number;   // ANonce 所在帧
+  msg2Frame?: number;   // SNonce + MIC 所在帧
+  msg3Frame?: number;   // GTK+IGTK 所在帧
+  msg4Frame?: number;
+  anonce?: string;      // hex
+  snonce?: string;      // hex
+  mic?: string;         // hex（msg2 携带）
+  keyData?: string;     // msg3 的 Key Data（含加密 GTK）
+  pmkid?: string;       // 由 msg1+msg2 计算的 PMKID（hex），可用于离线口令校验
+  complete: boolean;    // 是否抓到完整握手
+}
+
+/** 用户提供的密钥来源 */
+export interface KeyInput {
+  kind: 'passphrase' | 'pmk';
+  ssid?: string;        // passphrase 时必填
+  value: string;        // passphrase 明文 或 32字节 PMK hex
+}
+
+/** 解密会话状态 */
+export interface DecryptionState {
+  handshakes: HandshakeRecord[];
+  keys: KeyInput[];
+  /** staMac|apMac → 已安装 PTK/GTK 说明 */
+  installed: Array<{ staMac: string; apMac: string; via: 'passphrase' | 'pmk'; micOk: boolean }>;
+  decryptedCount: number;
+  encryptedTotal: number;
+  lastError?: string;
+}
+
+// ==================== AP 资源利用率契约 ====================
+
+export interface ApUtilization {
+  apMac: string;
+  ssid?: string;
+  channel?: number;
+  /** AP 主导工作频段（由中心频点推导） */
+  band?: '2.4G' | '5G' | '6G';
+  /** RSN IE：该 AP 广播 PMF required（WPA3 强制管理帧保护） */
+  pmfRequired?: boolean;
+  /** RSN IE：该 AP 广播 PMF capable（管理帧保护可选） */
+  pmfCapable?: boolean;
+  /** 空口占用率估算 %：所有帧 airtime 之和 / 捕获时长 */
+  airtimeUtilPct: number;
+  /** 重试占比 %：retry 位置位帧 / 总帧 */
+  retryPct: number;
+  /** 每 STA 公平性指数（Jain's fairness over 帧数） */
+  fairnessIndex: number;
+  /** 关联 STA 数 */
+  assocStas: number;
+  /** 管理帧开销占比 %（Beacon/Probe/Deauth 等） */
+  mgmtOverheadPct: number;
+  /** 吞吐 kbps */
+  throughputKbps: number;
+  /** 干扰源：同信道其他 BSSID 数量 */
+  coChannelBssids: number;
+  /** 综合评级 */
+  grade: 'excellent' | 'good' | 'busy' | 'congested';
+  /** 时序采样：用于迷你趋势图，[t, util%] */
+  timeline: Array<[number, number]>;
+}
