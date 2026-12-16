@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, Download, FileSearch, PackageOpen, TreeDeciduous, TriangleAlert } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAnalysis, anomalyById, frameReader, frameReaderAsync, buildContextPcap } from '@/lib/analysis-store';
-import { downloadBlob } from '@/lib/pcap-export';
+import { outputArtifact } from '@/lib/output-store';
 import { ensureDissect } from '@/lib/dissect';
 import { FRAME_STATUS_META, type FrameStatus, type PcapFrame, type DissectInfo } from '@/types/pcap';
 
@@ -109,8 +109,10 @@ export function ContextInspector() {
         const blob = await buildContextPcap(state, ctxFrames);
         if (!blob) throw new Error('无可导出的帧数据');
         const name = `ctx_${anomaly.id}_frame${anomaly.frameIndex}_${fmtTime(anomaly.tsMs).replace(/[:.]/g, '-')}.pcap`;
-        downloadBlob(blob, name);
-        toast.success(`已导出上下文窗口（${ctxFrames.length} 帧）`, { description: name });
+        const out = await outputArtifact(blob, name, 'context-pcap');
+        toast.success(`已导出上下文窗口（${ctxFrames.length} 帧）`, {
+          description: out.mode === 'written' ? `已写入结果输出目录：${out.fileName}` : name,
+        });
       } catch (e) {
         toast.error('导出失败', { description: e instanceof Error ? e.message : String(e) });
       } finally {

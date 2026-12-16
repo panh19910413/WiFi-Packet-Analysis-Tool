@@ -1,9 +1,10 @@
 // ============ 批量导出：全部异常点上下文 → 小 pcap 打包 ZIP（流式分片，兼容内存/磁盘两种会话）============
 import { useMemo, useRef, useState } from 'react';
-import { Archive, CheckCircle2, Loader2, PackageOpen } from 'lucide-react';
+import { Archive, CheckCircle2, FileSpreadsheet, Loader2, PackageOpen } from 'lucide-react';
 import { useAnalysis, buildContextPcap } from '@/lib/analysis-store';
-import { downloadBlob, ZipBuilder } from '@/lib/pcap-export';
-import { saveBackupZip } from '@/lib/backup-store';
+import { ZipBuilder } from '@/lib/pcap-export';
+import { outputArtifact } from '@/lib/output-store';
+import { buildAnomalyCsv } from '@/lib/report-export';
 import { STATUS_GROUPS, type AnomalyPoint, type FrameStatus, type PcapFrame } from '@/types/pcap';
 
 type Phase = 'idle' | 'working' | 'done';
@@ -91,16 +92,22 @@ export function BatchExportBar() {
       const zip = zb.finalize();
       const base = state.summary.fileName.replace(/\.(pcap|pcapng|cap)$/i, '');
       const zipName = `${base}_anomaly_contexts.zip`;
-      // 已配置结果输出目录则直写磁盘，否则回退浏览器下载
-      const saved = await saveBackupZip(zip, zipName);
-      if (!saved) downloadBlob(zip, zipName);
-      setSavedTo(saved);
+      // 统一走结果输出出口：已配置目录直写，否则回退浏览器下载
+      const out = await outputArtifact(zip, zipName, 'context-zip');
+      setSavedTo(out.mode === 'written' ? out.fileName : null);
       setBackupCount(i);
       setPhase('done');
     } catch (e) {
       console.error('[batch-export] failed', e);
       setPhase('idle');
     }
+  }
+
+  async function exportCsv() {
+    if (!state.summary) return;
+    const base = state.summary.fileName.replace(/\.(pcap|pcapng|cap)$/i, '');
+    const csv = buildAnomalyCsv(state.summary, selected);
+    await outputArtifact(csv, `${base}_diagnosis_report.csv`, 'report-csv');
   }
 
   return (
@@ -153,6 +160,14 @@ export function BatchExportBar() {
           {savedTo ? `已写入「${savedTo}」共 ${backupCount} 个窗口` : `已备份 ${backupCount} 个窗口`}
         </span>
       )}
+      <button
+        onClick={exportCsv}
+        disabled={selected.length === 0}
+        title="按当前协议层筛选导出异常点清单 CSV（Excel 可直接打开）"
+        className="flex items-center gap-1.5 rounded border border-border/60 px-3 py-1.5 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+      >
+        <FileSpreadsheet size={13} /> 诊断报告 CSV
+      </button>
       {phase === 'working' ? (
         <button
           onClick={() => { cancelRef.current = true; }}
