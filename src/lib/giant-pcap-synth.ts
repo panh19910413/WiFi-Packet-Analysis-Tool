@@ -3,7 +3,6 @@
 // GB 级样本：帧字节由 (index, offset) 纯函数即时生成，扫描器照常分块读、按需读盘照常切片，
 // 但底层没有任何真实文件。仅用于压测与验收，不进入生产数据链路。
 
-import type { PcapFrame } from '@/types/pcap';
 
 const GiB = 1024 * 1024 * 1024;
 /** 每帧固定总长：radiotap(12) + 802.11 body(72) */
@@ -140,5 +139,3 @@ export function makeGiantPcapHandle(totalSize = GIANT_DEFAULT_SIZE): { getFile: 
 export const giantFrameCount = (totalSize = GIANT_DEFAULT_SIZE) =>
   Math.floor((totalSize - 24) / GIANT_RECORD_BYTES);
 
-/** 类型辅助：从 PcapFrame 取不到 payload 时说明走了错误分支 */
-export type GiantTestFrame = PcapFrame;

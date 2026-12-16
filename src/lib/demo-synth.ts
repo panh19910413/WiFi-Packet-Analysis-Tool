@@ -1,6 +1,5 @@
 // ============ demo 场景共享合成内核（供各场景组 chunk 复用）============
 // 注意：本文件是纯内核，不得 import demo-library（demo-library 动态 import 场景组，场景组 import 本文件）
-import type { FrameStatus } from '@/types/pcap';
 
 /** 帧构造器输入：fc!=undefined 为管理帧；否则为 LLC/SNAP+IPv4+TCP/UDP 数据帧 */
 export interface DemoFrameInput {
@@ -372,4 +371,3 @@ export function assemble6(frames: FSeq, ch: number, sig = -48, fcsBad = false): 
 
 /** 场景组导出契约：id → 合成函数 */
 export type ScenarioBuilders = Record<string, () => ArrayBuffer>;
-export type StatusSet = Set<FrameStatus>;

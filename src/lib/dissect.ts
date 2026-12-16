@@ -5,7 +5,6 @@ const SNAP_HDRS = [24, 26, 30];
 
 type Fields = Array<{ name: string; value: string }>;
 
-const MAC_SHORT = (m?: string) => (m ? m.replace(/:/g, '').slice(-6) : '??');
 const STR = (b: Uint8Array, s: number, e: number) => {
   let out = '';
   for (let i = s; i < e && i < b.length; i++) out += b[i] >= 32 && b[i] < 127 ? String.fromCharCode(b[i]) : '.';
@@ -320,4 +319,3 @@ export function ensureDissect(f: PcapFrame, readBytes: (f: PcapFrame) => Uint8Ar
   return f.dissect;
 }
 
-export { MAC_SHORT };

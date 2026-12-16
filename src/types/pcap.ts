@@ -1,8 +1,5 @@
 // ============ pcap 分析工具共享类型契约 ============
 
-/** 链路层类型（pcap global header linktype） */
-export type LinkType = 0 | 1 | 105 | 127 | 147 | number;
-
 /** 单帧解析结果 */
 export interface PcapFrame {
   index: number;            // 全局帧序号（从1开始）

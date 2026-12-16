@@ -1,5 +1,4 @@
 // ============ 内置演示 pcap（合成经典 pcap 二进制）============
-import type { AnalysisSummary } from '@/types/pcap';
 import { analyzePcap } from './pcap-parser';
 
 const macBytes = (mac: string) => mac.split(':').map((h) => parseInt(h, 16));
@@ -85,7 +84,3 @@ export function buildSamplePcap(): ArrayBuffer {
   return buf.buffer;
 }
 
-export function loadSample(): AnalysisSummary {
-  const buf = buildSamplePcap();
-  return analyzePcap(buf, 'demo_office_5g.pcap', buf.byteLength);
-}
