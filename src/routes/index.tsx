@@ -116,7 +116,7 @@ function WorkbenchInner() {
             <UploadCloud size={13} /> 拖入 .pcap / .pcapng 即可分析，数据不出本机
           </div>
         )}
-        {/* 备份目录设置：常驻顶栏，任意视图可达 */}
+        {/* 结果输出目录设置：常驻顶栏，任意视图可达 */}
         <div className={`${s ? 'ml-auto' : ''} flex items-center`}>
           <BackupSettings />
         </div>

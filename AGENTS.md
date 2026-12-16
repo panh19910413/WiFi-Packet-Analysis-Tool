@@ -10,7 +10,7 @@
 - `src/lib/diagnostics.ts` — 异常检测引擎（annotateTcp/NoResponse/Eapol/Amsdu/Signal 等），SEV/CONCLUSION 表须覆盖全部 FrameStatus；detectAnomalies 输出上限 600。
 - `src/lib/analysis-store.tsx` — Context+useReducer 全局会话状态；解密管线：extractHandshakes → derivePmk/Ptk → verifyEapolMic → cacheTemporalKey → ccmpDecryptFrames。UI 懒解码用 `frameReader(state.source)`。
 - `src/lib/key-store.ts` — WPA2 密钥持久化：localStorage（packetscope-keys / packetscope-keys-masked），KeyPanel 挂载时恢复并 dispatch ADD_KEY、dec.keys 变化时同步保存；支持掩码显示切换与一键清除。
-- `src/lib/backup-store.ts` — 异常快照备份目录持久化：File System Access API 目录句柄存入 IndexedDB（packetscope-settings/kv），loadBackupDir 启动恢复、saveBackupZip 直写 ZIP（同名自动加序号，权限被拒清配置回退下载）；BackupSettings 内联在 BatchExportBar 底栏。
+- `src/lib/backup-store.ts` — 结果输出目录持久化（用户定名「结果输出目录」，非「备份目录」）：File System Access API 目录句柄存 IndexedDB（packetscope-settings/kv），loadBackupDir 启动恢复、saveBackupZip 直写 ZIP（同名自动加序号，权限被拒清配置回退下载）；BackupSettings 常驻顶栏（routes/index.tsx），任意视图可达。
 - 三视图工作台（`src/routes/index.tsx`）：异常事件 / AP 资源利用率 / 解密明文；ContextInspector 展示结论卡+协议树+上下文帧窗口；BatchExportBar 按 STATUS_GROUPS 四层过滤后批量导出小 pcap ZIP。DropZone 不再提供「打开大文件」独立按钮——超过 STREAM_THRESHOLD 的文件在拖入/选择时自动改走 parseFileStreaming 流式链路。
 - URL 参数 `?autoDemo=1` 自动载入演示抓包，`?demo=<场景id>` 自动载入测试数据库指定场景，仅供截图验收使用。
 - `src/lib/demo-library.ts` — 典型异常 pcap 合成库（DEMO_SCENARIOS 共 13 场景：10 个 2.4G/5G + 3 个 6GHz WiFi 6E/7）；手工构造 Radiotap+802.11 字节流，linktype 0（无 radiotap）或 127（带 radiotap，6GHz 场景用）。
