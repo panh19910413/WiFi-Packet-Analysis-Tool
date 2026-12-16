@@ -4,7 +4,8 @@ import type { AnalysisSummary, PcapFrame, AnomalyPoint, DecryptionState, Handsha
 import { parsePcap, getFrameBytes } from './pcap-parser';
 import { detectAnomalies, detectAnomaliesAsync } from './diagnostics';
 import { analyzePcapAsync } from './analyze-worker';
-import { downloadBlob, buildSubPcapFromSegments } from './pcap-export';
+import { buildSubPcapFromSegments } from './pcap-export';
+import { outputArtifact } from './output-store';
 import { buildSamplePcap } from './sample-data';
 import { DEMO_SCENARIOS, buildDemoPcap } from './demo-library';
 import { extractHandshakes, extractHandshakesAsync, makeFrameReader } from './eapol-extract';
@@ -482,10 +483,10 @@ export function loadDemo(dispatch: (a: Action) => void, selAnomalyId?: string) {
   });
 }
 
-/** 下载内置典型测试 pcap（供用户体验） */
+/** 导出内置典型测试 pcap（供用户体验；优先写结果输出目录） */
 export function downloadDemoPcap(): void {
   const buf = buildSamplePcap();
-  downloadBlob(new Blob([buf], { type: 'application/vnd.tcpdump.pcap' }), 'packetscope_demo_office_5g.pcap');
+  void outputArtifact(new Blob([buf], { type: 'application/vnd.tcpdump.pcap' }), 'packetscope_demo_office_5g.pcap', 'demo-pcap');
 }
 
 /** 载入指定典型异常场景 demo pcap 并进入分析（首次使用会增量下载该场景组 chunk；selAnomalyId 用于验收复现选中路径） */
@@ -503,13 +504,13 @@ export async function loadDemoScenario(id: string, dispatch: (a: Action) => void
   }
 }
 
-/** 下载指定典型异常场景的 pcap 文件（同样走场景组 chunk 增量加载） */
+/** 导出指定典型异常场景的 pcap 文件（优先写结果输出目录，场景组 chunk 增量加载不变） */
 export function downloadDemoScenarioPcap(id: string): void {
   const sc = DEMO_SCENARIOS.find((s) => s.id === id);
   if (!sc) return;
   buildDemoPcap(id).then((buf) => {
     if (!buf) return;
-    downloadBlob(new Blob([buf], { type: 'application/vnd.tcpdump.pcap' }), sc.fileName);
+    void outputArtifact(new Blob([buf], { type: 'application/vnd.tcpdump.pcap' }), sc.fileName, 'demo-pcap');
   });
 }
 
