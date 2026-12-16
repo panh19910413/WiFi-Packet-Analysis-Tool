@@ -95,6 +95,7 @@ export async function loadBackupDir(): Promise<void> {
     if (h) {
       dirHandle = h;
       dirName = n ?? h.name;
+      console.info('[backup-store] 已恢复备份目录:', dirName);
     }
   } catch (e) {
     console.warn('[backup-store] restore failed', e);
@@ -110,6 +111,12 @@ export async function pickBackupDir(): Promise<string | null> {
   await kvSet(KEY_DIR, h);
   await kvSet(KEY_NAME, h.name);
   return h.name;
+}
+
+/** 已配置的备份目录名；未配置时尝试从 IndexedDB 恢复（供组件挂载后同步显示名） */
+export async function ensureBackupDirLoaded(): Promise<string | null> {
+  if (!dirHandle) await loadBackupDir();
+  return dirName;
 }
 
 /** 清除备份目录设置 */

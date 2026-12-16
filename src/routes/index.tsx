@@ -8,6 +8,7 @@ import { FlowList } from '@/components/FlowList';
 import { AnomalyTable } from '@/components/AnomalyTable';
 import { ContextInspector } from '@/components/ContextInspector';
 import { BatchExportBar } from '@/components/BatchExportBar';
+import { BackupSettings } from '@/components/BackupSettings';
 import { KeyPanel } from '@/components/KeyPanel';
 import { ApUtilizationPanel } from '@/components/ApUtilizationPanel';
 import { DecryptedViewer } from '@/components/DecryptedViewer';
@@ -115,6 +116,10 @@ function WorkbenchInner() {
             <UploadCloud size={13} /> 拖入 .pcap / .pcapng 即可分析，数据不出本机
           </div>
         )}
+        {/* 备份目录设置：常驻顶栏，任意视图可达 */}
+        <div className={`${s ? 'ml-auto' : ''} flex items-center`}>
+          <BackupSettings />
+        </div>
       </header>
 
       {/* 解析诊断（仅当存在跳过帧/错误聚合/警告时出现） */}

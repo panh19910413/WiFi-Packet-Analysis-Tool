@@ -1,12 +1,19 @@
 // ============ 异常点快照备份存储路径设置（内联 FolderCog 子组件）============
-import { useState } from 'react';
-import { Check, FolderCog, FolderOpen, X } from 'lucide-react';
-import { supportsBackupDir, getBackupDirName, pickBackupDir, clearBackupDir } from '@/lib/backup-store';
+import { useEffect, useState } from 'react';
+import { Check, FolderCog, X } from 'lucide-react';
+import { supportsBackupDir, getBackupDirName, pickBackupDir, clearBackupDir, ensureBackupDirLoaded } from '@/lib/backup-store';
 
 export function BackupSettings() {
   const [name, setName] = useState<string | null>(getBackupDirName());
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
+
+  // 启动恢复是异步的（IndexedDB），挂载后再同步一次已保存的目录名
+  useEffect(() => {
+    let alive = true;
+    void ensureBackupDirLoaded().then((n) => { if (alive && n) setName(n); });
+    return () => { alive = false; };
+  }, []);
 
   if (!supportsBackupDir()) {
     return (
@@ -63,9 +70,6 @@ export function BackupSettings() {
         >
           <X size={11} />
         </button>
-      )}
-      {!name && (
-        <FolderOpen size={12} className="text-muted-foreground/50" aria-hidden />
       )}
     </span>
   );
