@@ -21,6 +21,11 @@ export function cacheTemporalKey(staMac: string, apMac: string, pmk: Uint8Array,
 
 export function clearTkCache(): void { tkCache.clear(); }
 
+/** 读取已缓存的 TK（解密会话内 cacheTemporalKey 之后可用）；未命中返回 null */
+export function getCachedTk(staMac: string, apMac: string): Uint8Array | null {
+  return tkCache.get(`${staMac}|${apMac}`) ?? null;
+}
+
 /** 单帧解密核心：给定帧原始字节与 TK，就地标注解密结果；返回是否成功（同步/异步路径共用） */
 function decryptOneFrame(f: PcapFrame, bytes: Uint8Array, pairs: InstalledPair[]): boolean {
   const tk = tkCache.get(`${f.staMac}|${f.apMac}`);

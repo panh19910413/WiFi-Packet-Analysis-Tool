@@ -13,6 +13,7 @@
 - `src/lib/output-store.ts` — 结果输出统一出口 outputArtifact(blob,name,kind)：优先经 backup-store 写「结果输出目录」，失败回退 downloadBlob；全部分析产物导出点（BatchExportBar ZIP/CSV、ContextInspector 单点 pcap、demo pcap）必须走此出口，禁止散调 downloadBlob。
 - `src/lib/backup-store.ts` — 结果输出目录持久化（用户定名「结果输出目录」，非「备份目录」）：File System Access API 目录句柄存 IndexedDB（packetscope-settings/kv），loadBackupDir 启动恢复、saveBackupZip 直写（同名自动加序号，权限被拒清配置回退下载）；BackupSettings 常驻顶栏（routes/index.tsx），任意视图可达。
 - `src/lib/report-export.ts` — buildAnomalyCsv：异常点清单 → UTF-8 BOM CSV（Excel 友好），随当前协议层筛选范围导出。
+- `src/lib/decrypted-export.ts` — buildDecryptedPcap：已解密帧按 TK 缓存重解明文 MSDU，剥 CCMP 头、LLC/SNAP 转 Ethernet II（linktype=1）导出小 pcap；依赖 ccmp-run.getCachedTk（cacheTemporalKey 后有效，会话失效需重新应用密钥）。
 - 三视图工作台（`src/routes/index.tsx`）：异常事件 / AP 资源利用率 / 解密明文；ContextInspector 展示结论卡+协议树+上下文帧窗口；BatchExportBar 按 STATUS_GROUPS 四层过滤后批量导出小 pcap ZIP。DropZone 不再提供「打开大文件」独立按钮——超过 STREAM_THRESHOLD 的文件在拖入/选择时自动改走 parseFileStreaming 流式链路。
 - URL 参数 `?autoDemo=1` 自动载入演示抓包，`?demo=<场景id>` 自动载入测试数据库指定场景，仅供截图验收使用。
 - `src/lib/demo-library.ts` — 典型异常 pcap 合成库（DEMO_SCENARIOS 共 13 场景：10 个 2.4G/5G + 3 个 6GHz WiFi 6E/7）；手工构造 Radiotap+802.11 字节流，linktype 0（无 radiotap）或 127（带 radiotap，6GHz 场景用）。
