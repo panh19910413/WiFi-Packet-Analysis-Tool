@@ -108,7 +108,9 @@ function WorkbenchInner() {
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-background text-foreground">
       {/* 顶栏 */}
-      <header className="flex shrink-0 items-center gap-3 border-b border-border/70 bg-sidebar/80 px-4 py-2.5 backdrop-blur-md">
+      {/* 顶栏必须建立独立层叠上下文（relative + z-40）：否则 main 内后出现的 relative 元素
+          （如 DropZone 虚线框）会盖住顶栏下拉面板（WPA2 解密 / 结果输出目录） */}
+      <header className="relative z-40 flex shrink-0 items-center gap-3 border-b border-border/70 bg-sidebar/80 px-4 py-2.5 backdrop-blur-md">
         <div className="flex items-center gap-2.5">
           <div className="grid size-8 place-items-center rounded bg-primary/15 ring-1 ring-primary/40">
             <Waves size={16} className="text-primary" />
