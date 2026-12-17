@@ -68,18 +68,30 @@ export function ExplorerPanel() {
           ) : (
             <Upload size={18} className={`text-desk-300 transition-transform duration-200 ${hover ? "-translate-y-0.5 text-signal-300" : ""}`} />
           )}
-          <span className="text-[11px] font-medium text-desk-100">拖入或点击选择文件</span>
+          <span className="text-[11px] font-medium text-desk-100">
+            {loading ? "正在解析抓包文件…" : "拖入或点击选择文件"}
+          </span>
           <span className="font-mono text-[10px] text-desk-300">.pcap / .pcapng</span>
         </button>
         <input ref={inputRef} type="file" accept=".pcap,.pcapng,.cap" onChange={onFile} className="hidden" />
-        <button
-          type="button"
-          onClick={() => void workbenchActions.loadDemo()}
-          disabled={loading}
-          className="mt-2 w-full rounded-md border border-hairline bg-desk-800 px-2 py-1.5 text-[11px] text-desk-200 transition-colors duration-200 hover:border-signal-400/40 hover:text-signal-300 disabled:opacity-50"
-        >
-          载入演示抓包（办公室 5G）
-        </button>
+        {loading && <div className="relative mt-2 h-0.5 w-full overflow-hidden rounded-full bg-desk-700"><div className="h-full w-1/3 animate-desk-sweep bg-signal-400" /></div>}
+        <div className="mt-2 grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            onClick={() => void workbenchActions.loadDemo()}
+            disabled={loading}
+            className="rounded-md border border-hairline bg-desk-800 px-2 py-1.5 text-[11px] text-desk-200 transition-colors duration-200 hover:border-signal-400/40 hover:text-signal-300 disabled:opacity-50"
+          >
+            载入演示抓包
+          </button>
+          <button
+            type="button"
+            onClick={() => void workbenchActions.downloadDemoPcap()}
+            className="rounded-md border border-hairline bg-desk-800 px-2 py-1.5 text-[11px] text-desk-200 transition-colors duration-200 hover:border-signal-400/40 hover:text-signal-300"
+          >
+            下载测试 pcap
+          </button>
+        </div>
       </div>
 
       <div className="desk-scroll mt-3 min-h-0 flex-1 overflow-y-auto px-3 pb-4">

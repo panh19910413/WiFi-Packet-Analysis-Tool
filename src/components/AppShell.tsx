@@ -102,10 +102,13 @@ function ErrorRail() {
 export function AppShell() {
   const { loading, parse } = useWorkbench();
   const [dragging, setDragging] = useState(false);
+  const demoRequested = useRef(false);
 
   // 支持 ?demo=1 深链直接进入演示数据，便于分享与验收
   useEffect(() => {
+    if (demoRequested.current) return;
     if (!parse && new URLSearchParams(window.location.search).get("demo") === "1") {
+      demoRequested.current = true;
       void workbenchActions.loadDemo();
     }
   }, [parse]);

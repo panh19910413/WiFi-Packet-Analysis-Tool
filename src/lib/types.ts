@@ -10,6 +10,7 @@
  *  - src/lib/pcap/decrypt.ts       export async function installWpaKey(frames: WifiFrame[], input: KeyInput): Promise<KeyInstallResult>
  *  - src/lib/export/context-pcap.ts export function buildContextPcap(frames: WifiFrame[], centerIndex: number, radius: number): Blob
  *                                   export async function buildContextsZip(frames: WifiFrame[], anomalies: AnomalyPoint[], radius: number): Promise<Blob>
+ *  - src/lib/export/demo-pcap.ts   export async function buildDemoPcap(): Promise<Blob>
  */
 
 /* ---------------------------------- 帧层 ---------------------------------- */
@@ -202,12 +203,28 @@ export interface InstalledKey {
   decryptedCount: number;
 }
 
+/** 一组 STA↔AP 的四次握手指纹，用于判定「已解密 / 待校验 / msg x/4」 */
+export interface HandshakeStat {
+  id: string;
+  /** AP MAC */
+  ap: string;
+  sta: string;
+  /** 已捕获的 msg1..msg4 数量 */
+  msgCount: number;
+  complete: boolean;
+  /** 该握手是否已成功解出明文 */
+  decrypted: boolean;
+  /** 参与握手的 EAPOL 帧序号 */
+  frames: number[];
+}
+
 export interface DecryptSummary {
   encryptedFrames: number;
   decryptedFrames: number;
   keysInstalled: number;
   handshakeFound: boolean;
   message: string | null;
+  handshakes: HandshakeStat[];
 }
 
 export interface KeyInstallResult {
@@ -220,7 +237,7 @@ export interface KeyInstallResult {
 
 export type ViewId = "explorer" | "streams" | "anomalies" | "decrypt" | "channel";
 
-export type TabKind = "welcome" | "overview" | "stream" | "anomaly" | "frame" | "channel";
+export type TabKind = "welcome" | "overview" | "stream" | "anomaly" | "frame" | "channel" | "decrypted";
 
 export interface EditorTab {
   id: string;
@@ -252,6 +269,8 @@ export interface WorkbenchState {
   tabs: EditorTab[];
   activeTabId: string;
   loading: boolean;
+  /** 批量导出打包中 */
+  exporting: boolean;
   error: string | null;
   logs: LogLine[];
   contextRadius: number;
@@ -270,12 +289,14 @@ export interface WorkbenchActions {
   openFrame(index: number): void;
   openChannel(bssid: string): void;
   openOverview(): void;
+  openDecryptedFrames(): void;
   closeTab(id: string): void;
   setActiveTab(id: string): void;
   installKey(input: KeyInput): Promise<void>;
   removeKey(id: string): void;
   exportContext(anomalyId: string): Promise<void>;
   exportAllContexts(): Promise<void>;
+  downloadDemoPcap(): Promise<void>;
   setContextRadius(radius: number): void;
   pushLog(level: LogLine["level"], text: string): void;
 }
@@ -345,4 +366,5 @@ export const EMPTY_DECRYPT: DecryptSummary = {
   keysInstalled: 0,
   handshakeFound: false,
   message: null,
+  handshakes: [],
 };

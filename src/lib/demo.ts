@@ -93,7 +93,8 @@ function push(
     udp: opts.udp ?? null,
     eapol: opts.eapol ?? null,
     plaintext: opts.plaintext ?? null,
-    decrypted: false,
+    // 演示数据自带明文载荷，视作已解密帧，便于展示解密结果
+    decrypted: !!opts.plaintext,
     note: opts.note ?? null,
   };
   ctx.frames.push(frame);

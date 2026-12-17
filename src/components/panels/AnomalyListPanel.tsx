@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { AlertTriangle, Download, Filter, ShieldAlert, Info } from "lucide-react";
+import { AlertTriangle, Archive, Download, Filter, Loader2, ShieldAlert, Info } from "lucide-react";
 import { useWorkbench, workbenchActions } from "@/lib/store";
 import { ANOMALY_LABEL, SEVERITY_CLASS, SEVERITY_DOT, SEVERITY_LABEL, type AnomalySeverity } from "@/lib/types";
 import { formatTs } from "@/lib/format";
@@ -12,7 +12,7 @@ const FILTERS: Array<{ key: "all" | AnomalySeverity; label: string }> = [
 ];
 
 export function AnomalyListPanel() {
-  const { anomalies, streams, selectedAnomalyId, selectedStreamId, parse } = useWorkbench();
+  const { anomalies, streams, selectedAnomalyId, selectedStreamId, parse, exporting, contextRadius } = useWorkbench();
   const [filter, setFilter] = useState<"all" | AnomalySeverity>("all");
   const [onlyStream, setOnlyStream] = useState(false);
 
@@ -74,11 +74,12 @@ export function AnomalyListPanel() {
         <button
           type="button"
           onClick={() => void workbenchActions.exportAllContexts()}
-          disabled={!parse || anomalies.length === 0}
+          disabled={!parse || anomalies.length === 0 || exporting}
           className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-desk-300 transition-colors duration-200 hover:bg-desk-700 hover:text-signal-300 disabled:opacity-40"
           title="每个异常点导出上下文窗口小 pcap，打包 ZIP"
         >
-          <Download size={10} /> 导出全部
+          {exporting ? <Loader2 size={10} className="animate-spin" /> : <Download size={10} />}
+          {exporting ? "打包中…" : "导出全部"}
         </button>
       </div>
 
@@ -125,6 +126,25 @@ export function AnomalyListPanel() {
             })}
           </ul>
         )}
+      </div>
+
+      <div className="border-t border-hairline px-2 py-2">
+        <div className="flex items-center gap-1.5 text-[10px] font-medium text-desk-200">
+          <Archive size={11} className="text-signal-400" />
+          异常上下文批量备份
+        </div>
+        <p className="mt-1 text-[10px] leading-4 text-desk-500">
+          每个异常点导出中心帧前后 {contextRadius} 帧的小 pcap，打包为 ZIP。
+        </p>
+        <button
+          type="button"
+          onClick={() => void workbenchActions.exportAllContexts()}
+          disabled={!parse || anomalies.length === 0 || exporting}
+          className="mt-1.5 flex w-full items-center justify-center gap-1.5 rounded-md bg-signal-500 px-2 py-1 text-[11px] font-medium text-desk-950 transition-colors duration-200 hover:bg-signal-400 disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          {exporting ? <Loader2 size={11} className="animate-spin" /> : <Download size={11} />}
+          {exporting ? "正在打包…" : `备份 ${anomalies.length} 个窗口`}
+        </button>
       </div>
 
       <div className="flex items-center gap-2 border-t border-hairline px-2 py-1 font-mono text-[10px] text-desk-500">

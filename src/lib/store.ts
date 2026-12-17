@@ -13,6 +13,7 @@ import { detectAnomalies } from "./analysis/anomalies";
 import { analyzeChannels } from "./analysis/channel";
 import { installWpaKey } from "./pcap/decrypt";
 import { buildContextPcap, buildContextsZip } from "./export/context-pcap";
+import { buildDemoPcap } from "./export/demo-pcap";
 import {
   ANOMALY_LABEL,
   EMPTY_DECRYPT,
@@ -42,6 +43,7 @@ const initialState: WorkbenchState = {
   tabs: [{ id: "welcome", kind: "welcome", title: "欢迎" }],
   activeTabId: "welcome",
   loading: false,
+  exporting: false,
   error: null,
   logs: [],
   contextRadius: 12,
@@ -142,6 +144,7 @@ async function applyParse(result: ParseResult, sourceLabel: string) {
       decryptedFrames: derived.decrypted,
       handshakeFound: result.frames.some((f) => f.eapol !== null),
     },
+    exporting: false,
     tabs: [overview, { id: "welcome", kind: "welcome", title: "欢迎" }],
     activeTabId: overview.id,
     selectedStreamId: derived.streams[0]?.id ?? null,
@@ -206,6 +209,7 @@ export const workbenchActions = {
       selectedFrameIndex: null,
       error: null,
       loading: false,
+      exporting: false,
       view: "explorer",
     });
     pushLog("info", "已清空当前抓包");
@@ -265,6 +269,10 @@ export const workbenchActions = {
     openTab({ id: "overview", kind: "overview", title: "分析概览" });
   },
 
+  openDecryptedFrames() {
+    openTab({ id: "decrypted", kind: "decrypted", title: "解密明文帧" });
+  },
+
   closeTab(id: string) {
     dropTab(id);
   },
@@ -321,16 +329,30 @@ export const workbenchActions = {
   },
 
   async exportAllContexts() {
-    if (!state.parse || state.anomalies.length === 0) return;
+    if (!state.parse || state.anomalies.length === 0 || state.exporting) return;
+    setState({ exporting: true });
     pushLog("info", `打包 ${state.anomalies.length} 个异常点上下文窗口…`);
     try {
       const blob = await buildContextsZip(state.parse.frames, state.anomalies, state.contextRadius);
       download(blob, `${safeName(state.parse.fileName)}_anomaly_contexts.zip`);
+      setState({ exporting: false });
       pushLog("success", `已备份 ${state.anomalies.length} 个窗口`);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      setState({ error: `打包失败：${message}` });
+      setState({ exporting: false, error: `打包失败：${message}` });
       pushLog("error", `打包失败：${message}`);
+    }
+  },
+
+  async downloadDemoPcap() {
+    try {
+      const blob = await buildDemoPcap();
+      download(blob, "office-5g-demo.pcap");
+      pushLog("success", `已导出典型测试 pcap（${(blob.size / 1024).toFixed(1)} KB）`);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      setState({ error: `导出失败：${message}` });
+      pushLog("error", `导出失败：${message}`);
     }
   },
 

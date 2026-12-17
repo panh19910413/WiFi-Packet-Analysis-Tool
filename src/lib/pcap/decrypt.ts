@@ -6,7 +6,7 @@
  *  - 用 CCMP 解密 802.11 数据帧载荷，解出 LLC/SNAP 之后的 IP 报文
  *  - 无握手帧时返回 installed=false 并给出可读原因
  */
-import type { EapolInfo, InstalledKey, KeyInput, KeyInstallResult, WifiFrame } from "../types";
+import type { EapolInfo, HandshakeStat, InstalledKey, KeyInput, KeyInstallResult, WifiFrame } from "../types";
 
 const CCMP_HEADER_LEN = 8;
 const CCMP_MIC_LEN = 8;
@@ -118,13 +118,56 @@ async function decryptCcmp(
   }
 }
 
-function summarize(frames: WifiFrame[], keysInstalled: number, handshakeFound: boolean, message: string | null) {
+/** 按 STA↔AP 归并 EAPOL 帧，形成「已解密 / 待校验 / msg x/4」的指纹 */
+function buildHandshakes(frames: WifiFrame[]): HandshakeStat[] {
+  const map = new Map<string, HandshakeStat>();
+  for (const frame of frames) {
+    if (!frame.eapol) continue;
+    const ap = frame.toDS ? frame.dst : frame.src;
+    const sta = frame.toDS ? frame.src : frame.dst;
+    const id = `${sta}->${ap}`;
+    const entry = map.get(id) ?? {
+      id,
+      ap,
+      sta,
+      msgCount: 0,
+      complete: false,
+      decrypted: false,
+      frames: [],
+    };
+    entry.frames.push(frame.index);
+    entry.msgCount += 1;
+    map.set(id, entry);
+  }
+
+  for (const entry of map.values()) {
+    const seen = new Set<number>();
+    for (const index of entry.frames) {
+      const frame = frames.find((f) => f.index === index);
+      if (frame?.eapol) seen.add(frame.eapol.msg);
+    }
+    entry.complete = seen.size >= 4;
+    entry.decrypted = frames.some(
+      (f) => f.decrypted && ((f.toDS && f.src === entry.sta) || (f.fromDS && f.dst === entry.sta)),
+    );
+  }
+
+  return Array.from(map.values());
+}
+
+function summarize(
+  frames: WifiFrame[],
+  keysInstalled: number,
+  handshakeFound: boolean,
+  message: string | null,
+) {
   return {
     encryptedFrames: frames.filter((f) => f.protectedFrame).length,
     decryptedFrames: frames.filter((f) => f.decrypted).length,
     keysInstalled,
     handshakeFound,
     message,
+    handshakes: buildHandshakes(frames),
   };
 }
 

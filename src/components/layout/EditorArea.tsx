@@ -2,7 +2,7 @@
  * 编辑区：VSCode 式多标签 + 按 tab.kind 切换视图。
  * 依赖：@/lib/store（useWorkbench / workbenchActions）、@/lib/types、@/lib/format
  */
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import {
   Activity,
   AlertTriangle,
@@ -10,6 +10,7 @@ import {
   FileText,
   Layers,
   Radio,
+  Unlock,
   X,
   type LucideIcon,
 } from "lucide-react";
@@ -33,6 +34,7 @@ import {
   hexDump,
   tcpFlagLabels,
 } from "@/lib/format";
+import { DecryptedFramesView } from "@/components/views/DecryptedFramesView";
 
 const TAB_ICON: Record<TabKind, LucideIcon> = {
   welcome: Radio,
@@ -41,6 +43,7 @@ const TAB_ICON: Record<TabKind, LucideIcon> = {
   anomaly: AlertTriangle,
   frame: FileText,
   channel: Activity,
+  decrypted: Unlock,
 };
 
 function TabStrip() {
@@ -274,6 +277,7 @@ function AnomalyView({ refId }: { refId?: string }) {
               <th className="px-2 py-1.5">时间</th>
               <th className="px-2 py-1.5">方向</th>
               <th className="px-2 py-1.5">摘要</th>
+              <th className="px-2 py-1.5">状态</th>
             </tr>
           </thead>
           <tbody>
@@ -289,11 +293,14 @@ function AnomalyView({ refId }: { refId?: string }) {
                 <td className="px-2 py-1 text-desk-300">{formatTs(frame.ts)}</td>
                 <td className="px-2 py-1">{frame.toDS ? "上行" : frame.fromDS ? "下行" : "—"}</td>
                 <td className="truncate px-2 py-1">{frame.subtypeLabel}</td>
+                <td className="px-2 py-1 text-desk-300">
+                  {frame.index === anomaly.frameIndex ? "中心帧" : anomaly.relatedFrames.includes(frame.index) ? "证据帧" : "关联"}
+                </td>
               </tr>
             ))}
             {window.length === 0 && (
               <tr>
-                <td colSpan={4} className="px-2 py-3 text-center text-desk-300">
+                <td colSpan={5} className="px-2 py-3 text-center text-desk-300">
                   该窗口内无可展示的帧
                 </td>
               </tr>
@@ -367,13 +374,21 @@ function ChannelView({ refId }: { refId?: string }) {
         </span>
       </div>
       <p className="mt-1 font-mono text-[11px] text-desk-300">
-        {stat.bssid} · CH{stat.channel} · {formatNumber(stat.frames)} 帧 · {stat.staCount} 个 STA
+        {stat.bssid} · CH{stat.channel}
       </p>
-      <div className="mt-3 grid gap-2 sm:grid-cols-3">
+      <p className="mt-1 text-[11px] text-desk-300">
+        基于帧空口时长模型估算：共监测 {formatNumber(stat.frames)} 帧，{stat.staCount} 个 STA。
+      </p>
+      <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
         {[
           ["空口占用", formatPercent(stat.airtimeRatio)],
           ["重传占比", formatPercent(stat.retryRatio)],
-          ["Jain 公平性", stat.jainIndex.toFixed(3)],
+          ["管理帧开销", formatPercent(stat.mgmtRatio)],
+          ["公平性指数 Jain", stat.jainIndex.toFixed(3)],
+          ["在线 STA", String(stat.staCount)],
+          ["吞吐估算", `${stat.throughputMbps.toFixed(2)} Mbps`],
+          ["同频 BSS", String(stat.coChannel)],
+          ["峰值占用", formatPercent(stat.timeline.length ? Math.max(...stat.timeline) : 0)],
         ].map(([label, value]) => (
           <div key={label} className="rounded-lg border border-hairline bg-desk-850/70 px-3 py-2">
             <p className="text-[10px] uppercase tracking-wider text-desk-300">{label}</p>
@@ -381,7 +396,7 @@ function ChannelView({ refId }: { refId?: string }) {
           </div>
         ))}
       </div>
-      <h3 className="mt-5 text-[12px] font-medium text-desk-200">时间线（每 500ms）</h3>
+      <h3 className="mt-5 text-[12px] font-medium text-desk-200">Airtime 时间线（每 500ms）</h3>
       <div className="mt-2 flex h-16 items-end gap-[2px] rounded border border-hairline bg-desk-850/60 px-2 py-1.5">
         {stat.timeline.map((value, i) => (
           <div
@@ -417,6 +432,8 @@ function renderTab(tab: EditorTab) {
       return <FrameView refId={tab.refId} />;
     case "channel":
       return <ChannelView refId={tab.refId} />;
+    case "decrypted":
+      return <DecryptedFramesView />;
     default:
       return <WelcomeView />;
   }

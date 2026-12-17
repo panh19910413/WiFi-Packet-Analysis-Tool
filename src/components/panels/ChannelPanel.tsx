@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useWorkbench, workbenchActions } from "@/lib/store";
 import { PRESSURE_CLASS, PRESSURE_LABEL, type ChannelBssStat } from "@/lib/types";
 import { formatPercent } from "@/lib/format";
@@ -19,6 +20,8 @@ function Sparkline({ values }: { values: number[] }) {
 }
 
 function ChannelCard({ stat }: { stat: ChannelBssStat }) {
+  const [open, setOpen] = useState(false);
+  const peak = stat.timeline.length ? Math.max(...stat.timeline) * 100 : 0;
   const tone =
     stat.pressure === "congested"
       ? "text-rose-300"
@@ -29,37 +32,56 @@ function ChannelCard({ stat }: { stat: ChannelBssStat }) {
           : "text-slate-300";
 
   return (
-    <button
-      type="button"
-      onClick={() => workbenchActions.openChannel(stat.bssid)}
-      className="group w-full rounded-lg border border-hairline bg-desk-850 p-2.5 text-left transition-all duration-200 hover:border-signal-400/40 hover:bg-desk-800"
-    >
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <p className="truncate text-[12px] font-medium text-desk-100">{stat.ssid ?? "隐藏 SSID"}</p>
-          <p className="truncate font-mono text-[10px] text-desk-300">{stat.bssid}</p>
+    <div className="group w-full rounded-lg border border-hairline bg-desk-850 transition-all duration-200 hover:border-signal-400/40 hover:bg-desk-800">
+      <button type="button" onClick={() => setOpen((v) => !v)} className="w-full p-2.5 text-left">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <p className="truncate text-[12px] font-medium text-desk-100">{stat.ssid ?? "隐藏 SSID"}</p>
+            <p className="truncate font-mono text-[10px] text-desk-300">{stat.bssid}</p>
+          </div>
+          <span className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] ${PRESSURE_CLASS[stat.pressure]}`}>
+            {PRESSURE_LABEL[stat.pressure]}
+          </span>
         </div>
-        <span className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] ${PRESSURE_CLASS[stat.pressure]}`}>
-          {PRESSURE_LABEL[stat.pressure]}
-        </span>
-      </div>
 
-      <div className={`mt-2 ${tone}`}>
-        <Sparkline values={stat.timeline} />
-      </div>
+        <div className={`mt-2 ${tone}`}>
+          <Sparkline values={stat.timeline} />
+        </div>
 
-      <div className="mt-1.5 grid grid-cols-3 gap-1 font-mono text-[10px] text-desk-300">
-        <span className="flex items-center gap-1">
-          <Activity size={9} /> {formatPercent(stat.airtimeRatio, 0)}
-        </span>
-        <span className="flex items-center gap-1">
-          <Radio size={9} /> CH {stat.channel || "—"}
-        </span>
-        <span className="flex items-center gap-1">
-          <Users size={9} /> {stat.staCount}
-        </span>
-      </div>
-    </button>
+        <div className="mt-1.5 grid grid-cols-3 gap-1 font-mono text-[10px] text-desk-300">
+          <span className="flex items-center gap-1">
+            <Activity size={9} /> {formatPercent(stat.airtimeRatio, 0)}
+          </span>
+          <span className="flex items-center gap-1">
+            <Radio size={9} /> CH {stat.channel || "—"}
+          </span>
+          <span className="flex items-center gap-1">
+            <Users size={9} /> {stat.staCount}
+          </span>
+        </div>
+      </button>
+
+      {open && (
+        <div className="border-t border-hairline px-2.5 py-2">
+          <div className="grid grid-cols-2 gap-x-3 gap-y-1 font-mono text-[10px] text-desk-300">
+            <span>重传 {formatPercent(stat.retryRatio, 1)}</span>
+            <span>管理帧 {formatPercent(stat.mgmtRatio, 1)}</span>
+            <span>Jain {stat.jainIndex.toFixed(3)}</span>
+            <span>吞吐 {stat.throughputMbps.toFixed(2)} Mbps</span>
+            <span>同频 BSS {stat.coChannel}</span>
+            <span>峰值 {peak.toFixed(0)}%</span>
+          </div>
+          <p className="mt-1.5 rounded bg-desk-900 px-2 py-1 text-[10px] leading-4 text-desk-300">{stat.suggestions[0]}</p>
+          <button
+            type="button"
+            onClick={() => workbenchActions.openChannel(stat.bssid)}
+            className="mt-1.5 w-full rounded border border-hairline bg-desk-800 px-2 py-1 text-[10px] text-desk-200 transition-colors duration-200 hover:border-signal-400/40 hover:text-signal-300"
+          >
+            打开信道详情
+          </button>
+        </div>
+      )}
+    </div>
   );
 }
 
