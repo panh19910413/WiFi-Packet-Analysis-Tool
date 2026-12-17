@@ -18,6 +18,8 @@
 - URL 参数 `?autoDemo=1` 自动载入演示抓包，`?demo=<场景id>` 自动载入测试数据库指定场景，仅供截图验收使用。
 - `src/lib/demo-library.ts` — 典型异常 pcap 合成库（DEMO_SCENARIOS 共 13 场景：10 个 2.4G/5G + 3 个 6GHz WiFi 6E/7）；手工构造 Radiotap+802.11 字节流，linktype 0（无 radiotap）或 127（带 radiotap，6GHz 场景用）。
 - 频段识别链路：`pcap-parser.ts` 导出 `freqToBand(mhz)`（2.4G/5G/6G 划分）与 `freqOfChannel(ch, f?)`（信道号→中心频点，6GHz 为 5950+5n）；PcapFrame.band 在解析时打标；`ap-utilization.ts` 按帧投票输出 AP 主导 band；ApUtilizationPanel 以徽标展示（6G=violet、5G=sky、2.4G=emerald）。
+- 多 STA 场景的 AP 视角：`src/lib/ap-overview.ts` 的 `buildApOverview` 把 flows/anomalies/utilization 按 BSSID 归并成总览表；utilization 只用于补充已有 AP 的画像，**不得**因 utilization 单独建行——`analyzeApUtilization` 会把只发 Beacon 的 AP 也纳入，这类 AP 无数据流，单独成行会显示「0 STA 0 帧 占用 100%」的误导条目。`activeGroupId`（形如 `tg_<bssid 去冒号>`）是 AP 范围选择的唯一来源，FlowList / AnomalyTable / ApUtilizationPanel / StreamPatternPanel 均据此收敛。
+- 三栏布局断点：`xl`（1280px）以下为 `grid-cols-1` 纵向堆叠，`main` 需 `overflow-y-auto`、grid 用 `min-h-full`（不能用 `h-full`），否则固定高度会把左栏下方的流列表裁掉；`xl` 及以上左栏锁定视口高度，`FlowList` 用 `xl:flex-1` 吃掉剩余高度。
 
 ## Lessons
 - TS5+ BlobPart 不接受 `Uint8Array<ArrayBufferLike>`：向 new Blob([...]) 传入外部持有的 typed array 时需 `bytes.slice().buffer as ArrayBuffer` 拷贝；类内部字段声明用 `Uint8Array<ArrayBuffer>[]` 收窄。

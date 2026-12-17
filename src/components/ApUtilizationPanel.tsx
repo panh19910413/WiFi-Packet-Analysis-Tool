@@ -208,7 +208,15 @@ function UtilCard({ u, active, onClick }: { u: ApUtilization; active: boolean; o
 
 export function ApUtilizationPanel() {
   const { state } = useAnalysis();
-  const list = state.utilization;
+  // 按目标组（activeGroupId = tg_<bssid 去冒号>）收敛 AP 列表：选中某台 AP 后只看它
+  const focusedAp = state.activeGroupId ? state.activeGroupId.replace(/^tg_/, '') : null;
+  const list = useMemo(() => {
+    const all = state.utilization;
+    if (!focusedAp) return all;
+    const hit = all.filter((u) => u.apMac.replace(/:/g, '') === focusedAp);
+    // 聚焦 AP 在利用率结果中缺失时回退全量，避免面板空白
+    return hit.length ? hit : all;
+  }, [state.utilization, focusedAp]);
   const [sel, setSel] = useState<string | null>(null);
 
   const sorted = useMemo(() => [...list].sort((a, b) => b.airtimeUtilPct - a.airtimeUtilPct), [list]);

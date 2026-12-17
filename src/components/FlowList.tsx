@@ -1,4 +1,5 @@
 // ============ STA-AP 流列表：健康分环 + 流量统计，点击过滤异常表 ============
+// 支持按 activeGroupId（目标组 / AP 总览选中的 AP）收敛范围，标题显示当前 AP 范围并可一键清除
 import { useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, CheckCircle2, Search, Wifi, X } from 'lucide-react';
 import { useAnalysis } from '@/lib/analysis-store';
@@ -123,30 +124,60 @@ function FlowCard({ flow, active, onClick }: { flow: StaApFlow; active: boolean;
 
 export function FlowList() {
   const { state, dispatch } = useAnalysis();
-  const flows = state.summary?.flows ?? [];
+  const allFlows = state.summary?.flows ?? [];
   const [q, setQ] = useState('');
-  const totalAnomalies = flows.reduce((s, f) => s + f.anomalyCount, 0);
+
+  // 目标组 / AP 总览选中的 AP：activeGroupId 形如 tg_<bssid 去冒号>
+  const activeGroup = useMemo(
+    () => state.targetGroups.find((g) => g.id === state.activeGroupId) ?? null,
+    [state.targetGroups, state.activeGroupId],
+  );
+
+  // 先按 AP 范围收敛，再按关键字过滤
+  const scoped = useMemo(() => {
+    if (!activeGroup) return allFlows;
+    return allFlows.filter((f) => f.apMac === activeGroup.bssid);
+  }, [allFlows, activeGroup]);
+
+  const totalAnomalies = scoped.reduce((s, f) => s + f.anomalyCount, 0);
 
   const shown = useMemo(() => {
     const kw = q.trim().toLowerCase();
-    if (!kw) return flows;
-    return flows.filter(
+    if (!kw) return scoped;
+    return scoped.filter(
       (f) =>
         (f.ssid ?? '').toLowerCase().includes(kw) ||
         f.staMac.toLowerCase().includes(kw) ||
         f.apMac.toLowerCase().includes(kw) ||
         (f.dominantService ?? '').toLowerCase().includes(kw),
     );
-  }, [flows, q]);
+  }, [scoped, q]);
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-background">
       <div className="flex shrink-0 items-center gap-2 border-b border-border/60 px-3 py-2">
         <h2 className="text-[12px] font-bold tracking-wide">STA-AP 流</h2>
         <span className="font-hex ml-auto rounded bg-muted/70 px-1.5 py-0.5 text-[10px] text-muted-foreground">
-          {flows.length} 条 · {totalAnomalies} 异常
+          {scoped.length} 条 · {totalAnomalies} 异常
         </span>
       </div>
+      {/* 当前 AP 范围提示：选中目标组/AP 时显示，可一键清除回到全网 */}
+      {activeGroup && (
+        <div className="flex shrink-0 items-center gap-1.5 border-b border-primary/25 bg-primary/[0.07] px-2.5 py-1">
+          <span className="shrink-0 text-[10px] text-muted-foreground">范围</span>
+          <span className="font-hex min-w-0 flex-1 truncate text-[10.5px] font-semibold text-primary">
+            {activeGroup.ssid || '未知 SSID'} · {activeGroup.bssid}
+          </span>
+          <button
+            onClick={() => dispatch({ type: 'SELECT_GROUP', id: null })}
+            aria-label="清除 AP 范围"
+            title="清除范围，查看全部 AP"
+            className="shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+          >
+            <X size={11} />
+          </button>
+        </div>
+      )}
       <div className="relative shrink-0 border-b border-border/40 px-2.5 py-1.5">
         <Search size={12} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-muted-foreground" />
         <input
@@ -166,13 +197,13 @@ export function FlowList() {
         )}
       </div>
       <div className="thin-scroll min-h-0 flex-1 overflow-y-auto p-2.5">
-        {flows.length === 0 ? (
+        {allFlows.length === 0 ? (
           <p className="px-2 py-8 text-center text-[11px] text-muted-foreground">
             未识别到 STA↔AP 数据流（文件可能不含 802.11 数据帧）
           </p>
         ) : shown.length === 0 ? (
           <p className="px-2 py-8 text-center text-[11px] text-muted-foreground">
-            没有匹配「{q}」的流
+            {q ? `没有匹配「${q}」的流` : '该 AP 下没有数据流'}
           </p>
         ) : (
           <VirtualList

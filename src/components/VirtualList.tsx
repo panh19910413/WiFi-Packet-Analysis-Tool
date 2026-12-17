@@ -1,5 +1,5 @@
 // ============ 轻量定高虚拟列表（零依赖）：万级条目仅渲染可视窗口 DOM ============
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 
 export interface VirtualListProps<T> {
   items: T[];
@@ -39,11 +39,14 @@ export function VirtualList<T>({ items, itemHeight, className = '', overscan = 6
   if (!items.length && empty) return <div className={className}>{empty}</div>;
 
   const slice = items.slice(range.top, range.bottom);
+  // 虚拟列表按绝对索引做 key：滚动时行内容复用、不重建 DOM，避免 React 报「缺少唯一 key」
   return (
     <div ref={ref} className={className}>
       <div style={{ height: items.length * itemHeight, position: 'relative' }}>
         <div style={{ transform: `translateY(${range.top * itemHeight}px)` }}>
-          {slice.map((it, i) => renderItem(it, range.top + i))}
+          {slice.map((it, i) => (
+            <Fragment key={range.top + i}>{renderItem(it, range.top + i)}</Fragment>
+          ))}
         </div>
       </div>
     </div>

@@ -85,6 +85,14 @@ export function AnomalyTable() {
   const list = useMemo(() => {
     if (!s) return [];
     let arr = s.anomalies;
+    // 目标组（AP）范围约束：activeGroupId 形如 tg_<bssid 去冒号>，先按 AP 收敛再按流收敛
+    if (state.activeGroupId) {
+      const bssid = state.activeGroupId.replace(/^tg_/, '');
+      const apFlows = new Set(
+        s.flows.filter((f) => f.apMac.replace(/:/g, '') === bssid).map((f) => f.id),
+      );
+      arr = arr.filter((a) => apFlows.has(a.flowId));
+    }
     if (state.selectedFlowId) arr = arr.filter((a) => a.flowId === state.selectedFlowId);
     if (sev !== 'all') arr = arr.filter((a) => a.severity === sev);
     if (compiled.ok && compiled.test) arr = arr.filter(compiled.test);

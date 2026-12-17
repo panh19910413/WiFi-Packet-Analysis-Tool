@@ -14,6 +14,7 @@ import { ApUtilizationPanel } from '@/components/ApUtilizationPanel';
 import { DecryptedViewer } from '@/components/DecryptedViewer';
 import { ParseDiagnostics } from '@/components/ParseDiagnostics';
 import { TimeSequenceView } from '@/components/TimeSequenceView';
+import { ApOverviewPanel } from '@/components/ApOverviewPanel';
 import { TargetGroupPanel } from '@/components/TargetGroupPanel';
 import { StreamPatternPanel } from '@/components/StreamPatternPanel';
 import { EventTimeline } from '@/components/EventTimeline';
@@ -131,21 +132,27 @@ function WorkbenchInner() {
       <ParseDiagnostics />
 
       {/* 主体 */}
-      <main className="min-h-0 flex-1 overflow-hidden">
+      {/* 窄屏（<xl）允许纵向滚动，避免左栏四段被裁；xl 及以上锁定视口高度由各列内部滚动 */}
+      <main className="min-h-0 flex-1 overflow-y-auto xl:overflow-hidden">
         {!s ? (
           <DropZone />
         ) : (
-          <div className="grid h-full min-h-0 grid-cols-1 gap-px overflow-y-auto bg-border/40 xl:grid-cols-[auto_minmax(0,1fr)_420px] xl:overflow-hidden">
-            {/* 左列：目标组 + 周期流 + 流列表（宽度可拖拽调整，双击复位）；密钥配置已移至顶栏 */}
+          <div className="grid min-h-full grid-cols-1 gap-px bg-border/40 xl:h-full xl:min-h-0 xl:grid-cols-[auto_minmax(0,1fr)_420px] xl:overflow-hidden">
+            {/* 左列：AP 网络总览 → 目标组 → 周期流 → 流列表（宽度可拖拽调整，双击复位）；密钥配置已移至顶栏 */}
             <ResizablePane storageKey="packetscope-left-col" initial={300} min={220} max={560} className="flex-col bg-background xl:overflow-hidden">
-              <section className="flex min-h-0 flex-1 flex-col">
+              {/* 窄屏（<xl）下整列按内容自然高度展开并随外层滚动，避免固定 max-height 把流列表挤出可视区；
+                  xl 及以上左列锁定视口高度，流列表吃掉剩余空间 */}
+              <section className="flex min-h-0 flex-col xl:flex-1">
+                <div className="shrink-0 border-b border-border/60">
+                  <ApOverviewPanel />
+                </div>
                 <div className="shrink-0 border-b border-border/60">
                   <TargetGroupPanel />
                 </div>
                 <div className="shrink-0 border-b border-border/60">
                   <StreamPatternPanel />
                 </div>
-                <div className="min-h-0 flex-1">
+                <div className="min-h-[320px] xl:min-h-0 xl:flex-1">
                   <FlowList />
                 </div>
               </section>
