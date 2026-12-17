@@ -17,6 +17,7 @@ import { TimeSequenceView } from '@/components/TimeSequenceView';
 import { TargetGroupPanel } from '@/components/TargetGroupPanel';
 import { StreamPatternPanel } from '@/components/StreamPatternPanel';
 import { EventTimeline } from '@/components/EventTimeline';
+import { ResizablePane } from '@/components/ResizablePane';
 
 const autoDemo = typeof window!=='undefined' && new URLSearchParams(window.location.search).get('autoDemo')==='1' || new URLSearchParams(window.location.search).get('demo')!==null;
 
@@ -133,22 +134,24 @@ function WorkbenchInner() {
         {!s ? (
           <DropZone />
         ) : (
-          <div className="grid h-full min-h-0 grid-cols-1 gap-px overflow-y-auto bg-border/40 xl:grid-cols-[300px_minmax(0,1fr)_420px] xl:overflow-hidden">
-            {/* 左列：目标组 + 周期流 + 流列表 + 密钥面板 */}
-            <section className="flex min-h-0 flex-col bg-background xl:overflow-hidden">
-              <div className="shrink-0 border-b border-border/60">
-                <TargetGroupPanel />
-              </div>
-              <div className="shrink-0 border-b border-border/60">
-                <StreamPatternPanel />
-              </div>
-              <div className="min-h-0 flex-1">
-                <FlowList />
-              </div>
-              <div className="shrink-0 border-t border-border/60">
-                <KeyPanel />
-              </div>
-            </section>
+          <div className="grid h-full min-h-0 grid-cols-1 gap-px overflow-y-auto bg-border/40 xl:grid-cols-[auto_minmax(0,1fr)_420px] xl:overflow-hidden">
+            {/* 左列：目标组 + 周期流 + 流列表 + 密钥面板（宽度可拖拽调整，双击复位） */}
+            <ResizablePane storageKey="packetscope-left-col" initial={300} min={220} max={560} className="flex-col bg-background xl:overflow-hidden">
+              <section className="flex min-h-0 flex-1 flex-col">
+                <div className="shrink-0 border-b border-border/60">
+                  <TargetGroupPanel />
+                </div>
+                <div className="shrink-0 border-b border-border/60">
+                  <StreamPatternPanel />
+                </div>
+                <div className="min-h-0 flex-1">
+                  <FlowList />
+                </div>
+                <div className="shrink-0 border-t border-border/60">
+                  <KeyPanel />
+                </div>
+              </section>
+            </ResizablePane>
             {/* 中列：异常表 / 事件时间线 / 资源利用率 / 解密明文 / 时序图 五视图 */}
             <section className="flex min-h-0 flex-col bg-background xl:overflow-hidden">
               <div className="flex shrink-0 items-center gap-1 border-b border-border/60 bg-card/40 px-3 py-1.5">
