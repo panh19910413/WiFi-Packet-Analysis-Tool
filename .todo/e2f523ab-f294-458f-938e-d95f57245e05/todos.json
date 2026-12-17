@@ -1,0 +1,46 @@
+[
+  {
+    "content": "契约扩展：解密状态/资源利用率类型",
+    "id": "a1",
+    "priority": "high",
+    "skills": [
+      "react-design"
+    ],
+    "status": "completed"
+  },
+  {
+    "content": "PBKDF2-SHA1 + WPA2-CCMP 解密引擎",
+    "id": "a2",
+    "priority": "high",
+    "skills": [],
+    "status": "completed"
+  },
+  {
+    "content": "EAPOL握手提取与PMKID计算",
+    "id": "a3",
+    "priority": "high",
+    "skills": [],
+    "status": "completed"
+  },
+  {
+    "content": "AP信道资源利用率分析器",
+    "id": "a4",
+    "priority": "high",
+    "skills": [],
+    "status": "completed"
+  },
+  {
+    "content": "store接入解密管线+UI组件（密钥面板/利用率/明文查看）+首页装配",
+    "id": "a5",
+    "priority": "high",
+    "skills": [],
+    "status": "in_progress"
+  },
+  {
+    "content": "构建验证与视觉验收",
+    "id": "a6",
+    "priority": "medium",
+    "skills": [],
+    "status": "pending"
+  }
+]

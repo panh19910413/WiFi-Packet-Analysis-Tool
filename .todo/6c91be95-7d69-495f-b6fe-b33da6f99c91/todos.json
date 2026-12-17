@@ -1,0 +1,65 @@
+[
+  {
+    "id": "p0-1",
+    "status": "in_progress",
+    "content": "目标组定位：STA→AP 聚合流、Beacon 提取 SSID、无预检、SSID→BSSID→STA 清单、多组候选/人工兜底、无组与握手匹配摘要/模式判定",
+    "priority": "high",
+    "skills": []
+  },
+  {
+    "id": "p0-2",
+    "status": "pending",
+    "content": "周期流识别：无模式 A udp.stream 识别、无模式 B STA×方向节奏/帧长签名、双向探测与置信分层",
+    "priority": "high",
+    "skills": []
+  },
+  {
+    "id": "p0-3",
+    "status": "pending",
+    "content": "Δt/指标与分级：无 Δt 偏差 d/RFC 3550 J、无 30/60ms 双口径阈值、无疑似/确认套包语义、无 retry/重复帧剔除",
+    "priority": "high",
+    "skills": []
+  },
+  {
+    "id": "p0-4",
+    "status": "pending",
+    "content": "事件状态机：无事件开始/结束/合并/升级/孤立规则、无事件 JSON 与生命周期",
+    "priority": "high",
+    "skills": []
+  },
+  {
+    "id": "p0-5",
+    "status": "pending",
+    "content": "快照切片：按异常点上下文导出小 pcap ZIP、非事件窗口切片、无最短 1s/重叠合并、无自包含握手前置",
+    "priority": "high",
+    "skills": []
+  },
+  {
+    "id": "p0-6",
+    "status": "pending",
+    "content": "目录归档与命名：用户输出目录 + ZIP/CSV/固定文件名、无每源文件分析根目录树、无时间线可排序命名、无级别/峰值/时刻直读",
+    "priority": "high",
+    "skills": []
+  },
+  {
+    "id": "p0-7",
+    "status": "pending",
+    "content": "verify 与报告校验：异常 CSV、解析诊断条、无全局统计报告、事件 JSON/CSV、覆盖完整性校验、sha256 清单、verify 五项门禁",
+    "priority": "high",
+    "skills": []
+  },
+  {
+    "id": "p0-8",
+    "status": "pending",
+    "content": "upgrade（模式 B→A）：无模式 B 一等公民路径、无 F4b 后台握手侦察/就绪清单、无一键 upgrade 与升级后隔离",
+    "priority": "high",
+    "skills": []
+  },
+  {
+    "id": "p0-9",
+    "status": "pending",
+    "content": "全量验证：pnpm test + pnpm run build + 截图验收 + 推送 GitHub 并确认 CI",
+    "priority": "high",
+    "skills": []
+  }
+]

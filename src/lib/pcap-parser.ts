@@ -296,18 +296,28 @@ function parse80211(f: FrameExt, d: Uint8Array) {
   if (type === 0 && subtype === 4) { f.probeReq = true; f.serviceHint = '802.11 Probe Request'; }
   if (type === 0 && subtype === 5) {
     f.serviceHint = '802.11 Probe Response';
+    // Probe Response 与 Beacon 的固定字段 + IE 布局一致：同样提取 SSID / DS 信道 / RSN
+    // 真实抓包里 AP 的 Beacon 常被漏抓，只靠 Beacon 取 SSID 会让目标组显示「未知 SSID」
     if (d.length > hdr + 12) {
       const elems = d.subarray(hdr + 12);
       let q = 0;
       while (q + 2 <= elems.length) {
         const id = elems[q], len = elems[q + 1];
-        if (id === 48 && len >= 4 && q + 2 + len <= elems.length) {
+        if (q + 2 + len > elems.length) break;
+        if (id === 0 && len > 0) {
+          f.ssid = new TextDecoder().decode(elems.subarray(q + 2, q + 2 + len));
+        }
+        if (id === 0 && len === 0) f.hiddenSsid = true;
+        if (id === 3 && len >= 1) f.channel = elems[q + 2];
+        if (id === 48 && len >= 4) {
           const cap = elems[q + 2 + len - 2] | (elems[q + 3 + len - 2] << 8);
           f.pmfCapable = !!(cap & 0x0080);
           f.pmfRequired = !!(cap & 0x0100);
         }
         q += 2 + len;
       }
+      // 排查日志：Probe Response 的 SSID/信道提取结果
+      console.log('[probe-resp]', { ssid: f.ssid, channel: f.channel, hidden: f.hiddenSsid, pmf: f.pmfCapable });
     }
   }
   if (type === 0 && subtype === 13) { f.serviceHint = '802.11 Action'; }
@@ -332,7 +342,6 @@ function parse80211(f: FrameExt, d: Uint8Array) {
           f.pmfCapable = !!(cap & 0x0080);
           f.pmfRequired = !!(cap & 0x0100); // MFPC + MFPR ⇒ PMF 强制（WPA3 要求）
         }
-        if (id === 0 && len > 0) break;
         p += 2 + len;
       }
     }

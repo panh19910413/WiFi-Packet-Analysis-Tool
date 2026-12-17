@@ -1,0 +1,38 @@
+[
+  {
+    "content": "P1 工程清理：tmp探针残留+chunk引用警告",
+    "id": "p1",
+    "status": "completed",
+    "skills": []
+  },
+  {
+    "content": "P2 解析Web Worker化+逐帧容错错误聚合",
+    "id": "p2",
+    "status": "completed",
+    "skills": []
+  },
+  {
+    "content": "P3 长列表虚拟化+解密分片",
+    "id": "p3",
+    "status": "in_progress",
+    "skills": []
+  },
+  {
+    "content": "P4 WPA3-SAE/OWE握手识别+PMF+新demo场景",
+    "id": "p4",
+    "status": "pending",
+    "skills": []
+  },
+  {
+    "content": "P5 时序图+过滤表达式+URL分享+键盘导航",
+    "id": "p5",
+    "status": "pending",
+    "skills": []
+  },
+  {
+    "content": "P6 dissect LRU内存治理+vitest回归固化",
+    "id": "p6",
+    "status": "pending",
+    "skills": []
+  }
+]
