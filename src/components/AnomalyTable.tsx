@@ -77,7 +77,21 @@ export function AnomalyTable() {
   }, [evCol, colDrag]);
 
   // 列模板：证据摘要列 0 表示自适应剩余空间，拖拽后固定为像素宽度
+  // 窄屏（<xl）下固定列宽合计已超过容器宽度，会把证据摘要列压成 0 宽、表头文字竖排；
+  // 因此窄屏改用「固定列收窄 + 证据摘要最小宽度」的模板，并允许表格横向滚动。
   const gridCols = `8px 72px 110px 120px ${evCol > 0 ? `${Math.round(evCol)}px` : 'minmax(0,1fr)'} 88px`;
+  const gridColsNarrow = `8px 56px 92px 104px ${evCol > 0 ? `${Math.round(evCol)}px` : 'minmax(180px,1fr)'} 76px`;
+  // 表头与行共用同一套列模板：通过 CSS 变量下发，避免两处各写一份导致错位
+  // 窄屏（<xl）用收窄模板，宽屏用完整模板
+  const colsVar = {
+    '--anomaly-cols': gridCols,
+    '--anomaly-cols-narrow': gridColsNarrow,
+  } as React.CSSProperties;
+  // 窄屏下证据摘要列有最小宽度，整表可能超出容器，故外层允许横向滚动
+  const colsClass = 'max-xl:[grid-template-columns:var(--anomaly-cols-narrow)]';
+  // 窄屏最小宽度：与收窄模板的固定列合计（8+56+92+104+180+76 + 5×8 gap + 24 padding ≈ 580）对齐，
+  // 留出余量避免横向滚动条常驻
+  const minWClass = 'max-xl:min-w-[600px]';
 
   // 过滤表达式编译（失败时保留旧结果并展示错误）
   const compiled = useMemo(() => compileFilter(filterSrc), [filterSrc]);
@@ -145,7 +159,7 @@ export function AnomalyTable() {
   if (!s) return null;
 
   return (
-    <div ref={listRef} className="flex min-h-0 flex-1 flex-col bg-background">
+    <div ref={listRef} className="flex min-h-0 flex-1 flex-col bg-background" style={colsVar}>
       {/* 工具条 */}
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border/60 px-3 py-2">
         <ShieldAlert size={14} className="text-primary" />
@@ -191,15 +205,15 @@ export function AnomalyTable() {
 
       {/* 表头（证据摘要列右缘可拖拽调宽，双击复位） */}
       <div
-        className="relative grid shrink-0 items-center gap-2 border-b border-border/40 bg-card/50 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground"
-        style={{ gridTemplateColumns: gridCols }}
+        className={`relative grid shrink-0 items-center gap-2 border-b border-border/40 bg-card/50 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground ${minWClass} ${colsClass}`}
+        style={{ gridTemplateColumns: 'var(--anomaly-cols)' }}
       >
         <span />
-        <span>编号</span>
-        <span>异常类型</span>
-        <span className="font-hex normal-case">时间戳</span>
-        <span>证据摘要（问题帧映射）</span>
-        <span className="text-right">上下文帧</span>
+        <span className="whitespace-nowrap">编号</span>
+        <span className="whitespace-nowrap">异常类型</span>
+        <span className="whitespace-nowrap font-hex normal-case">时间戳</span>
+        <span className="whitespace-nowrap">证据摘要（问题帧映射）</span>
+        <span className="whitespace-nowrap text-right">上下文帧</span>
         <div
           role="separator"
           aria-orientation="vertical"
@@ -223,10 +237,12 @@ export function AnomalyTable() {
       </div>
 
       {/* 列表（定高虚拟滚动，万级异常点仅渲染可视窗口行；↑↓ 键移动选中） */}
+      {/* 虚拟列表内部用绝对定位 + translateY 渲染行，行高固定 57px；
+          容器必须裁掉超出部分，否则滚动时行会溢出到下方批量导出条上 */}
       <VirtualList
         items={list}
         itemHeight={57}
-        className="thin-scroll min-h-0 flex-1 overflow-y-auto"
+        className="thin-scroll min-h-0 flex-1 overflow-y-auto overflow-x-hidden max-xl:overflow-x-auto"
         empty={
           <div className="flex h-full min-h-40 flex-col items-center justify-center gap-2 text-muted-foreground">
             <ShieldCheck size={28} className="text-emerald-400/70" />
@@ -238,7 +254,8 @@ export function AnomalyTable() {
           <AnomalyRow
             key={a.id}
             a={a}
-            gridCols={gridCols}
+            colsClass={colsClass}
+            minWClass={minWClass}
             selected={state.selectedAnomalyId === a.id}
             onSelect={(id) => dispatch({ type: 'SELECT_ANOMALY', id })}
           />
@@ -248,32 +265,32 @@ export function AnomalyTable() {
   );
 }
 
-function AnomalyRow({ a, gridCols, selected, onSelect }: { a: AnomalyPoint; gridCols: string; selected: boolean; onSelect: (id: string) => void }) {
+function AnomalyRow({ a, selected, onSelect, colsClass, minWClass }: { a: AnomalyPoint; selected: boolean; onSelect: (id: string) => void; colsClass: string; minWClass: string }) {
   const meta = FRAME_STATUS_META[a.type];
   const sev = SEV_META[a.severity];
   return (
     <button
       data-selected={selected ? 'true' : undefined}
       onClick={() => onSelect(a.id)}
-      className={`group grid h-[56px] w-full items-center gap-2 border-b border-border/25 px-3 text-left transition-colors duration-150 ${
+      className={`group grid h-[56px] w-full items-center gap-2 border-b border-border/25 px-3 text-left transition-colors duration-150 ${minWClass} ${colsClass} ${
         selected ? 'bg-primary/12 ring-1 ring-inset ring-primary/40' : 'hover:bg-secondary/60'
       }`}
-      style={{ gridTemplateColumns: gridCols }}
+      style={{ gridTemplateColumns: 'var(--anomaly-cols)' }}
     >
       <span className={`h-7 w-full rounded-sm ${sev.bar} ${selected ? 'opacity-100' : 'opacity-70 group-hover:opacity-100'}`} />
-      <span className="font-hex text-[11px] font-semibold text-foreground">{a.id}</span>
+      <span className="whitespace-nowrap font-hex text-[11px] font-semibold text-foreground">{a.id}</span>
       <span
-        className="inline-flex w-fit items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold"
+        className="inline-flex w-fit items-center gap-1 whitespace-nowrap rounded px-1.5 py-0.5 text-[10px] font-semibold"
         style={{ color: meta.color, background: meta.bg }}
       >
         <AlertTriangle size={10} /> {meta.label}
       </span>
-      <span className="font-hex text-[11px] text-muted-foreground">{fmtClock(a.tsMs)}</span>
+      <span className="whitespace-nowrap font-hex text-[11px] text-muted-foreground">{fmtClock(a.tsMs)}</span>
       <span className="min-w-0">
         <span className="block truncate text-[12px] font-medium text-foreground">{a.title}</span>
         <span className="block truncate font-hex text-[10.5px] text-muted-foreground">{a.evidence}</span>
       </span>
-      <span className="text-right font-hex text-[10.5px] text-muted-foreground">
+      <span className="whitespace-nowrap text-right font-hex text-[10.5px] text-muted-foreground">
         #{a.contextStart}–{a.contextEnd}
         <span className={`ml-1 text-[9px] ${sev.text}`}>{sev.label}</span>
       </span>

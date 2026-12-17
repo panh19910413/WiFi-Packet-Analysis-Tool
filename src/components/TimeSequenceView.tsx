@@ -241,34 +241,38 @@ export function TimeSequenceView() {
                         >
                           {lane.staMac === 'global' ? '全局/广播' : lane.staMac}
                         </span>
-                        <div className="relative h-6 flex-1 rounded bg-card/60 ring-1 ring-inset ring-border/40 transition-colors group-hover/lane:bg-card">
-                          {fileBands.map((b) => (
-                            <span
-                              key={b.id}
-                              title={`${b.name} · ${fmtClock(range.t0 + (b.left / 100) * range.span)}`}
-                              className={`pointer-events-none absolute inset-y-0 border-l ${b.tone} ${b.edge}`}
-                              style={{ left: `${b.left}%`, width: `${b.width}%` }}
-                            />
-                          ))}
-                          <span className="absolute left-0 right-0 top-1/2 h-px bg-border/50" />
-                          {lane.list.map((a) => {
-                            const left = ((a.tsMs - range.t0) / range.span) * 100;
-                            const meta = FRAME_STATUS_META[a.type];
-                            const sel = state.selectedAnomalyId === a.id;
-                            return (
-                              <button
-                                key={a.id}
-                                aria-label={`${a.id} ${meta?.label ?? a.type}`}
-                                onMouseEnter={(e) => {
-                                  const r = wrapRef.current?.getBoundingClientRect();
-                                  if (r) setHover({ a, x: e.clientX - r.left, y: e.clientY - r.top });
-                                }}
-                                onClick={() => dispatch({ type: 'SELECT_ANOMALY', id: a.id })}
-                                className={`absolute top-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full transition-transform duration-100 hover:scale-150 ${sel ? 'scale-150 ring-2 ring-primary' : ''}`}
-                                style={{ left: `${left}%`, background: meta?.color ?? SEV_COLOR[a.severity], boxShadow: sel ? `0 0 6px ${meta?.color ?? SEV_COLOR[a.severity]}` : undefined }}
+                        {/* 泳道轨道左右各留 6px 内边距：首尾异常点圆点（直径 10px、居中于时间点）
+                            不再压到左侧 MAC 标签上，避免标签与圆点重叠 */}
+                        <div className="relative h-6 flex-1 rounded bg-card/60 px-1.5 ring-1 ring-inset ring-border/40 transition-colors group-hover/lane:bg-card">
+                          <div className="relative h-full">
+                            {fileBands.map((b) => (
+                              <span
+                                key={b.id}
+                                title={`${b.name} · ${fmtClock(range.t0 + (b.left / 100) * range.span)}`}
+                                className={`pointer-events-none absolute inset-y-0 border-l ${b.tone} ${b.edge}`}
+                                style={{ left: `${b.left}%`, width: `${b.width}%` }}
                               />
-                            );
-                          })}
+                            ))}
+                            <span className="absolute left-0 right-0 top-1/2 h-px bg-border/50" />
+                            {lane.list.map((a) => {
+                              const left = ((a.tsMs - range.t0) / range.span) * 100;
+                              const meta = FRAME_STATUS_META[a.type];
+                              const sel = state.selectedAnomalyId === a.id;
+                              return (
+                                <button
+                                  key={a.id}
+                                  aria-label={`${a.id} ${meta?.label ?? a.type}`}
+                                  onMouseEnter={(e) => {
+                                    const r = wrapRef.current?.getBoundingClientRect();
+                                    if (r) setHover({ a, x: e.clientX - r.left, y: e.clientY - r.top });
+                                  }}
+                                  onClick={() => dispatch({ type: 'SELECT_ANOMALY', id: a.id })}
+                                  className={`absolute top-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full transition-transform duration-100 hover:scale-150 ${sel ? 'scale-150 ring-2 ring-primary' : ''}`}
+                                  style={{ left: `${left}%`, background: meta?.color ?? SEV_COLOR[a.severity], boxShadow: sel ? `0 0 6px ${meta?.color ?? SEV_COLOR[a.severity]}` : undefined }}
+                                />
+                              );
+                            })}
+                          </div>
                         </div>
                         <span className="w-14 shrink-0 pl-2 text-right font-hex text-[9.5px] text-muted-foreground">
                           {lane.critical > 0 && <span className="text-red-400">{lane.critical}!</span>}

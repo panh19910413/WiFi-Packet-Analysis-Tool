@@ -67,7 +67,10 @@ export function StreamPatternPanel() {
           {patterns.length} 条{activeAp ? ' · 当前 AP' : ''}
         </span>
       </div>
-      <div className="thin-scroll max-h-[180px] overflow-y-auto px-2">
+      {/* 周期流列表：max-h 限制高度并内部滚动。
+          必须同时给 min-h-0 + overflow-y-auto：父级是 flex 列，默认 min-height:auto 会让
+          容器被内容撑开、行溢出到面板外压住中列批量导出条（曾出现该压盖）。 */}
+      <div className="thin-scroll max-h-[180px] min-h-0 shrink-0 overflow-y-auto overflow-x-hidden px-2">
         {patterns.slice(0, 30).map((p) => (
           <button
             key={p.id}

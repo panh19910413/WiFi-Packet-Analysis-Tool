@@ -157,8 +157,10 @@ function WorkbenchInner() {
                 </div>
               </section>
             </ResizablePane>
-            {/* 中列：异常表 / 事件时间线 / 资源利用率 / 解密明文 / 时序图 五视图 */}
-            <section className="flex min-h-0 flex-col bg-background xl:overflow-hidden">
+            {/* 中列：异常表 / 事件时间线 / 资源利用率 / 解密明文 / 时序图 五视图
+                xl 及以上必须给确定高度（h-full）：否则 flex 子项按内容收缩，
+                异常表滚动容器会被压到几十像素高、行溢出到批量导出条上 */}
+            <section className="flex min-h-0 min-w-0 flex-col bg-background xl:h-full xl:overflow-hidden">
               <div className="flex shrink-0 items-center gap-1 border-b border-border/60 bg-card/40 px-3 py-1.5">
                 {([
                     ['anomaly', '异常事件', ShieldAlert],
