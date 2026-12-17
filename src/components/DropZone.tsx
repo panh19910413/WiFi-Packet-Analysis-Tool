@@ -1,10 +1,11 @@
 // ============ pcap 文件拖拽上传区（含解析动画/错误提示/演示数据/demo 场景库/大文件流式打开）============
 import { useRef, useState } from 'react';
-import { AlertTriangle, BookOpenCheck, Download, FileSearch, HardDriveDownload, DatabaseZap, UploadCloud, XCircle } from 'lucide-react';
+import { AlertTriangle, BookOpenCheck, Download, FileSearch, HardDriveDownload, DatabaseZap, Server, UploadCloud, XCircle } from 'lucide-react';
 import { parseFile, loadDemo, downloadDemoPcap, loadDemoScenario, downloadDemoScenarioPcap, loadGiantVirtual, useAnalysis } from '@/lib/analysis-store';
 import { supportsStreaming, STREAM_THRESHOLD } from '@/lib/pcap-index';
 import { parseFileStreaming } from '@/lib/analysis-store';
 import { DemoLibraryPanel } from './DemoLibraryPanel';
+import { RemoteSourcePanel } from './RemoteSourcePanel';
 
 const ACCEPT_EXT = ['.pcap', '.pcapng', '.cap', '.dmp'];
 
@@ -21,6 +22,7 @@ export function DropZone() {
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragOver, setDragOver] = useState(false);
   const [showLib, setShowLib] = useState(false);
+  const [showRemote, setShowRemote] = useState(false);
   // 流式扫描进度（bytesRead/totalBytes），非空即处于扫描中
   const [scan, setScan] = useState<{ name: string; bytesRead: number; totalBytes: number; frames: number } | null>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -191,6 +193,16 @@ export function DropZone() {
           </button>
           <button
             type="button"
+            onClick={() => setShowRemote((v) => !v)}
+            className={`inline-flex items-center gap-2 rounded border px-4 py-2 text-[12.5px] font-medium transition-colors duration-200 ${
+              showRemote ? 'border-primary/60 bg-primary/15 text-primary' : 'border-border bg-card text-muted-foreground hover:border-primary/50 hover:text-foreground'
+            }`}
+          >
+            <Server size={14} className="text-primary" />
+            远端抓包源
+          </button>
+          <button
+            type="button"
             onClick={downloadDemoPcap}
             className="inline-flex items-center gap-2 rounded border border-border/70 bg-card px-4 py-2 text-[12.5px] font-medium text-muted-foreground transition-colors duration-200 hover:border-primary/50 hover:text-foreground"
           >
@@ -212,6 +224,13 @@ export function DropZone() {
               onPick={(id) => loadDemoScenario(id, dispatch)}
               onDownload={downloadDemoScenarioPcap}
             />
+          </div>
+        )}
+
+        {/* 远端抓包源面板 */}
+        {showRemote && (
+          <div className="mt-5 w-full">
+            <RemoteSourcePanel />
           </div>
         )}
       </div>

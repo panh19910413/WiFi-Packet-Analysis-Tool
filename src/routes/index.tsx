@@ -1,7 +1,7 @@
 // ============ pcap 分析工作台首页装配 ============
 import { useEffect, useState } from 'react';
 import { createFileRoute } from '@tanstack/react-router';
-import { Activity, GaugeCircle, GitBranch, GitCommitHorizontal, KeyRound, RadioTower, ShieldAlert, UploadCloud, Waves } from 'lucide-react';
+import { Activity, GaugeCircle, GitBranch, GitCommitHorizontal, KeyRound, RadioTower, Server, ShieldAlert, UploadCloud, Waves } from 'lucide-react';
 import { AnalysisProvider, useAnalysis, loadDemo, loadDemoScenario } from '@/lib/analysis-store';
 import { DropZone } from '@/components/DropZone';
 import { FlowList } from '@/components/FlowList';
@@ -17,6 +17,7 @@ import { TimeSequenceView } from '@/components/TimeSequenceView';
 import { TargetGroupPanel } from '@/components/TargetGroupPanel';
 import { StreamPatternPanel } from '@/components/StreamPatternPanel';
 import { EventTimeline } from '@/components/EventTimeline';
+import { RemoteSourcePanel } from '@/components/RemoteSourcePanel';
 
 const autoDemo = typeof window!=='undefined' && new URLSearchParams(window.location.search).get('autoDemo')==='1' || new URLSearchParams(window.location.search).get('demo')!==null;
 
@@ -60,6 +61,7 @@ function WorkbenchInner() {
   });
   const s = state.summary;
   const dec = state.decryption;
+  const [showRemote, setShowRemote] = useState(false);
 
   // 验收辅助：?autoDemo=1 时自动载入演示抓包；?sel=<异常ID> 自动选中该异常点（复现点击行→检查器渲染路径）
   useEffect(() => {
@@ -120,10 +122,32 @@ function WorkbenchInner() {
           </div>
         )}
         {/* 结果输出目录设置：常驻顶栏，任意视图可达 */}
-        <div className={`${s ? 'ml-auto' : ''} flex items-center`}>
+        <div className={`${s ? 'ml-auto' : ''} flex items-center gap-2`}>
+          <button
+            type="button"
+            onClick={() => setShowRemote((v) => !v)}
+            title="配置远端抓包源，一键拉取分析"
+            className={`flex items-center gap-1 rounded border px-2 py-1 text-[11px] font-medium transition-colors duration-150 ${
+              showRemote
+                ? 'border-primary/60 bg-primary/15 text-primary'
+                : 'border-border/60 text-muted-foreground hover:bg-secondary hover:text-foreground'
+            }`}
+          >
+            <Server size={12} />
+            远端抓包源
+          </button>
           <BackupSettings />
         </div>
       </header>
+
+      {/* 远端抓包源面板：顶栏入口展开，分析进行中也可随时切换数据源 */}
+      {showRemote && (
+        <div className="shrink-0 border-b border-border/70 bg-card/40 px-4 py-3">
+          <div className="mx-auto max-w-3xl">
+            <RemoteSourcePanel />
+          </div>
+        </div>
+      )}
 
       {/* 解析诊断（仅当存在跳过帧/错误聚合/警告时出现） */}
       <ParseDiagnostics />
