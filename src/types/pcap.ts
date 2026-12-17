@@ -19,6 +19,7 @@ export interface PcapFrame {
   staMac?: string;          // 数据帧归属 STA
   apMac?: string;           // 数据帧归属 AP
   ssid?: string;            // Beacon 提取的 SSID
+  hiddenSsid?: boolean;     // Beacon/ProbeResp 的 SSID IE 长度为 0（隐藏网络）
   signalDbmHint?: number;   // radiotap dBM_AntSignal
   channel?: number;         // radiotap/dsss 推导信道
   band?: '2.4G' | '5G' | '6G'; // 工作频段（由中心频点推导）
