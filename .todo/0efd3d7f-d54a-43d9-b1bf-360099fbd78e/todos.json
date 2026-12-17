@@ -1,0 +1,38 @@
+[
+  {
+    "id": "t1",
+    "status": "in_progress",
+    "content": "建立共享类型契约、全局 store、桌面壳与主题 token",
+    "skills": [
+      "react-design"
+    ]
+  },
+  {
+    "id": "t2",
+    "status": "pending",
+    "content": "实现解析内核：pcap/pcapng 解析、WPA2 解密、流聚合、异常检测、信道分析、导出、演示数据",
+    "skills": []
+  },
+  {
+    "id": "t3",
+    "status": "pending",
+    "content": "实现 VSCode 风格外框：标题栏、活动栏、侧边栏、五个面板、状态栏",
+    "skills": [
+      "react-design"
+    ]
+  },
+  {
+    "id": "t4",
+    "status": "pending",
+    "content": "实现编辑区：多标签、概览、流详情、异常详情、帧详情、信道详情、欢迎页",
+    "skills": [
+      "react-design"
+    ]
+  },
+  {
+    "id": "t5",
+    "status": "pending",
+    "content": "构建验证、截图验收、创建桌面版分支并提交推送",
+    "skills": []
+  }
+]
