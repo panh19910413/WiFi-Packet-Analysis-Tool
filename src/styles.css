@@ -132,3 +132,111 @@
     font-family: var(--font-sans);
   }
 }
+
+/* ================= WiFi 分析工作台：桌面深色主题（VSCode 式布局） ================= */
+
+@theme {
+  --color-desk-950: #060b11;
+  --color-desk-900: #0b1118;
+  --color-desk-850: #0e1620;
+  --color-desk-800: #111b26;
+  --color-desk-700: #16222f;
+  --color-desk-600: #1f2b39;
+  --color-desk-500: #2a3949;
+  --color-desk-300: #98a9b9;
+  --color-desk-200: #c2d0dd;
+  --color-desk-100: #dbe6ef;
+  --color-hairline: #1c2836;
+  --color-signal-300: #5eead4;
+  --color-signal-400: #2dd4bf;
+  --color-signal-500: #14b8a6;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+}
+
+@layer base {
+  body {
+    -webkit-font-smoothing: antialiased;
+    overscroll-behavior: none;
+  }
+
+  ::selection {
+    background-color: rgb(45 212 191 / 0.24);
+    color: #eaf6f4;
+  }
+
+  .desk-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: #24374a transparent;
+  }
+
+  .desk-scroll::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  .desk-scroll::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .desk-scroll::-webkit-scrollbar-thumb {
+    background-color: #24374a;
+    border: 3px solid transparent;
+    border-radius: 999px;
+    background-clip: content-box;
+  }
+
+  .desk-scroll::-webkit-scrollbar-thumb:hover {
+    background-color: #35506a;
+    background-clip: content-box;
+  }
+
+  .desk-grid {
+    background-image:
+      linear-gradient(to right, rgb(45 212 191 / 0.055) 1px, transparent 1px),
+      linear-gradient(to bottom, rgb(45 212 191 / 0.055) 1px, transparent 1px);
+    background-size: 32px 32px;
+  }
+
+  .hairline-b {
+    border-bottom: 1px solid var(--color-hairline);
+  }
+
+  .row-hover {
+    transition: background-color 160ms ease-out;
+  }
+
+  .row-hover:hover {
+    background-color: rgb(45 212 191 / 0.07);
+  }
+
+  .tab-underline {
+    box-shadow: inset 0 2px 0 0 var(--color-signal-400);
+  }
+}
+
+@keyframes desk-pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes desk-sweep {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(320%);
+  }
+}
+
+.animate-desk-pulse {
+  animation: desk-pulse 1.8s ease-in-out infinite;
+}
+
+.animate-desk-sweep {
+  animation: desk-sweep 1.4s ease-in-out infinite;
+}
