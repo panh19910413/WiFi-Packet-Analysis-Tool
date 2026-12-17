@@ -120,8 +120,9 @@ function WorkbenchInner() {
             <UploadCloud size={13} /> 拖入 .pcap / .pcapng 即可分析，数据不出本机
           </div>
         )}
-        {/* 结果输出目录设置：常驻顶栏，任意视图可达 */}
-        <div className={`${s ? 'ml-auto' : ''} flex items-center`}>
+        {/* 顶栏右侧：WPA2 解密入口（解析后默认收起，点击展开配置）+ 结果输出目录设置 */}
+        <div className={`${s ? 'ml-auto' : ''} flex items-center gap-2`}>
+          <KeyPanel />
           <BackupSettings />
         </div>
       </header>
@@ -135,7 +136,7 @@ function WorkbenchInner() {
           <DropZone />
         ) : (
           <div className="grid h-full min-h-0 grid-cols-1 gap-px overflow-y-auto bg-border/40 xl:grid-cols-[auto_minmax(0,1fr)_420px] xl:overflow-hidden">
-            {/* 左列：目标组 + 周期流 + 流列表 + 密钥面板（宽度可拖拽调整，双击复位） */}
+            {/* 左列：目标组 + 周期流 + 流列表（宽度可拖拽调整，双击复位）；密钥配置已移至顶栏 */}
             <ResizablePane storageKey="packetscope-left-col" initial={300} min={220} max={560} className="flex-col bg-background xl:overflow-hidden">
               <section className="flex min-h-0 flex-1 flex-col">
                 <div className="shrink-0 border-b border-border/60">
@@ -146,9 +147,6 @@ function WorkbenchInner() {
                 </div>
                 <div className="min-h-0 flex-1">
                   <FlowList />
-                </div>
-                <div className="shrink-0 border-t border-border/60">
-                  <KeyPanel />
                 </div>
               </section>
             </ResizablePane>

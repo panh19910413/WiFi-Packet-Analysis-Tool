@@ -413,6 +413,14 @@ export interface ApUtilization {
   retryPct: number;
   /** 每 STA 公平性指数（Jain's fairness over 帧数） */
   fairnessIndex: number;
+  /** 公平性指数计算依据：参与计算的 STA 帧数分布（按帧数降序，最多 12 条） */
+  fairnessBasis?: Array<{ staMac: string; frames: number; sharePct: number }>;
+  /** 公平性指数计算依据：参与计算的 STA 总数（Jain 公式中的 n） */
+  fairnessStaCount?: number;
+  /** 公平性指数计算依据：帧数总和 Σxi */
+  fairnessFrameSum?: number;
+  /** 公平性指数计算依据：帧数平方和 Σxi² */
+  fairnessFrameSqSum?: number;
   /** 关联 STA 数 */
   assocStas: number;
   /** 管理帧开销占比 %（Beacon/Probe/Deauth 等） */
