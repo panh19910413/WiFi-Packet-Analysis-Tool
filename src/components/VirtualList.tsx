@@ -18,7 +18,11 @@ export function VirtualList<T>({ items, itemHeight, className = '', overscan = 6
     const el = ref.current;
     if (!el) return;
     const start = Math.max(0, Math.floor(el.scrollTop / itemHeight) - overscan);
-    const visible = Math.ceil(el.clientHeight / itemHeight) + overscan * 2;
+    // clientHeight 为 0（容器尚未布局完成，如窄屏下被排到首屏之外）时，
+    // 不能退化成「渲染全部行」——那会让万级异常点一次性建 DOM。
+    // 此时按一个保守窗口渲染，等 ResizeObserver 拿到真实高度后再校正。
+    const viewH = el.clientHeight || itemHeight * 12;
+    const visible = Math.ceil(viewH / itemHeight) + overscan * 2;
     setRange((prev) => {
       const end = Math.min(items.length, start + visible);
       return prev.top === start && prev.bottom === end ? prev : { top: start, bottom: end };
