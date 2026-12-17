@@ -1,23 +1,24 @@
-import { useState } from "react";
-import { FileText, KeyRound, Lock, LockOpen, ShieldCheck, ShieldAlert, Trash2, Loader2 } from "lucide-react";
+import { useRef, useState } from "react";
+import { FileText, KeyRound, Lock, LockOpen, ShieldCheck, ShieldAlert, Trash2, Loader2, Upload } from "lucide-react";
 import { useWorkbench, workbenchActions } from "@/lib/store";
 import type { KeyKind } from "@/lib/types";
 
 const PMK_PATTERN = /^[0-9a-fA-F]{64}$/;
 
 export function DecryptPanel() {
-  const { parse, keys, decrypt, loading } = useWorkbench();
+  const { parse, keys, decrypt, loading, handshakeImport } = useWorkbench();
   const [ssid, setSsid] = useState("");
   const [secret, setSecret] = useState("");
   const [kind, setKind] = useState<KeyKind>("passphrase");
   const [busy, setBusy] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
   const [error, setError] = useState<string | null>(null);
 
   const disabled = !parse || busy;
 
   const validate = (): string | null => {
     if (!ssid.trim() || !secret.trim()) return "请填写 SSID 与密码";
-    if (kind === "pmk" && !PMK_PATTERN.test(secret.trim())) return "PMK 需为 64 位十六进制字符";
+    if (kind === "pmk" && !PMK_PATTERN.test(secret.trim())) return "需为 64 位十六进制字符（32 字节）";
     if (kind === "passphrase" && (secret.trim().length < 8 || secret.trim().length > 63)) {
       return "密码长度需为 8-63 个字符";
     }
@@ -115,6 +116,34 @@ export function DecryptPanel() {
             {busy ? <Loader2 size={12} className="animate-spin" /> : <LockOpen size={12} />}
             应用密钥
           </button>
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => fileRef.current?.click()}
+              disabled={disabled}
+              className="flex flex-1 items-center justify-center gap-1.5 rounded-md border border-hairline bg-desk-800 px-2 py-1.5 text-[11px] text-desk-200 transition-colors duration-200 hover:border-signal-400/40 hover:text-signal-300 disabled:opacity-40"
+              title="当前抓包缺少握手时，导入单独抓到的四次握手补解密"
+            >
+              <Upload size={11} /> 导入 EAPOL 握手 pcap
+            </button>
+            <input
+              ref={fileRef}
+              type="file"
+              accept=".pcap,.pcapng,.cap"
+              className="hidden"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                if (file) void workbenchActions.importHandshakePcap(file);
+                event.target.value = "";
+              }}
+            />
+          </div>
+          {handshakeImport && (
+            <p className="rounded border border-signal-400/25 bg-signal-500/[0.07] px-2 py-1 font-mono text-[10px] leading-4 text-signal-200">
+              已导入 {handshakeImport.fileName} · {handshakeImport.count} 个 EAPOL 帧（msg {handshakeImport.msgs.join("/")}）
+            </p>
+          )}
         </>
       )}
 

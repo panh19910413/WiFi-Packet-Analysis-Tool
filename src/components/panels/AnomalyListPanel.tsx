@@ -134,7 +134,7 @@ export function AnomalyListPanel() {
           异常上下文批量备份
         </div>
         <p className="mt-1 text-[10px] leading-4 text-desk-500">
-          每个异常点导出中心帧前后 {contextRadius} 帧的小 pcap，打包为 ZIP。
+          {anomalies.length} 个异常点 · 每个生成 {contextRadius * 2 + 1} 帧窗口的小 pcap，打包 ZIP
         </p>
         <button
           type="button"
@@ -143,7 +143,7 @@ export function AnomalyListPanel() {
           className="mt-1.5 flex w-full items-center justify-center gap-1.5 rounded-md bg-signal-500 px-2 py-1 text-[11px] font-medium text-desk-950 transition-colors duration-200 hover:bg-signal-400 disabled:cursor-not-allowed disabled:opacity-40"
         >
           {exporting ? <Loader2 size={11} className="animate-spin" /> : <Download size={11} />}
-          {exporting ? "正在打包…" : `备份 ${anomalies.length} 个窗口`}
+          {exporting ? "打包中…" : "导出全部 ZIP"}
         </button>
       </div>
 

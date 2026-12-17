@@ -4,6 +4,7 @@
  * 导出：installWpaKey(frames, input): Promise<KeyInstallResult>
  *  - 从 EAPOL 四次握手中取 ANonce / SNonce / AP MAC / STA MAC 推导 PTK
  *  - 用 CCMP 解密 802.11 数据帧载荷，解出 LLC/SNAP 之后的 IP 报文
+ *  - 当前抓包缺少握手时，可用 input.handshakeFrames（单独导入的握手 pcap）补齐
  *  - 无握手帧时返回 installed=false 并给出可读原因
  */
 import type { EapolInfo, HandshakeStat, InstalledKey, KeyInput, KeyInstallResult, WifiFrame } from "../types";
@@ -119,9 +120,9 @@ async function decryptCcmp(
 }
 
 /** 按 STA↔AP 归并 EAPOL 帧，形成「已解密 / 待校验 / msg x/4」的指纹 */
-function buildHandshakes(frames: WifiFrame[]): HandshakeStat[] {
+function buildHandshakes(frames: WifiFrame[], extra: WifiFrame[] = []): HandshakeStat[] {
   const map = new Map<string, HandshakeStat>();
-  for (const frame of frames) {
+  for (const frame of [...frames, ...extra]) {
     if (!frame.eapol) continue;
     const ap = frame.toDS ? frame.dst : frame.src;
     const sta = frame.toDS ? frame.src : frame.dst;
@@ -142,9 +143,8 @@ function buildHandshakes(frames: WifiFrame[]): HandshakeStat[] {
 
   for (const entry of map.values()) {
     const seen = new Set<number>();
-    for (const index of entry.frames) {
-      const frame = frames.find((f) => f.index === index);
-      if (frame?.eapol) seen.add(frame.eapol.msg);
+    for (const frame of [...frames, ...extra]) {
+      if (frame.eapol && entry.frames.includes(frame.index)) seen.add(frame.eapol.msg);
     }
     entry.complete = seen.size >= 4;
     entry.decrypted = frames.some(
@@ -160,6 +160,7 @@ function summarize(
   keysInstalled: number,
   handshakeFound: boolean,
   message: string | null,
+  extra: WifiFrame[] = [],
 ) {
   return {
     encryptedFrames: frames.filter((f) => f.protectedFrame).length,
@@ -167,7 +168,7 @@ function summarize(
     keysInstalled,
     handshakeFound,
     message,
-    handshakes: buildHandshakes(frames),
+    handshakes: buildHandshakes(frames, extra),
   };
 }
 
@@ -175,10 +176,12 @@ export async function installWpaKey(frames: WifiFrame[], input: KeyInput): Promi
   const ssid = input.ssid.trim();
   const secret = input.secret.trim();
   const keyId = `key-${ssid}-${input.kind}`;
+  const extra = input.handshakeFrames ?? [];
+  const hasHandshake = frames.some((f) => f.eapol !== null) || extra.some((f) => f.eapol !== null);
 
   const fail = (note: string): KeyInstallResult => ({
     frames,
-    summary: summarize(frames, 0, frames.some((f) => f.eapol !== null), note),
+    summary: summarize(frames, 0, hasHandshake, note, extra),
     key: { id: keyId, ssid, kind: input.kind, installed: false, note, decryptedCount: 0 },
   });
 
@@ -189,7 +192,7 @@ export async function installWpaKey(frames: WifiFrame[], input: KeyInput): Promi
     return fail("口令长度需为 8-63 字符");
   }
 
-  const handshake = findHandshake(frames);
+  const handshake = findHandshake(frames) ?? findHandshake(extra);
   if (!handshake) return fail("该文件中未发现 EAPOL 四次握手帧（msg1+msg2）");
 
   const pmk = input.kind === "pmk" ? hexToBytes(secret) : await derivePmk(ssid, secret);
@@ -220,7 +223,7 @@ export async function installWpaKey(frames: WifiFrame[], input: KeyInput): Promi
 
   return {
     frames: nextFrames,
-    summary: summarize(nextFrames, 1, true, installed ? null : note),
+    summary: summarize(nextFrames, 1, true, installed ? null : note, extra),
     key: { id: keyId, ssid, kind: input.kind, installed, note, decryptedCount },
   };
 }

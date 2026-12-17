@@ -16,9 +16,10 @@ function pressureOf(ratio: number): ChannelPressure {
 
 function suggestionsFor(ratio: number, retryRatio: number, mgmtRatio: number, coChannel: number): string[] {
   const tips: string[] = [];
-  if (ratio >= 0.75) tips.push("信道接近饱和，重传与延迟将显著上升，建议调整信道或扩容 AP");
-  else if (ratio >= 0.45) tips.push("空口占用偏高，建议错峰调度或引导部分 STA 漫游至邻频");
-  else tips.push("信道资源充裕，可承载更多终端或高带宽业务");
+  if (ratio >= 0.75) tips.push("信道接近饱和，重传与延迟将显著上升；建议调整信道、缩短 Beacon 周期或扩容 AP。");
+  else if (ratio >= 0.45) tips.push("空口占用偏高，建议错峰调度或引导部分 STA 漫游至邻频。");
+  else if (ratio >= 0.15) tips.push("负载正常，暂无明显瓶颈。");
+  else tips.push("信道资源充裕，可承载更多终端或高带宽业务。");
   if (retryRatio >= 0.15) tips.push(`重传占比 ${(retryRatio * 100).toFixed(1)}%，排查干扰源与隐藏节点`);
   if (mgmtRatio >= 0.3) tips.push("管理帧开销偏高，可缩短 Beacon 周期或减少探测请求");
   if (coChannel > 1) tips.push(`同频 BSS 共 ${coChannel} 个，建议做信道规划降低同频干扰`);

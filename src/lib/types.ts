@@ -192,6 +192,8 @@ export interface KeyInput {
   ssid: string;
   kind: KeyKind;
   secret: string;
+  /** 单独导入的握手 pcap 中的 EAPOL 帧，用于补齐当前抓包缺失的握手 */
+  handshakeFrames?: WifiFrame[];
 }
 
 export interface InstalledKey {
@@ -274,6 +276,10 @@ export interface WorkbenchState {
   error: string | null;
   logs: LogLine[];
   contextRadius: number;
+  /** 外部导入的 EAPOL 握手帧 */
+  handshakeFrames: WifiFrame[];
+  /** 握手包导入摘要 */
+  handshakeImport: { fileName: string; count: number; msgs: number[] } | null;
 }
 
 export interface WorkbenchActions {
@@ -297,6 +303,7 @@ export interface WorkbenchActions {
   exportContext(anomalyId: string): Promise<void>;
   exportAllContexts(): Promise<void>;
   downloadDemoPcap(): Promise<void>;
+  importHandshakePcap(file: File): Promise<void>;
   setContextRadius(radius: number): void;
   pushLog(level: LogLine["level"], text: string): void;
 }

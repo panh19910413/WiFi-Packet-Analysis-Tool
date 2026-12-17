@@ -47,6 +47,8 @@ const initialState: WorkbenchState = {
   error: null,
   logs: [],
   contextRadius: 12,
+  handshakeFrames: [],
+  handshakeImport: null,
 };
 
 let state: WorkbenchState = initialState;
@@ -138,6 +140,8 @@ async function applyParse(result: ParseResult, sourceLabel: string) {
     anomalies: derived.anomalies,
     channels: derived.channels,
     keys: [],
+    handshakeFrames: [],
+    handshakeImport: null,
     decrypt: {
       ...EMPTY_DECRYPT,
       encryptedFrames: derived.encrypted,
@@ -288,7 +292,7 @@ export const workbenchActions = {
     }
     pushLog("info", `安装密钥：${input.ssid}（${input.kind === "pmk" ? "PMK" : "口令"}）`);
     try {
-      const result = await installWpaKey(state.parse.frames, input);
+      const result = await installWpaKey(state.parse.frames, { ...input, handshakeFrames: state.handshakeFrames });
       const shifted = state.parse.frames.map((frame) => {
         const updated = result.frames.find((f) => f.index === frame.index);
         return updated ?? frame;
@@ -353,6 +357,35 @@ export const workbenchActions = {
       const message = error instanceof Error ? error.message : String(error);
       setState({ error: `导出失败：${message}` });
       pushLog("error", `导出失败：${message}`);
+    }
+  },
+
+  async importHandshakePcap(file: File) {
+    if (!state.parse) {
+      setState({ error: "请先解析抓包文件" });
+      return;
+    }
+    pushLog("info", `导入握手包：${file.name}`);
+    try {
+      const buffer = await file.arrayBuffer();
+      const result = await parseCapture(buffer, file.name);
+      const handshakeFrames = result.frames.filter((f) => f.eapol !== null);
+      if (handshakeFrames.length === 0) {
+        setState({ error: "该握手包中未发现 EAPOL 帧" });
+        pushLog("warn", "该握手包中未发现 EAPOL 帧");
+        return;
+      }
+      const msgs = Array.from(new Set(handshakeFrames.map((f) => f.eapol!.msg))).sort((a, b) => a - b);
+      setState({
+        handshakeFrames,
+        handshakeImport: { fileName: file.name, count: handshakeFrames.length, msgs },
+        decrypt: { ...state.decrypt, handshakeFound: true },
+      });
+      pushLog("success", `已导入握手包：${handshakeFrames.length} 个 EAPOL 帧（msg ${msgs.join("/")}）`);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      setState({ error: `握手包解析失败：${message}` });
+      pushLog("error", `握手包解析失败：${message}`);
     }
   },
 

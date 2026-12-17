@@ -69,7 +69,7 @@ export function ExplorerPanel() {
             <Upload size={18} className={`text-desk-300 transition-transform duration-200 ${hover ? "-translate-y-0.5 text-signal-300" : ""}`} />
           )}
           <span className="text-[11px] font-medium text-desk-100">
-            {loading ? "正在解析抓包文件…" : "拖入或点击选择文件"}
+            {loading ? "正在解析抓包文件…" : "拖入或点击选择 pcap / pcapng 文件"}
           </span>
           <span className="font-mono text-[10px] text-desk-300">.pcap / .pcapng</span>
         </button>
@@ -82,14 +82,14 @@ export function ExplorerPanel() {
             disabled={loading}
             className="rounded-md border border-hairline bg-desk-800 px-2 py-1.5 text-[11px] text-desk-200 transition-colors duration-200 hover:border-signal-400/40 hover:text-signal-300 disabled:opacity-50"
           >
-            载入演示抓包
+            载入演示抓包（办公室 5G 环境）
           </button>
           <button
             type="button"
             onClick={() => void workbenchActions.downloadDemoPcap()}
             className="rounded-md border border-hairline bg-desk-800 px-2 py-1.5 text-[11px] text-desk-200 transition-colors duration-200 hover:border-signal-400/40 hover:text-signal-300"
           >
-            下载测试 pcap
+            下载典型测试 pcap
           </button>
         </div>
       </div>
@@ -98,10 +98,10 @@ export function ExplorerPanel() {
         {!parse ? (
           <div className="mt-6 rounded-lg border border-hairline bg-desk-850/50 p-3">
             <div className="flex items-center gap-1.5 text-[11px] font-medium text-desk-200">
-              <FolderOpen size={12} className="text-desk-300" /> 暂无文件
+              <FolderOpen size={12} className="text-desk-300" /> 暂无文件？先看示例效果
             </div>
             <p className="mt-1.5 text-[11px] leading-5 text-desk-300">
-              支持经典 pcap、pcapng 与 Radiotap 链路层，全部在浏览器本地解析，原始数据不出本机。
+              支持经典 pcap、pcapng 与 Radiotap 链路层 · 全部在浏览器本地解析，原始数据不出本机。
             </p>
           </div>
         ) : (
