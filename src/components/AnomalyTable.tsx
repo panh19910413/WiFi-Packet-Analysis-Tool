@@ -14,6 +14,20 @@ const SEV_META = {
 
 type SevFilter = 'all' | 'critical' | 'warning' | 'info';
 
+/** 证据摘要列宽度：可拖拽调整、双击复位，持久化到 localStorage */
+const EVIDENCE_COL_KEY = 'packetscope-anomaly-evidence-col';
+const EVIDENCE_COL_DEFAULT = 0; // 0 表示自适应剩余空间
+const EVIDENCE_COL_MIN = 160;
+const EVIDENCE_COL_MAX = 900;
+
+function readEvidenceCol() {
+  try {
+    const v = Number(localStorage.getItem(EVIDENCE_COL_KEY));
+    if (Number.isFinite(v) && v >= EVIDENCE_COL_MIN && v <= EVIDENCE_COL_MAX) return v;
+  } catch { /* 隐私模式回退自适应 */ }
+  return EVIDENCE_COL_DEFAULT;
+}
+
 function fmtClock(tsMs: number) {
   if (!tsMs) return '--:--:--.---';
   const d = new Date(tsMs);
@@ -29,6 +43,41 @@ export function AnomalyTable() {
   });
   const s = state.summary;
   const listRef = useRef<HTMLDivElement>(null);
+
+  // 证据摘要列宽度可拖拽调整：长证据不再被固定列宽截断
+  const [evCol, setEvCol] = useState(readEvidenceCol);
+  const [colDrag, setColDrag] = useState(false);
+  const colStart = useRef({ x: 0, w: 0 });
+
+  useEffect(() => {
+    if (!colDrag) return;
+    const onMove = (e: MouseEvent) => {
+      const next = colStart.current.w + (e.clientX - colStart.current.x);
+      setEvCol(Math.min(EVIDENCE_COL_MAX, Math.max(EVIDENCE_COL_MIN, next)));
+    };
+    const onUp = () => setColDrag(false);
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+    };
+  }, [colDrag]);
+
+  useEffect(() => {
+    if (colDrag) return;
+    try {
+      if (evCol > 0) localStorage.setItem(EVIDENCE_COL_KEY, String(Math.round(evCol)));
+      else localStorage.removeItem(EVIDENCE_COL_KEY);
+    } catch { /* 忽略配额/隐私模式错误 */ }
+  }, [evCol, colDrag]);
+
+  // 列模板：证据摘要列 0 表示自适应剩余空间，拖拽后固定为像素宽度
+  const gridCols = `8px 72px 110px 120px ${evCol > 0 ? `${Math.round(evCol)}px` : 'minmax(0,1fr)'} 88px`;
 
   // 过滤表达式编译（失败时保留旧结果并展示错误）
   const compiled = useMemo(() => compileFilter(filterSrc), [filterSrc]);
@@ -132,14 +181,37 @@ export function AnomalyTable() {
         )}
       </div>
 
-      {/* 表头 */}
-      <div className="grid shrink-0 grid-cols-[8px_72px_110px_120px_minmax(0,1fr)_88px] items-center gap-2 border-b border-border/40 bg-card/50 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+      {/* 表头（证据摘要列右缘可拖拽调宽，双击复位） */}
+      <div
+        className="relative grid shrink-0 items-center gap-2 border-b border-border/40 bg-card/50 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground"
+        style={{ gridTemplateColumns: gridCols }}
+      >
         <span />
         <span>编号</span>
         <span>异常类型</span>
         <span className="font-hex normal-case">时间戳</span>
         <span>证据摘要（问题帧映射）</span>
         <span className="text-right">上下文帧</span>
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="拖拽调整证据摘要列宽度，双击复位"
+          title="拖拽调整列宽 · 双击复位"
+          onMouseDown={(e) => {
+            e.preventDefault();
+            colStart.current = { x: e.clientX, w: evCol > 0 ? evCol : (e.currentTarget.parentElement?.querySelector('[data-evidence]')?.clientWidth ?? 320) };
+            setColDrag(true);
+          }}
+          onDoubleClick={() => setEvCol(EVIDENCE_COL_DEFAULT)}
+          className="group/col absolute inset-y-0 z-10 w-2 cursor-col-resize"
+          style={{ left: `calc(8px + 72px + 110px + 120px + ${evCol > 0 ? Math.round(evCol) : 0}px + 3rem)` }}
+        >
+          <span
+            className={`absolute inset-y-0 left-1/2 w-px -translate-x-1/2 transition-colors duration-150 ${
+              colDrag ? 'bg-primary' : 'bg-transparent group-hover/col:bg-primary/60'
+            }`}
+          />
+        </div>
       </div>
 
       {/* 列表（定高虚拟滚动，万级异常点仅渲染可视窗口行；↑↓ 键移动选中） */}
@@ -154,22 +226,31 @@ export function AnomalyTable() {
             <p className="text-[11px] opacity-70">调整过滤表达式、严重度或选择其他 STA-AP 流查看</p>
           </div>
         }
-        renderItem={(a) => <AnomalyRow key={a.id} a={a} selected={state.selectedAnomalyId === a.id} onSelect={(id) => dispatch({ type: 'SELECT_ANOMALY', id })} />}
+        renderItem={(a) => (
+          <AnomalyRow
+            key={a.id}
+            a={a}
+            gridCols={gridCols}
+            selected={state.selectedAnomalyId === a.id}
+            onSelect={(id) => dispatch({ type: 'SELECT_ANOMALY', id })}
+          />
+        )}
       />
     </div>
   );
 }
 
-function AnomalyRow({ a, selected, onSelect }: { a: AnomalyPoint; selected: boolean; onSelect: (id: string) => void }) {
+function AnomalyRow({ a, gridCols, selected, onSelect }: { a: AnomalyPoint; gridCols: string; selected: boolean; onSelect: (id: string) => void }) {
   const meta = FRAME_STATUS_META[a.type];
   const sev = SEV_META[a.severity];
   return (
     <button
       data-selected={selected ? 'true' : undefined}
       onClick={() => onSelect(a.id)}
-      className={`group grid h-[56px] w-full grid-cols-[8px_72px_110px_120px_minmax(0,1fr)_88px] items-center gap-2 border-b border-border/25 px-3 text-left transition-colors duration-150 ${
+      className={`group grid h-[56px] w-full items-center gap-2 border-b border-border/25 px-3 text-left transition-colors duration-150 ${
         selected ? 'bg-primary/12 ring-1 ring-inset ring-primary/40' : 'hover:bg-secondary/60'
       }`}
+      style={{ gridTemplateColumns: gridCols }}
     >
       <span className={`h-7 w-full rounded-sm ${sev.bar} ${selected ? 'opacity-100' : 'opacity-70 group-hover:opacity-100'}`} />
       <span className="font-hex text-[11px] font-semibold text-foreground">{a.id}</span>

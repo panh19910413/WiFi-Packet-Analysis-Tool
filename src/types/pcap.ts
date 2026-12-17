@@ -16,6 +16,8 @@ export interface PcapFrame {
   addr2?: string;           // TA/BSS
   addr3?: string;           // BSSID/DS
   addr4?: string;
+  /** 多文件会话：该帧来自哪个源文件（单文件会话为 undefined） */
+  sourceFileId?: string;
   staMac?: string;          // 数据帧归属 STA
   apMac?: string;           // 数据帧归属 AP
   ssid?: string;            // Beacon 提取的 SSID
@@ -332,6 +334,25 @@ export interface AnalysisSummary {
   skippedFrames?: number;
   /** 解析错误按消息聚合（Top10） */
   parseErrors?: Array<{ message: string; count: number }>;
+  /** 多文件会话：参与拼接的源文件清单（按时间线顺序） */
+  sources?: PcapSourceInfo[];
+}
+
+/** 多文件会话中的单个源文件描述 */
+export interface PcapSourceInfo {
+  id: string;
+  name: string;
+  size: number;
+  linktype: number;
+  /** 该文件首帧/末帧时间戳（epoch ms） */
+  startMs: number;
+  endMs: number;
+  frames: number;
+  /** 该文件在全局时间线中的帧序号区间（含端点） */
+  firstIndex: number;
+  lastIndex: number;
+  /** 解析告警（如帧数超预算被截断） */
+  warnings: string[];
 }
 
 /** 上下文窗口导出任务状态 */
