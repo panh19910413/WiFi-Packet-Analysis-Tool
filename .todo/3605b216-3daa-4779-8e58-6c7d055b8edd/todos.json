@@ -1,26 +1,38 @@
 [
   {
+    "content": "新增 multi-file.ts：文件夹多 pcap 按时间线归并拼接，字节回读按 sourceFileId 路由",
     "id": "1",
-    "status": "completed",
-    "content": "新增 AP 视角聚合模块：按 AP 汇总 STA 数、帧量、异常、健康分、公平性",
-    "skills": []
+    "skills": [],
+    "status": "completed"
   },
   {
+    "content": "DropZone 增加文件夹入口（webkitdirectory + 拖入多文件识别）",
     "id": "2",
-    "status": "completed",
-    "content": "左栏改为「AP 网络总览 + 目标组 + 周期流 + 流列表」四段，支持按 AP 过滤",
-    "skills": []
+    "skills": [],
+    "status": "completed"
   },
   {
-    "id": "3",
-    "status": "completed",
-    "content": "打通 activeGroupId 到流列表/异常表/AP 利用率/周期流的联动过滤",
-    "skills": []
-  },
-  {
+    "content": "analysis-store 接入多文件会话（sourceFiles 状态 + 字节读取路由）",
     "id": "4",
-    "status": "completed",
-    "content": "构建并截图复测多 STA 场景",
-    "skills": []
+    "skills": [],
+    "status": "completed"
+  },
+  {
+    "content": "新增 SourceFilesPanel 展示参与拼接的源文件时间线",
+    "id": "3",
+    "skills": [],
+    "status": "in_progress"
+  },
+  {
+    "content": "视觉白盒审计扩展：大文件流式索引 + 远程源加载 + 多文件拼接场景",
+    "id": "5",
+    "skills": [],
+    "status": "pending"
+  },
+  {
+    "content": "构建、跑审计与截图验收",
+    "id": "6",
+    "skills": [],
+    "status": "pending"
   }
 ]

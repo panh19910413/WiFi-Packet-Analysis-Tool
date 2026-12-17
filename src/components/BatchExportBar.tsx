@@ -61,7 +61,7 @@ export function BatchExportBar() {
 
   async function exportAll() {
     if (!state.summary) return;
-    if (!state.source && !state.fileHandle) return;
+    if (!state.source && !state.fileHandle && !state.sourceFiles.length) return;
     cancelRef.current = false;
     setPhase('working');
     setProgress({ done: 0, total: selected.length });

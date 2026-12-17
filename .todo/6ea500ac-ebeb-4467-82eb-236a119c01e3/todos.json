@@ -1,0 +1,38 @@
+[
+  {
+    "content": "新增 multi-file.ts：文件夹多 pcap 按时间线归并拼接，字节回读按 sourceFileId 路由",
+    "id": "1",
+    "skills": [],
+    "status": "completed"
+  },
+  {
+    "content": "DropZone 增加文件夹入口（webkitdirectory + 拖入多文件识别）",
+    "id": "2",
+    "skills": [],
+    "status": "completed"
+  },
+  {
+    "content": "analysis-store 接入多文件会话（sourceFiles 状态 + 字节读取路由）",
+    "id": "4",
+    "skills": [],
+    "status": "completed"
+  },
+  {
+    "content": "新增 SourceFilesPanel 展示参与拼接的源文件时间线",
+    "id": "3",
+    "skills": [],
+    "status": "completed"
+  },
+  {
+    "content": "视觉白盒审计扩展：大文件流式索引 + 远程源加载 + 多文件拼接场景",
+    "id": "5",
+    "skills": [],
+    "status": "completed"
+  },
+  {
+    "content": "构建、跑审计与截图验收",
+    "id": "6",
+    "skills": [],
+    "status": "completed"
+  }
+]

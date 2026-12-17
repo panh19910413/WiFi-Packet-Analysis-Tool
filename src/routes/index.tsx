@@ -2,7 +2,8 @@
 import { useEffect, useState } from 'react';
 import { createFileRoute } from '@tanstack/react-router';
 import { Activity, GaugeCircle, GitBranch, GitCommitHorizontal, KeyRound, RadioTower, ShieldAlert, UploadCloud, Waves } from 'lucide-react';
-import { AnalysisProvider, useAnalysis, loadDemo, loadDemoScenario } from '@/lib/analysis-store';
+import { AnalysisProvider, useAnalysis, loadDemo, loadDemoScenario, loadGiantVirtual, loadFolder } from '@/lib/analysis-store';
+import { buildSamplePcap } from '@/lib/sample-data';
 import { DropZone } from '@/components/DropZone';
 import { FlowList } from '@/components/FlowList';
 import { AnomalyTable } from '@/components/AnomalyTable';
@@ -17,6 +18,7 @@ import { TimeSequenceView } from '@/components/TimeSequenceView';
 import { ApOverviewPanel } from '@/components/ApOverviewPanel';
 import { TargetGroupPanel } from '@/components/TargetGroupPanel';
 import { StreamPatternPanel } from '@/components/StreamPatternPanel';
+import { SourceFilesPanel } from '@/components/SourceFilesPanel';
 import { EventTimeline } from '@/components/EventTimeline';
 import { ResizablePane } from '@/components/ResizablePane';
 
@@ -46,6 +48,19 @@ function StatChip({ Icon, label, value, tone }: { Icon: typeof Activity; label: 
 
 type CenterView = 'anomaly' | 'events' | 'utilization' | 'decrypted' | 'sequence';
 
+/**
+ * 视觉审计用：合成 3 个时间上首尾相接的 pcap，模拟「用户传入文件夹」的多文件会话。
+ * 文件名带序号，验证按文件名自然序 + tsMs 归并后的时间线拼接效果。
+ */
+function buildAuditFolderFiles(): File[] {
+  const mk = (name: string, buf: ArrayBuffer) => new File([buf], name, { type: 'application/vnd.tcpdump.pcap' });
+  return [
+    mk('capture_01.pcap', buildSamplePcap()),
+    mk('capture_02.pcap', buildSamplePcap()),
+    mk('capture_03.pcap', buildSamplePcap()),
+  ];
+}
+
 function Workbench() {
   return (
     <AnalysisProvider>
@@ -64,9 +79,18 @@ function WorkbenchInner() {
   const dec = state.decryption;
 
   // 验收辅助：?autoDemo=1 时自动载入演示抓包；?sel=<异常ID> 自动选中该异常点（复现点击行→检查器渲染路径）
+  // ?giant=1 走虚拟大文件流式索引链路；?folder=1 走文件夹多 pcap 时间线拼接链路（均为视觉审计入口）
   useEffect(() => {
     const q = new URLSearchParams(window.location.search);
     const dm = q.get('demo');
+    if (q.get('giant') === '1') {
+      void loadGiantVirtual(dispatch, 1);
+      return;
+    }
+    if (q.get('folder') === '1') {
+      void loadFolder(buildAuditFolderFiles(), dispatch);
+      return;
+    }
     if (dm) loadDemoScenario(dm, dispatch, q.get('sel') ?? undefined); else if (autoDemo) loadDemo(dispatch, q.get('sel') ?? undefined);
   }, [dispatch]);
 
@@ -148,6 +172,10 @@ function WorkbenchInner() {
                 </div>
                 <div className="shrink-0 border-b border-border/60">
                   <TargetGroupPanel />
+                </div>
+                {/* 多文件会话才渲染：展示参与时间线拼接的源文件清单 */}
+                <div className="shrink-0 border-b border-border/60">
+                  <SourceFilesPanel />
                 </div>
                 <div className="shrink-0 border-b border-border/60">
                   <StreamPatternPanel />

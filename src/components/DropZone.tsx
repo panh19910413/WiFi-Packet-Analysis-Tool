@@ -1,10 +1,11 @@
 // ============ pcap 文件拖拽上传区（含解析动画/错误提示/演示数据/demo 场景库/大文件流式打开）============
 import { useRef, useState } from 'react';
-import { AlertTriangle, BookOpenCheck, Download, FileSearch, HardDriveDownload, DatabaseZap, UploadCloud, XCircle } from 'lucide-react';
-import { parseFile, loadDemo, downloadDemoPcap, loadDemoScenario, downloadDemoScenarioPcap, loadGiantVirtual, useAnalysis } from '@/lib/analysis-store';
+import { AlertTriangle, BookOpenCheck, Download, FileSearch, FolderOpen, HardDriveDownload, DatabaseZap, Server, UploadCloud, XCircle } from 'lucide-react';
+import { parseFile, loadDemo, downloadDemoPcap, loadDemoScenario, downloadDemoScenarioPcap, loadGiantVirtual, loadFolder, useAnalysis } from '@/lib/analysis-store';
 import { supportsStreaming, STREAM_THRESHOLD } from '@/lib/pcap-index';
 import { parseFileStreaming } from '@/lib/analysis-store';
 import { DemoLibraryPanel } from './DemoLibraryPanel';
+import { RemoteSourcePanel } from './RemoteSourcePanel';
 
 const ACCEPT_EXT = ['.pcap', '.pcapng', '.cap', '.dmp'];
 
@@ -19,13 +20,35 @@ function fmtBytes(n: number): string {
 export function DropZone() {
   const { state, dispatch } = useAnalysis();
   const inputRef = useRef<HTMLInputElement>(null);
+  const dirRef = useRef<HTMLInputElement>(null);
   const [dragOver, setDragOver] = useState(false);
   const [showLib, setShowLib] = useState(false);
+  // 远程源面板：?remote=1 时默认展开（视觉审计入口），也可由按钮切换
+  const [showRemote, setShowRemote] = useState(
+    () => typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('remote') === '1',
+  );
   // 流式扫描进度（bytesRead/totalBytes），非空即处于扫描中
   const [scan, setScan] = useState<{ name: string; bytesRead: number; totalBytes: number; frames: number } | null>(null);
+  // 文件夹拼接进度（已解析 done/total 个文件）
+  const [folder, setFolder] = useState<{ done: number; total: number; name: string; frames: number } | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
+  /** 文件夹入口：把目录下所有 pcap 按时间线拼接成一个会话 */
+  const handleFolder = (files: FileList | null) => {
+    if (!files?.length) return;
+    const ac = new AbortController();
+    abortRef.current = ac;
+    setFolder({ done: 0, total: files.length, name: '', frames: 0 });
+    void loadFolder(Array.from(files), dispatch, (p) => setFolder(p), ac.signal)
+      .finally(() => { abortRef.current = null; setFolder(null); });
+  };
+
   const handleFiles = (files: FileList | null) => {
+    // 拖入多个文件 = 文件夹拼接（浏览器拖拽目录时 dataTransfer.files 会展开为多个文件）
+    if (files && files.length > 1) {
+      handleFolder(files);
+      return;
+    }
     const file = files?.[0];
     if (!file) return;
     const ok = ACCEPT_EXT.some((e) => file.name.toLowerCase().endsWith(e));
@@ -69,6 +92,8 @@ export function DropZone() {
 
   const scanning = !!scan;
   const pct = scan && scan.totalBytes ? Math.min(100, Math.round((scan.bytesRead / scan.totalBytes) * 100)) : 0;
+  const folderPct = folder && folder.total ? Math.round((folder.done / folder.total) * 100) : 0;
+  const busy = state.parsing || scanning || !!folder;
 
   return (
     <div className="flex h-full min-h-0 flex-col items-center justify-center gap-6 bg-background px-6 py-10">
@@ -87,8 +112,8 @@ export function DropZone() {
         <div
           role="button"
           tabIndex={0}
-          onClick={() => !state.parsing && !scanning && inputRef.current?.click()}
-          onKeyDown={(e) => e.key === 'Enter' && !state.parsing && !scanning && inputRef.current?.click()}
+          onClick={() => !busy && inputRef.current?.click()}
+          onKeyDown={(e) => e.key === 'Enter' && !busy && inputRef.current?.click()}
           onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
           onDragLeave={() => setDragOver(false)}
           onDrop={(e) => { e.preventDefault(); setDragOver(false); handleFiles(e.dataTransfer.files); }}
@@ -97,7 +122,7 @@ export function DropZone() {
             dragOver
               ? 'border-primary bg-primary/10'
               : 'border-border bg-card/70 hover:border-primary/60 hover:bg-card',
-            state.parsing || scanning ? 'pointer-events-none' : '',
+            busy ? 'pointer-events-none' : '',
           ].join(' ')}
         >
           <input
@@ -107,8 +132,17 @@ export function DropZone() {
             className="hidden"
             onChange={(e) => handleFiles(e.target.files)}
           />
+          {/* 文件夹入口：webkitdirectory 让用户直接选目录，目录下所有 pcap 按时间线拼接 */}
+          <input
+            ref={dirRef}
+            type="file"
+            multiple
+            className="hidden"
+            onChange={(e) => handleFolder(e.target.files)}
+            {...({ webkitdirectory: '', directory: '' } as Record<string, string>)}
+          />
           <div className="grid size-14 place-items-center rounded-md bg-primary/15 ring-1 ring-primary/40 transition-transform duration-200 group-hover:-translate-y-0.5">
-            {state.parsing || scanning ? (
+            {busy ? (
               <FileSearch size={24} className="animate-pulse text-primary" />
             ) : (
               <UploadCloud size={24} className="text-primary" />
@@ -116,12 +150,33 @@ export function DropZone() {
           </div>
           <div>
             <p className="text-[15px] font-semibold text-foreground">
-              {scanning ? '正在流式扫描大文件…' : state.parsing ? '正在解析抓包文件…' : '拖入或点击选择 pcap / pcapng 文件'}
+              {folder ? '正在拼接文件夹内的抓包…' : scanning ? '正在流式扫描大文件…' : state.parsing ? '正在解析抓包文件…' : '拖入或点击选择 pcap / pcapng 文件'}
             </p>
             <p className="mt-1 text-[12px] text-muted-foreground">
               支持经典 pcap、pcapng 与 Radiotap 链路层 · 全部在浏览器本地解析，原始数据不出本机
             </p>
           </div>
+          {/* 文件夹拼接进度条 */}
+          {folder && (
+            <div className="w-full max-w-sm">
+              <div className="mb-1 flex items-center justify-between text-[11px] text-muted-foreground">
+                <span className="truncate pr-2">{folder.name || '读取目录…'}</span>
+                <span className="font-hex shrink-0">{folder.done} / {folder.total} 个文件 · {folder.frames.toLocaleString()} 帧</span>
+              </div>
+              <div className="h-1.5 overflow-hidden rounded-full bg-secondary">
+                <div className="h-full rounded-full bg-primary transition-[width] duration-200" style={{ width: `${folderPct}%` }} />
+              </div>
+              <div className="mt-2 flex justify-center">
+                <button
+                  type="button"
+                  onClick={(e) => { e.stopPropagation(); cancelScan(); }}
+                  className="inline-flex items-center gap-1 rounded border border-border/60 px-3 py-1 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                >
+                  <XCircle size={12} /> 取消拼接
+                </button>
+              </div>
+            </div>
+          )}
           {/* 流式扫描进度条 */}
           {scanning && scan && (
             <div className="w-full max-w-sm">
@@ -163,6 +218,15 @@ export function DropZone() {
         <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
           <button
             type="button"
+            disabled={busy}
+            onClick={() => dirRef.current?.click()}
+            className="inline-flex items-center gap-2 rounded border border-sky-500/50 bg-sky-500/10 px-4 py-2 text-[12.5px] font-medium text-sky-300 transition-colors duration-200 hover:bg-sky-500/20 disabled:opacity-50"
+          >
+            <FolderOpen size={14} />
+            选择文件夹（多 pcap 按时间线拼接）
+          </button>
+          <button
+            type="button"
             disabled={state.parsing || scanning}
             onClick={() => handleLoadGiant(30)}
             className="inline-flex items-center gap-2 rounded border border-violet-500/50 bg-violet-500/10 px-4 py-2 text-[12.5px] font-medium text-violet-300 transition-colors duration-200 hover:bg-violet-500/20 disabled:opacity-50"
@@ -178,6 +242,16 @@ export function DropZone() {
           >
             <HardDriveDownload size={14} className="text-primary" />
             载入演示抓包（办公室 5G 环境）
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowRemote((v) => !v)}
+            className={`inline-flex items-center gap-2 rounded border px-4 py-2 text-[12.5px] font-medium transition-colors duration-200 ${
+              showRemote ? 'border-primary/60 bg-primary/15 text-primary' : 'border-border bg-card text-muted-foreground hover:border-primary/50 hover:text-foreground'
+            }`}
+          >
+            <Server size={14} className="text-primary" />
+            远端抓包源（HTTP 直链）
           </button>
           <button
             type="button"
@@ -212,6 +286,13 @@ export function DropZone() {
               onPick={(id) => loadDemoScenario(id, dispatch)}
               onDownload={downloadDemoScenarioPcap}
             />
+          </div>
+        )}
+
+        {/* 远端抓包源面板：HTTP 直链拉取，走与本地大文件相同的流式索引链路 */}
+        {showRemote && (
+          <div className="mt-5 w-full">
+            <RemoteSourcePanel />
           </div>
         )}
       </div>

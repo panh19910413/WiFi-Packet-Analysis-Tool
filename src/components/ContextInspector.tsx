@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, Download, FileSearch, PackageOpen, TreeDeciduous, TriangleAlert } from 'lucide-react';
 import { toast } from 'sonner';
-import { useAnalysis, anomalyById, frameReader, frameReaderAsync, buildContextPcap } from '@/lib/analysis-store';
+import { useAnalysis, anomalyById, frameReader, frameReaderMulti, frameReaderAsync, buildContextPcap } from '@/lib/analysis-store';
 import { outputArtifact } from '@/lib/output-store';
 import { ensureDissect } from '@/lib/dissect';
 import { FRAME_STATUS_META, type FrameStatus, type PcapFrame, type DissectInfo } from '@/types/pcap';
@@ -50,13 +50,15 @@ export function ContextInspector() {
   const [treeOpen, setTreeOpen] = useState(false); // 协议树默认收起，点击标题栏再展开
   const [asyncDissect, setAsyncDissect] = useState<DissectInfo | null>(null);
   const streaming = !!state.fileHandle && !state.source;
+  const multi = state.sourceFiles.length > 0;
 
-  // 内存模式：同步懒解码（沿用缓存的 dissect 结果）
+  // 内存模式：同步懒解码（沿用缓存的 dissect 结果）；多文件会话按 sourceFileId 路由取字节
   const syncDissect = useMemo(() => {
     if (!centerFrame || streaming) return null;
-    const d = ensureDissect(centerFrame, frameReader(state.source));
+    const read = multi ? frameReaderMulti(state.sourceFiles) : frameReader(state.source);
+    const d = ensureDissect(centerFrame, read);
     return d;
-  }, [centerFrame, state.source, streaming, anomaly?.id]);
+  }, [centerFrame, state.source, state.sourceFiles, streaming, multi, anomaly?.id]);
 
   // 流式模式：帧字节按需读盘后懒解码；优先复用扫描阶段已缓存的 dissect
   useEffect(() => {
@@ -101,7 +103,7 @@ export function ContextInspector() {
   const meta = FRAME_STATUS_META[anomaly.type as FrameStatus] ?? FRAME_STATUS_META['retransmit'];
 
   const handleExport = () => {
-    if ((!state.source && !state.fileHandle) || !ctxFrames.length) return;
+    if ((!state.source && !state.fileHandle && !state.sourceFiles.length) || !ctxFrames.length) return;
     setExporting(true);
     void (async () => {
       try {

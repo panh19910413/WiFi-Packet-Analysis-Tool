@@ -18,6 +18,7 @@ import { makeGiantPcapHandle } from './giant-pcap-synth';
 import { detectTargetGroups, pinTargetGroup } from './target-group';
 import { detectStreamPatterns } from './stream-pattern';
 import { buildEvents } from './event-engine';
+import { loadPcapFolder, makeMultiFileReader, type SourceFile } from './multi-file';
 
 export interface AppState {
   summary: AnalysisSummary | null;
@@ -26,6 +27,8 @@ export interface AppState {
   source: ArrayBuffer | null;
   /** 流式模式下的文件句柄（source 为 null 时生效） */
   fileHandle: FsaFileHandle | null;
+  /** 多文件会话的源文件清单（单文件/流式会话为空数组） */
+  sourceFiles: SourceFile[];
   selectedFlowId: string | null;
   selectedAnomalyId: string | null;
   /** 检查器上下文帧表中被点选的帧序号（用于高亮定位） */
@@ -56,6 +59,7 @@ type Action =
   | { type: 'PARSE_START' }
   | { type: 'PARSE_DONE'; summary: AnalysisSummary; frames: PcapFrame[]; source: ArrayBuffer; fileHandle?: null }
   | { type: 'PARSE_DONE_STREAM'; summary: AnalysisSummary; frames: PcapFrame[]; fileHandle: FsaFileHandle }
+  | { type: 'PARSE_DONE_MULTI'; summary: AnalysisSummary; frames: PcapFrame[]; sourceFiles: SourceFile[] }
   | { type: 'PARSE_ERROR'; message: string }
   | { type: 'SELECT_FLOW'; id: string | null }
   | { type: 'SELECT_ANOMALY'; id: string | null }
@@ -75,18 +79,21 @@ function reducer(s: AppState, a: Action): AppState {
   switch (a.type) {
     case 'PARSE_START': return { ...s, parsing: true, parseError: null };
     case 'PARSE_DONE':
-    case 'PARSE_DONE_STREAM': {
+    case 'PARSE_DONE_STREAM':
+    case 'PARSE_DONE_MULTI': {
       const byIdx = new Map(a.frames.map((f) => [f.index, f]));
       clearTkCache();
       const ns: AppState = {
         ...s, parsing: false, summary: a.summary, frames: a.frames, byIdx,
         source: a.type === 'PARSE_DONE' ? a.source : null,
         fileHandle: a.type === 'PARSE_DONE_STREAM' ? a.fileHandle : null,
+        sourceFiles: a.type === 'PARSE_DONE_MULTI' ? a.sourceFiles : [],
         selectedFlowId: a.summary.flows[0]?.id ?? null, selectedAnomalyId: null, selectedFrameIndex: null,
         decryption: { ...emptyDec }, utilization: analyzeApUtilization(a.frames),
         targetGroups: [], activeGroupId: null, patterns: [], events: [],
       };
       if (a.type === 'PARSE_DONE_STREAM') return withDerivedStream(ns);
+      if (a.type === 'PARSE_DONE_MULTI') return withDerivedMulti(ns);
       return withDerived(ns);
     }
     case 'PARSE_ERROR': return { ...s, parsing: false, parseError: a.message };
@@ -218,9 +225,19 @@ function withDerivedStream(s: AppState): AppState {
   return withP0Derived(base);
 }
 
+/** 多文件会话派生：字节分散在各源文件里，握手提取走同步读取器（按 sourceFileId 路由） */
+function withDerivedMulti(s: AppState): AppState {
+  if (!s.summary || !s.sourceFiles.length) return s;
+  const reader = makeMultiFileReader(s.sourceFiles);
+  const hs = mergeHs(s.decryption.handshakes, extractHandshakes(s.frames, reader));
+  const encryptedTotal = s.frames.filter((f) => f.encrypted).length;
+  const base = runKeys({ ...s, decryption: { ...s.decryption, handshakes: hs, encryptedTotal } });
+  return withP0Derived(base);
+}
+
 /** 用每个 passphrase/pmk × 每个完整握手派生 PTK 校验 MIC；成功则缓存 TK 并批量解密 */
 function runKeys(s: AppState): AppState {
-  if ((!s.source && !s.fileHandle) || !s.frames.length) return s;
+  if ((!s.source && !s.fileHandle && !s.sourceFiles.length) || !s.frames.length) return s;
   // 流式模式：MIC 校验需读盘 → 异步完成后经 APPLY_KEYS_STREAM 回写
   if (s.fileHandle && !s.source) {
     const handle = s.fileHandle;
@@ -247,7 +264,7 @@ function runKeys(s: AppState): AppState {
       const ptk = derivePtk(pmk, macToBytes(hs.apMac), macToBytes(hs.staMac), hexToBytes(hs.anonce), hexToBytes(hs.snonce));
       const f = s.frames.find((x) => x.index === hs.msg2Frame);
       if (!f) continue;
-      const body = eapolBodyOf(s.source as ArrayBuffer, f);
+      const body = s.source ? eapolBodyOf(s.source, f) : eapolBodyOfMulti(s.sourceFiles, f);
       if (!body) continue;
       if (verifyEapolMic(ptk.subarray(0, 16), body)) {
         if (hs.msg1Frame) hs.pmkid = bytesToHex(computePmkid(pmk, macToBytes(hs.apMac), macToBytes(hs.staMac)));
@@ -325,6 +342,17 @@ async function eapolBodyOfAsync(readFrame: (f: PcapFrame) => Promise<Uint8Array 
 function eapolBodyOf(source: ArrayBuffer, f: PcapFrame): Uint8Array | null {
   const bytes = getFrameBytes(source, f);
   if (!bytes) return null;
+  return eapolBodyFromBytes(bytes, f);
+}
+
+/** 多文件会话：按 sourceFileId 路由到对应源文件取帧字节 */
+function eapolBodyOfMulti(files: SourceFile[], f: PcapFrame): Uint8Array | null {
+  const bytes = makeMultiFileReader(files)(f);
+  if (!bytes) return null;
+  return eapolBodyFromBytes(bytes, f);
+}
+
+function eapolBodyFromBytes(bytes: Uint8Array, f: PcapFrame): Uint8Array | null {
   const off = findEapolOff(bytes, f.linktype);
   if (off < 0) return null;
   // off = SNAP 起点（hdr+8）；EAPOL 头占 4B，key descriptor body 从 off+12 起、长度以 EAPOL bodyLength 为准，与合成侧口径一致
@@ -348,7 +376,7 @@ const Ctx = createContext<{ state: AppState; dispatch: (a: Action) => void } | n
 
 export function AnalysisProvider({ children }: { children: ReactNode }) {
   const [state, dispatch] = useReducer(reducer, {
-    summary: null, frames: [], byIdx: new Map(), source: null, fileHandle: null,
+    summary: null, frames: [], byIdx: new Map(), source: null, fileHandle: null, sourceFiles: [],
     selectedFlowId: null, selectedAnomalyId: null, selectedFrameIndex: null, parsing: false, parseError: null,
     decryption: emptyDec, utilization: [], targetGroups: [], activeGroupId: null, patterns: [], events: [],
   });
@@ -504,6 +532,26 @@ export async function loadGiantVirtual(
   await parseFileStreaming(makeGiantPcapHandle(totalSize), `virtual_${Math.round(sizeGiB)}gb.pcap`, totalSize, dispatch, onProgress, signal);
 }
 
+/** 载入文件夹：目录下多个 pcap 按时间线拼接成一个会话 */
+export async function loadFolder(
+  files: File[],
+  dispatch: (a: Action) => void,
+  onProgress?: (p: { done: number; total: number; name: string; frames: number }) => void,
+  signal?: AbortSignal,
+) {
+  dispatch({ type: 'PARSE_START' });
+  try {
+    const { summary, sources } = await loadPcapFolder(files, onProgress, signal);
+    dispatch({ type: 'PARSE_DONE_MULTI', summary, frames: summary.frames, sourceFiles: sources });
+  } catch (e) {
+    if (e instanceof DOMException && e.name === 'AbortError') {
+      dispatch({ type: 'PARSE_ERROR', message: '已取消拼接' });
+      return;
+    }
+    dispatch({ type: 'PARSE_ERROR', message: e instanceof Error ? e.message : String(e) });
+  }
+}
+
 /** 演示数据（selAnomalyId 用于验收复现「点击异常行→检查器渲染」路径） */
 export function loadDemo(dispatch: (a: Action) => void, selAnomalyId?: string) {
   dispatch({ type: 'PARSE_START' });
@@ -560,9 +608,32 @@ export function anomalyById(list: AnomalyPoint[], id: string | null) {
   return list.find((a) => a.id === id) ?? null;
 }
 
+/** 多文件会话的上下文导出：按源文件分组切片，再按时间线顺序拼成一个 pcap */
+function buildMultiContextPcap(files: SourceFile[], linktype: number, list: PcapFrame[]): Blob | null {
+  const byFile = new Map<string, PcapFrame[]>();
+  for (const f of list) {
+    const id = f.sourceFileId ?? '';
+    if (!byFile.has(id)) byFile.set(id, []);
+    byFile.get(id)!.push(f);
+  }
+  const blobs: Blob[] = [];
+  for (const [id, frames] of byFile) {
+    const src = files.find((x) => x.id === id);
+    if (!src) continue;
+    blobs.push(buildSubPcapFromSegments(src.bytes, linktype, frames));
+  }
+  if (!blobs.length) return null;
+  return new Blob(blobs, { type: 'application/vnd.tcpdump.pcap' });
+}
+
 /** 供 UI 懒解码协议树使用的帧原始字节读取器（source 缺失时返回 null） */
 export function frameReader(source: ArrayBuffer | null) {
   return (f: PcapFrame) => (source ? getFrameBytes(source, f) : null);
+}
+
+/** 多文件会话的帧读取器：按 sourceFileId 路由到对应源文件 */
+export function frameReaderMulti(files: SourceFile[]) {
+  return makeMultiFileReader(files);
 }
 
 /** 流式模式异步帧读取器（供 ContextInspector 等按需读盘解码）；非流式会话返回 null */
@@ -575,6 +646,8 @@ export async function buildContextPcap(state: AppState, list: PcapFrame[]): Prom
   if (!state.summary || !list.length) return null;
   const linktype = state.summary.linktype;
   if (state.source) return buildSubPcapFromSegments(state.source, linktype, list);
+  // 多文件会话：按 sourceFileId 分组，逐文件切片后合并成一个 pcap
+  if (state.sourceFiles.length) return buildMultiContextPcap(state.sourceFiles, linktype, list);
   if (!state.fileHandle) return null;
   const first = list[0];
   const last = list[list.length - 1];
