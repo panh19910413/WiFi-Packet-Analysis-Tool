@@ -158,24 +158,57 @@ export function decodeFrame(data: Uint8Array, origLen: number, index: number, ts
       const ext = !!((present & (1 << 31))); // Ext 位：present 链继续
       const align = (a: number) => { while (p % a) p++; };
       const rd8 = () => (p < data.length ? data[p++] : 0);
+      const rdi8 = () => { const v = rd8(); return v > 127 ? v - 256 : v; }; // 有符号 i8
       const rd16 = () => { align(2); const v = data[p] | (data[p + 1] << 8); p += 2; return v; };
       const rd32 = () => { align(4); const v = data[p] | (data[p + 1] << 8) | (data[p + 2] << 16) | (data[p + 3] << 24); p += 4; return v; };
       for (let bit = 0; bit < 32 && p < itLen; bit++) {
         if (!(present & (1 << bit))) continue;
         switch (bit) {
-          case 0: p += 4; break;                 // TSFT(u64)
+          case 0: p += 8; break;                 // TSFT(u64)
           case 1: f.flags = rd8(); if (f.flags & 0x04) f.fcsError = true; break; // Flags（bit2 = FCS bad）
           case 2: f.rateKbps = rd8() / 2; break; // Rate(500kbps 单位)
-          case 3: rd16(); break;                 // Channel
-          case 4: rd8(); break;                  // FHSS
-          case 5: f.signalDbmHint = rd8(); break;// dBMAntSignal(i8)
-          case 6: f.noiseDbm = rd8(); break;     // AntNoise(i8)
-          case 7: f.ssiQuality = rd16(); break;  // LockQuality
-          case 8: f.ssiLevel = rd16(); break;    // RSSI
-          case 9: f.fcsError = (rd8() & 0x40) !== 0; break; // TX/RX Flags(bit6=FCS bad)
-          case 11: f.channel = rd16(); break;    // Channel freq+flags
-          case 12: f.preamble = rd8(); break;    // Preamble
-          case 21: f.mcsKnown = true; f.mcsIndex = rd8(); break; // MCS
+          case 3: {                              // Channel：freq(u16) + flags(u16)，共 4 字节
+            align(2);
+            const freq = data[p] | (data[p + 1] << 8);
+            p += 4;
+            if (freq >= 5000) { f.channelFreqMHz = freq; f.channel = channelToFreq(freq); }
+            else if (freq >= 2400) { f.channelFreqMHz = freq; f.channel = channelToFreq(freq); }
+            else f.channel = freq;
+            break;
+          }
+          case 4: rd16(); break;                 // FHSS：hop set(u8) + hop pattern(u8)
+          case 5: f.signalDbmHint = rdi8(); break;// dBMAntSignal(i8)
+          case 6: f.noiseDbm = rdi8(); break;    // AntNoise(i8)
+          case 7: rd16(); break;                 // LockQuality(u16)
+          case 8: rd16(); break;                 // TX Attenuation(u16)
+          case 9: rd16(); break;                 // dB TX Attenuation(u16)
+          case 10: f.signalDbmHint = rdi8(); break; // dBm TX Power(i8)
+          case 11: {                             // Antenna(u8) + RX flags(u16)
+            rd8();                               // Antenna
+            align(2);
+            const rxFlags = data[p] | (data[p + 1] << 8);
+            p += 2;
+            if (rxFlags & 0x0040) f.fcsError = true; // RX flags bit6 = FCS bad
+            break;
+          }
+          case 12: rd16(); break;                // RX flags(u16)
+          case 13: rd16(); break;                // TX flags(u16)
+          case 14: rd8(); break;                 // RTS retries(u8)
+          case 15: rd8(); break;                 // Data retries(u8)
+          case 16: rd8(); break;                 // XChannel(u8)
+          case 17: rd8(); break;                 // MCS：known(u8)+flags(u8)+index(u8)
+          case 18: rd16(); break;                // A-MPDU status(u32)
+          case 19: rd32(); break;                // VHT：known(u16)+flags(u8)+bw(u8)+mcs_nss(4B)+coding(u8)+group_id(u8)+partial_aid(u16)
+          case 20: rd16(); break;                // Timestamp(u64)
+          case 21: rd8(); break;                 // HE
+          case 22: rd16(); break;                // HE-MU
+          case 23: rd16(); break;                // HE-MU-other
+          case 24: rd8(); break;                 // 0-length PSDU
+          case 25: rd8(); break;                 // L-SIG
+          case 26: rd16(); break;                // TLV
+          case 27: rd8(); break;                 // Radiotap namespace
+          case 28: rd16(); break;                // Vendor namespace
+          case 29: rd8(); break;                 // Ext
         }
       }
       void ext;
@@ -183,6 +216,15 @@ export function decodeFrame(data: Uint8Array, origLen: number, index: number, ts
       if (f.channelFreqMHz) f.band = freqToBand(f.channelFreqMHz);
       else if (f.channel) { const fq = freqOfChannel(f.channel, f); if (fq) { f.channelFreqMHz = fq; f.band = freqToBand(fq); } }
       if (itLen >= 8 && itLen <= data.length) { payload = data.subarray(itLen); lt = 0; }
+      // 排查日志：Radiotap 解析结果（前 3 帧打印，确认字段偏移与有符号解析生效）
+      if (index <= 3) {
+        console.log('[radiotap]', {
+          index, itLen, present: '0x' + (present >>> 0).toString(16),
+          channel: f.channel, freqMHz: f.channelFreqMHz, band: f.band,
+          signalDbm: f.signalDbmHint, noiseDbm: f.noiseDbm, rateKbps: f.rateKbps,
+          payloadOff: itLen, payloadLen: payload.length,
+        });
+      }
     }
   }
 
@@ -219,7 +261,9 @@ function parse80211(f: FrameExt, d: Uint8Array) {
   else if (!toDS && fromDS) { f.dir = 'dl'; f.staMac = f.addr1; f.apMac = f.addr3; }
   else if (toDS && fromDS) { f.dir = 'ds'; f.addr4 = MAC(d, 24); hdr = 30; f.staMac = f.addr4; f.apMac = f.addr3; }
   else { f.dir = 'unknown'; f.staMac = f.addr2; f.apMac = f.addr1; }
-  if (type === 2 && subtype >= 8 && hdr !== 30) hdr = 26; // QoS：+2B seqctl（4地址帧保持 30）
+  // QoS 数据帧（subtype bit3=1）在 24B 基础头后追加 2B QoS Control
+  // 4 地址帧（toDS&&fromDS）基础头已是 30B，QoS 后为 32B
+  if (type === 2 && (subtype & 0x8)) hdr += 2;
   if (f.fcsError) f.status.push('bad-fcs');
   if (type === 0 && (subtype === 12 || subtype === 13)) {
     f.status.push('deauth');
@@ -280,6 +324,7 @@ function parse80211(f: FrameExt, d: Uint8Array) {
         if (id === 0 && len > 0 && p + 2 + len <= elems.length) {
           f.ssid = new TextDecoder().decode(elems.subarray(p + 2, p + 2 + len));
         }
+        if (id === 0 && len === 0) f.hiddenSsid = true; // 隐藏 SSID：SSID IE 长度为 0
         if (id === 3 && len >= 1) f.channel = elems[p + 2]; // DS set
         if (id === 48 && len >= 4 && p + 2 + len <= elems.length) {
           // RSN IE：ver(2)+groupCipher(4)+pairwiseCount(2)... 简化取 cap 位于固定套件布局末尾
