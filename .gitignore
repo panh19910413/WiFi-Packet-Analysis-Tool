@@ -108,6 +108,10 @@ obj/
 /.codegraph.previous-*/
 .oneday/
 .meoo
+# 内部任务与代理状态文件（不入库）
+.todo/
+todos.json
+.meoo-template-version.json
 .stats
 .config
 .accesslog
