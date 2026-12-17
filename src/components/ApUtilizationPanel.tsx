@@ -1,6 +1,6 @@
 // ============ AP 信道资源利用率分析面板 ============
 import { useMemo, useState } from 'react';
-import { GaugeCircle, RadioTower, SignalHigh, TriangleAlert } from 'lucide-react';
+import { GaugeCircle, RadioTower, SignalHigh, TriangleAlert, ChevronDown, Scale } from 'lucide-react';
 import type { ApUtilization } from '@/types/pcap';
 import { useAnalysis } from '@/lib/analysis-store';
 import { GRADE_META } from '@/lib/ap-utilization';
@@ -37,7 +37,7 @@ function Sparkline({ data, color }: { data: Array<[number, number]>; color: stri
   );
 }
 
-function Meter({ label, value, unit, tone }: { label: string; value: number; unit: string; tone: string }) {
+function Meter({ label, value, unit, tone, onExpand, expanded }: { label: string; value: number; unit: string; tone: string; onExpand?: () => void; expanded?: boolean }) {
   const pct = Math.min(100, Math.max(0, value));
   return (
     <div>
@@ -51,12 +51,84 @@ function Meter({ label, value, unit, tone }: { label: string; value: number; uni
       <div className="mt-1 h-1 overflow-hidden rounded-full bg-secondary/70">
         <div className="h-full rounded-full transition-all duration-500" style={{ width: `${pct}%`, background: tone.includes('red') ? '#f87171' : tone.includes('amber') ? '#fbbf24' : tone.includes('emerald') ? '#34d399' : '#38bdf8' }} />
       </div>
+      {onExpand && (
+        <button
+          onClick={(e) => { e.stopPropagation(); onExpand(); }}
+          className="mt-1 inline-flex items-center gap-0.5 text-[9.5px] text-muted-foreground transition-colors hover:text-primary"
+          aria-expanded={expanded}
+        >
+          <ChevronDown size={10} className={`transition-transform duration-200 ${expanded ? 'rotate-180' : ''}`} />
+          {expanded ? '收起依据' : '查看依据'}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** 公平性指数结论依据：Jain 公式中间量 + 每 STA 帧数分布 */
+function FairnessBasis({ u }: { u: ApUtilization }) {
+  const basis = u.fairnessBasis ?? [];
+  const n = u.fairnessStaCount ?? 0;
+  const sum = u.fairnessFrameSum ?? 0;
+  const sqSum = u.fairnessFrameSqSum ?? 0;
+  const verdict =
+    u.fairnessIndex >= 0.75
+      ? { text: '各 STA 帧数分布均衡，空口机会分配公平', tone: 'text-emerald-400' }
+      : u.fairnessIndex >= 0.5
+        ? { text: '存在轻度倾斜，个别 STA 占用明显偏多', tone: 'text-amber-400' }
+        : { text: '分配严重不均，少数 STA 挤占大部分空口机会', tone: 'text-red-400' };
+  const maxFrames = Math.max(1, ...basis.map((b) => b.frames));
+
+  return (
+    <div className="mt-2 rounded-md border border-border/60 bg-secondary/30 p-2.5 text-[10.5px]">
+      <div className="mb-1.5 flex items-center gap-1.5 font-semibold text-foreground/90">
+        <Scale size={11} className="text-primary" />
+        公平性指数结论依据
+      </div>
+      <p className="mb-2 leading-relaxed text-muted-foreground">
+        采用 Jain's fairness index 衡量各 STA 的帧数分配均衡度：
+        <span className="mx-1 rounded bg-background/60 px-1 font-hex text-foreground">J = (Σxi)² / (n · Σxi²)</span>
+        取值 0~1，越接近 1 越公平。
+      </p>
+      <div className="mb-2 grid grid-cols-2 gap-x-3 gap-y-1 font-hex text-muted-foreground sm:grid-cols-4">
+        <span>n（STA 数）<b className="ml-1 text-foreground">{n}</b></span>
+        <span>Σxi<b className="ml-1 text-foreground">{sum}</b></span>
+        <span>Σxi²<b className="ml-1 text-foreground">{sqSum}</b></span>
+        <span>J<b className="ml-1 text-foreground">{u.fairnessIndex.toFixed(3)}</b></span>
+      </div>
+      <p className={`mb-2 leading-relaxed ${verdict.tone}`}>结论：{verdict.text}</p>
+      {basis.length ? (
+        <div className="space-y-1">
+          <div className="text-[10px] text-muted-foreground">
+            各 STA 帧数分布{basis.length < n ? `（仅列前 ${basis.length} 个，共 ${n} 个）` : ''}
+          </div>
+          {basis.map((b) => (
+            <div key={b.staMac} className="flex items-center gap-2">
+              <span className="w-[92px] shrink-0 font-hex text-[10px] text-foreground/80">{b.staMac}</span>
+              <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-background/70">
+                <div className="h-full rounded-full bg-primary/70" style={{ width: `${(b.frames / maxFrames) * 100}%` }} />
+              </div>
+              <span className="w-[74px] shrink-0 text-right font-hex text-[10px] text-muted-foreground">
+                {b.frames} 帧 · {b.sharePct}%
+              </span>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <p className="text-[10px] text-muted-foreground">该 AP 下未识别到关联 STA 的帧，公平性按单终端处理（J=1）。</p>
+      )}
     </div>
   );
 }
 
 function UtilCard({ u, active, onClick }: { u: ApUtilization; active: boolean; onClick: () => void }) {
   const meta = GRADE_META[u.grade];
+  // 公平性依据独立展开，与卡片整体的时间线展开互不影响
+  // ?fair=1 时默认展开首个 AP 的依据，便于截图验收展开态
+  const [showFairness, setShowFairness] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    return new URLSearchParams(window.location.search).get('fair') === '1';
+  });
   return (
     <button
       onClick={onClick}
@@ -79,8 +151,16 @@ function UtilCard({ u, active, onClick }: { u: ApUtilization; active: boolean; o
         <Meter label="信道占用 Airtime" value={u.airtimeUtilPct} unit="%" tone={u.airtimeUtilPct > 70 ? 'text-red-400' : u.airtimeUtilPct > 40 ? 'text-amber-400' : 'text-emerald-400'} />
         <Meter label="重传占比 Retry" value={u.retryPct} unit="%" tone={u.retryPct > 25 ? 'text-red-400' : u.retryPct > 12 ? 'text-amber-400' : 'text-sky-400'} />
         <Meter label="管理帧开销" value={u.mgmtOverheadPct} unit="%" tone="text-sky-400" />
-        <Meter label="公平性指数 Jain" value={u.fairnessIndex * 100} unit="" tone={u.fairnessIndex < 0.5 ? 'text-red-400' : u.fairnessIndex < 0.75 ? 'text-amber-400' : 'text-emerald-400'} />
+        <Meter
+          label="公平性指数 Jain"
+          value={u.fairnessIndex * 100}
+          unit=""
+          tone={u.fairnessIndex < 0.5 ? 'text-red-400' : u.fairnessIndex < 0.75 ? 'text-amber-400' : 'text-emerald-400'}
+          onExpand={() => setShowFairness((v) => !v)}
+          expanded={showFairness}
+        />
       </div>
+      {showFairness && <FairnessBasis u={u} />}
       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10.5px] text-muted-foreground">
         <span className="font-hex">信道 {u.channel ?? '?'}</span>
         {u.band && (

@@ -104,7 +104,19 @@ export function analyzeApUtilization(frames: PcapFrame[], apFilter?: Set<string>
     const util = Math.min(100, (a.airtime / (spanMs / 1000)) * 100);
     const retryPct = a.total ? (a.retry / a.total) * 100 : 0;
     const mgmtPct = a.total ? (a.mgmt / a.total) * 100 : 0;
-    const fairness = jainFairness([...a.stas.values()]);
+    const staCounts = [...a.stas.values()];
+    const fairness = jainFairness(staCounts);
+    // 公平性指数计算依据：保留 STA 帧数分布与 Jain 公式中间量，供 UI 展开查看结论来源
+    const frameSum = staCounts.reduce((x, y) => x + y, 0);
+    const frameSqSum = staCounts.reduce((x, y) => x + y * y, 0);
+    const fairnessBasis = [...a.stas.entries()]
+      .sort((x, y) => y[1] - x[1])
+      .slice(0, 12)
+      .map(([staMac, frames]) => ({
+        staMac,
+        frames,
+        sharePct: frameSum ? Math.round((frames / frameSum) * 1000) / 10 : 0,
+      }));
     const throughputKbps = (a.bytes * 8) / (spanMs / 1000) / 1000;
     // 主导信道
     let channel: number | undefined; let best = 0;
@@ -133,6 +145,10 @@ export function analyzeApUtilization(frames: PcapFrame[], apFilter?: Set<string>
       airtimeUtilPct: Math.round(util * 10) / 10,
       retryPct: Math.round(retryPct * 10) / 10,
       fairnessIndex: Math.round(fairness * 1000) / 1000,
+      fairnessBasis,
+      fairnessStaCount: staCounts.length,
+      fairnessFrameSum: frameSum,
+      fairnessFrameSqSum: frameSqSum,
       assocStas: a.stas.size,
       mgmtOverheadPct: Math.round(mgmtPct * 10) / 10,
       throughputKbps: Math.round(throughputKbps),
