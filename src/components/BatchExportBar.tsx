@@ -61,7 +61,7 @@ export function BatchExportBar() {
 
   async function exportAll() {
     if (!state.summary) return;
-    if (!state.source && !state.fileHandle) return;
+    if (!state.source && !state.fileHandle && !state.sourceFiles.length) return;
     cancelRef.current = false;
     setPhase('working');
     setProgress({ done: 0, total: selected.length });
@@ -112,10 +112,11 @@ export function BatchExportBar() {
 
   return (
     <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-border/70 bg-card/70 px-3 py-2">
-      <div className="grid size-7 place-items-center rounded bg-primary/12 ring-1 ring-primary/35">
+      <div className="grid size-7 shrink-0 place-items-center rounded bg-primary/12 ring-1 ring-primary/35">
         <Archive size={14} className="text-primary" />
       </div>
-      <div className="min-w-0 flex-1">
+      {/* 说明区：窄屏下独占一行（basis-full），避免与右侧按钮挤在同一行互相压盖 */}
+      <div className="min-w-0 flex-1 basis-full sm:basis-0">
         <p className="truncate text-[12px] font-semibold leading-tight">异常上下文批量备份</p>
         {phase === 'working' ? (
           <div className="mt-0.5 flex items-center gap-2">
@@ -135,7 +136,7 @@ export function BatchExportBar() {
         )}
       </div>
       {/* 按协议层分组过滤 */}
-      <div className="flex items-center gap-1">
+      <div className="flex shrink-0 items-center gap-1">
         {(Object.keys(GROUP_LABEL) as GroupKey[]).map((g) => (
           <button
             key={g}
@@ -146,7 +147,7 @@ export function BatchExportBar() {
                 return n.size ? n : prev;
               })
             }
-            className={`rounded px-1.5 py-0.5 text-[10.5px] transition-colors duration-150 ${
+            className={`whitespace-nowrap rounded px-1.5 py-0.5 text-[10.5px] transition-colors duration-150 ${
               groups.has(g) ? 'bg-primary/15 text-primary ring-1 ring-primary/40' : 'text-muted-foreground hover:bg-secondary'
             }`}
           >
@@ -155,7 +156,7 @@ export function BatchExportBar() {
         ))}
       </div>
       {phase === 'done' && (
-        <span className="flex items-center gap-1 text-[11px] font-medium text-emerald-400">
+        <span className="flex shrink-0 items-center gap-1 whitespace-nowrap text-[11px] font-medium text-emerald-400">
           <CheckCircle2 size={13} />
           {savedTo ? `已写入「${savedTo}」共 ${backupCount} 个窗口` : `已备份 ${backupCount} 个窗口`}
         </span>
@@ -164,14 +165,14 @@ export function BatchExportBar() {
         onClick={exportCsv}
         disabled={selected.length === 0}
         title="按当前协议层筛选导出异常点清单 CSV（Excel 可直接打开）"
-        className="flex items-center gap-1.5 rounded border border-border/60 px-3 py-1.5 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+        className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded border border-border/60 px-3 py-1.5 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
       >
         <FileSpreadsheet size={13} /> 诊断报告 CSV
       </button>
       {phase === 'working' ? (
         <button
           onClick={() => { cancelRef.current = true; }}
-          className="rounded border border-border/60 px-3 py-1.5 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+          className="shrink-0 whitespace-nowrap rounded border border-border/60 px-3 py-1.5 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
         >
           取消
         </button>
@@ -179,12 +180,12 @@ export function BatchExportBar() {
         <button
           onClick={exportAll}
           disabled={selected.length === 0}
-          className="flex items-center gap-1.5 rounded border border-primary/50 bg-primary/15 px-3 py-1.5 text-[12px] font-semibold text-primary transition-colors duration-200 hover:bg-primary/25 disabled:cursor-not-allowed disabled:opacity-40"
+          className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded border border-primary/50 bg-primary/15 px-3 py-1.5 text-[12px] font-semibold text-primary transition-colors duration-200 hover:bg-primary/25 disabled:cursor-not-allowed disabled:opacity-40"
         >
           <PackageOpen size={13} /> 导出全部 ZIP
         </button>
       )}
-      {phase === 'working' && <Loader2 size={13} className="animate-spin text-primary" />}
+      {phase === 'working' && <Loader2 size={13} className="shrink-0 animate-spin text-primary" />}
     </div>
   );
 }

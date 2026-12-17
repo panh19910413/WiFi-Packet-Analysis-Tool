@@ -60,6 +60,8 @@ export function KeyPanel() {
   // 点击面板外部或按 Esc 收起
   useEffect(() => {
     if (!open) return;
+    // 排查日志：确认面板展开时确实挂载在顶栏层叠上下文内（z-40），不被主体内容遮挡
+    console.info('[key-panel] 面板展开', { zIndex: getComputedStyle(rootRef.current?.parentElement ?? document.body).zIndex });
     const onDown = (e: MouseEvent) => {
       if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
     };

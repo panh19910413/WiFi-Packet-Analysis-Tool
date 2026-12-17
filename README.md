@@ -75,7 +75,7 @@ src/
 │   └── demo-scenarios/    13 个演示场景合成器
 ├── components/            业务组件（ui/ 为 shadcn 预置）
 └── routes/index.tsx       三视图工作台
-tests/                     77 项单元测试
+tests/                     77 项单元测试 + 视觉白盒审计
 docs/                      设计与工程文档
 ```
 

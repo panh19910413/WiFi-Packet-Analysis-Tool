@@ -2,7 +2,8 @@
 import { useEffect, useState } from 'react';
 import { createFileRoute } from '@tanstack/react-router';
 import { Activity, GaugeCircle, GitBranch, GitCommitHorizontal, KeyRound, RadioTower, ShieldAlert, UploadCloud, Waves } from 'lucide-react';
-import { AnalysisProvider, useAnalysis, loadDemo, loadDemoScenario } from '@/lib/analysis-store';
+import { AnalysisProvider, useAnalysis, loadDemo, loadDemoScenario, loadGiantVirtual, loadFolder } from '@/lib/analysis-store';
+import { buildSamplePcap } from '@/lib/sample-data';
 import { DropZone } from '@/components/DropZone';
 import { FlowList } from '@/components/FlowList';
 import { AnomalyTable } from '@/components/AnomalyTable';
@@ -14,8 +15,10 @@ import { ApUtilizationPanel } from '@/components/ApUtilizationPanel';
 import { DecryptedViewer } from '@/components/DecryptedViewer';
 import { ParseDiagnostics } from '@/components/ParseDiagnostics';
 import { TimeSequenceView } from '@/components/TimeSequenceView';
+import { ApOverviewPanel } from '@/components/ApOverviewPanel';
 import { TargetGroupPanel } from '@/components/TargetGroupPanel';
 import { StreamPatternPanel } from '@/components/StreamPatternPanel';
+import { SourceFilesPanel } from '@/components/SourceFilesPanel';
 import { EventTimeline } from '@/components/EventTimeline';
 import { ResizablePane } from '@/components/ResizablePane';
 
@@ -45,6 +48,19 @@ function StatChip({ Icon, label, value, tone }: { Icon: typeof Activity; label: 
 
 type CenterView = 'anomaly' | 'events' | 'utilization' | 'decrypted' | 'sequence';
 
+/**
+ * 视觉审计用：合成 3 个时间上首尾相接的 pcap，模拟「用户传入文件夹」的多文件会话。
+ * 文件名带序号，验证按文件名自然序 + tsMs 归并后的时间线拼接效果。
+ */
+function buildAuditFolderFiles(): File[] {
+  const mk = (name: string, buf: ArrayBuffer) => new File([buf], name, { type: 'application/vnd.tcpdump.pcap' });
+  return [
+    mk('capture_01.pcap', buildSamplePcap()),
+    mk('capture_02.pcap', buildSamplePcap()),
+    mk('capture_03.pcap', buildSamplePcap()),
+  ];
+}
+
 function Workbench() {
   return (
     <AnalysisProvider>
@@ -63,9 +79,18 @@ function WorkbenchInner() {
   const dec = state.decryption;
 
   // 验收辅助：?autoDemo=1 时自动载入演示抓包；?sel=<异常ID> 自动选中该异常点（复现点击行→检查器渲染路径）
+  // ?giant=1 走虚拟大文件流式索引链路；?folder=1 走文件夹多 pcap 时间线拼接链路（均为视觉审计入口）
   useEffect(() => {
     const q = new URLSearchParams(window.location.search);
     const dm = q.get('demo');
+    if (q.get('giant') === '1') {
+      void loadGiantVirtual(dispatch, 1);
+      return;
+    }
+    if (q.get('folder') === '1') {
+      void loadFolder(buildAuditFolderFiles(), dispatch);
+      return;
+    }
     if (dm) loadDemoScenario(dm, dispatch, q.get('sel') ?? undefined); else if (autoDemo) loadDemo(dispatch, q.get('sel') ?? undefined);
   }, [dispatch]);
 
@@ -83,7 +108,9 @@ function WorkbenchInner() {
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-background text-foreground">
       {/* 顶栏 */}
-      <header className="flex shrink-0 items-center gap-3 border-b border-border/70 bg-sidebar/80 px-4 py-2.5 backdrop-blur-md">
+      {/* 顶栏必须建立独立层叠上下文（relative + z-40）：否则 main 内后出现的 relative 元素
+          （如 DropZone 虚线框）会盖住顶栏下拉面板（WPA2 解密 / 结果输出目录） */}
+      <header className="relative z-40 flex shrink-0 items-center gap-3 border-b border-border/70 bg-sidebar/80 px-4 py-2.5 backdrop-blur-md">
         <div className="flex items-center gap-2.5">
           <div className="grid size-8 place-items-center rounded bg-primary/15 ring-1 ring-primary/40">
             <Waves size={16} className="text-primary" />
@@ -131,27 +158,39 @@ function WorkbenchInner() {
       <ParseDiagnostics />
 
       {/* 主体 */}
-      <main className="min-h-0 flex-1 overflow-hidden">
+      {/* 窄屏（<xl）允许纵向滚动，避免左栏四段被裁；xl 及以上锁定视口高度由各列内部滚动 */}
+      <main className="min-h-0 flex-1 overflow-y-auto xl:overflow-hidden">
         {!s ? (
           <DropZone />
         ) : (
-          <div className="grid h-full min-h-0 grid-cols-1 gap-px overflow-y-auto bg-border/40 xl:grid-cols-[auto_minmax(0,1fr)_420px] xl:overflow-hidden">
-            {/* 左列：目标组 + 周期流 + 流列表（宽度可拖拽调整，双击复位）；密钥配置已移至顶栏 */}
+          <div className="grid min-h-full grid-cols-1 gap-px bg-border/40 xl:h-full xl:min-h-0 xl:grid-cols-[auto_minmax(0,1fr)_420px] xl:overflow-hidden">
+            {/* 左列：AP 网络总览 → 目标组 → 周期流 → 流列表（宽度可拖拽调整，双击复位）；密钥配置已移至顶栏 */}
             <ResizablePane storageKey="packetscope-left-col" initial={300} min={220} max={560} className="flex-col bg-background xl:overflow-hidden">
-              <section className="flex min-h-0 flex-1 flex-col">
+              {/* 窄屏（<xl）下整列按内容自然高度展开并随外层滚动，避免固定 max-height 把流列表挤出可视区；
+                  xl 及以上左列锁定视口高度，流列表吃掉剩余空间 */}
+              <section className="flex min-h-0 flex-col xl:flex-1">
+                <div className="shrink-0 border-b border-border/60">
+                  <ApOverviewPanel />
+                </div>
                 <div className="shrink-0 border-b border-border/60">
                   <TargetGroupPanel />
+                </div>
+                {/* 多文件会话才渲染：展示参与时间线拼接的源文件清单 */}
+                <div className="shrink-0 border-b border-border/60">
+                  <SourceFilesPanel />
                 </div>
                 <div className="shrink-0 border-b border-border/60">
                   <StreamPatternPanel />
                 </div>
-                <div className="min-h-0 flex-1">
+                <div className="min-h-[320px] xl:min-h-0 xl:flex-1">
                   <FlowList />
                 </div>
               </section>
             </ResizablePane>
-            {/* 中列：异常表 / 事件时间线 / 资源利用率 / 解密明文 / 时序图 五视图 */}
-            <section className="flex min-h-0 flex-col bg-background xl:overflow-hidden">
+            {/* 中列：异常表 / 事件时间线 / 资源利用率 / 解密明文 / 时序图 五视图
+                xl 及以上必须给确定高度（h-full）：否则 flex 子项按内容收缩，
+                异常表滚动容器会被压到几十像素高、行溢出到批量导出条上 */}
+            <section className="flex min-h-0 min-w-0 flex-col bg-background xl:h-full xl:overflow-hidden">
               <div className="flex shrink-0 items-center gap-1 border-b border-border/60 bg-card/40 px-3 py-1.5">
                 {([
                     ['anomaly', '异常事件', ShieldAlert],

@@ -1,4 +1,5 @@
 // ============ P0-2/3 周期流与 Δt 指标面板：模式 A/B 识别 + 双口径套包分级 ============
+// 多 STA 场景：按 activeGroupId（目标 AP）过滤周期流，只展示当前 AP 下的节奏异常。
 import { useMemo, useState } from 'react';
 import { Activity, ArrowLeftRight, Radio, Waves } from 'lucide-react';
 import { useAnalysis } from '@/lib/analysis-store';
@@ -13,20 +14,45 @@ const CONF_TONE: Record<string, string> = {
 export function StreamPatternPanel() {
   const { state } = useAnalysis();
   const [selId, setSelId] = useState<string | null>(null);
-  const patterns = state.patterns;
+
+  // 当前选中的目标 AP（activeGroupId 形如 tg_<bssid 去冒号>）
+  const activeAp = useMemo(() => {
+    const id = state.activeGroupId;
+    if (!id) return null;
+    const g = state.targetGroups.find((x) => x.id === id);
+    if (g) return g.bssid;
+    // 兜底：从 id 反解 BSSID
+    const hex = id.replace(/^tg_/, '');
+    if (hex.length !== 12) return null;
+    return hex.match(/.{2}/g)!.join(':').toUpperCase();
+  }, [state.activeGroupId, state.targetGroups]);
+
+  // 该 AP 下的流 id 集合，用于过滤周期流
+  const apFlowIds = useMemo(() => {
+    if (!activeAp) return null;
+    return new Set((state.summary?.flows ?? []).filter((f) => f.apMac === activeAp).map((f) => f.id));
+  }, [activeAp, state.summary]);
+
+  const patterns = useMemo(() => {
+    if (!apFlowIds) return state.patterns;
+    return state.patterns.filter((p) => apFlowIds.has(p.flowId));
+  }, [state.patterns, apFlowIds]);
 
   // 选中流的 Δt 指标（按 flowId 取帧，剔除 retry/重复帧后计算）
   const metrics = useMemo(() => {
     const p = patterns.find((x) => x.id === selId) ?? patterns[0];
     if (!p) return null;
     const frames = state.frames.filter((f) => `${f.staMac}>${f.apMac}` === p.flowId);
-    return { pattern: p, m: computeDeltaMetrics(frames, p.periodMs), grade: gradeDelta(computeDeltaMetrics(frames, p.periodMs)) };
+    const m = computeDeltaMetrics(frames, p.periodMs);
+    return { pattern: p, m, grade: gradeDelta(m) };
   }, [selId, patterns, state.frames]);
 
   if (!patterns.length) {
     return (
       <div className="px-3 py-2 text-[11px] text-muted-foreground">
-        未识别到周期流（需同一端点/方向至少 8 帧且节奏稳定）
+        {activeAp
+          ? `该 AP 下未识别到周期流（需同一端点/方向至少 8 帧且节奏稳定）`
+          : '未识别到周期流（需同一端点/方向至少 8 帧且节奏稳定）'}
       </div>
     );
   }
@@ -37,9 +63,14 @@ export function StreamPatternPanel() {
         <span className="flex items-center gap-1.5 text-[11px] font-semibold text-foreground">
           <Waves size={12} className="text-primary" /> 周期流识别
         </span>
-        <span className="text-[10px] text-muted-foreground">{patterns.length} 条</span>
+        <span className="font-hex text-[10px] text-muted-foreground">
+          {patterns.length} 条{activeAp ? ' · 当前 AP' : ''}
+        </span>
       </div>
-      <div className="max-h-[180px] overflow-y-auto px-2">
+      {/* 周期流列表：max-h 限制高度并内部滚动。
+          必须同时给 min-h-0 + overflow-y-auto：父级是 flex 列，默认 min-height:auto 会让
+          容器被内容撑开、行溢出到面板外压住中列批量导出条（曾出现该压盖）。 */}
+      <div className="thin-scroll max-h-[180px] min-h-0 shrink-0 overflow-y-auto overflow-x-hidden px-2">
         {patterns.slice(0, 30).map((p) => (
           <button
             key={p.id}

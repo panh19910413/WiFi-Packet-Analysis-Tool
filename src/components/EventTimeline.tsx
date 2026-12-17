@@ -91,22 +91,22 @@ export function EventTimeline() {
         </div>
       )}
 
-      {/* 事件列表 */}
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      {/* 事件列表：窄屏下表格列宽合计会超出容器，外层允许横向滚动，避免单元格被压成竖排 */}
+      <div className="thin-scroll min-h-0 flex-1 overflow-y-auto max-xl:overflow-x-auto">
         {!events.length ? (
           <div className="px-3 py-6 text-center text-[11px] text-muted-foreground">
             当前会话未产生事件（异常点为空）
           </div>
         ) : (
-          <table className="w-full border-collapse text-[11px]">
+          <table className="w-full border-collapse text-[11px] max-xl:min-w-[600px]">
             <thead className="sticky top-0 z-10 bg-card/95 backdrop-blur">
               <tr className="border-b border-border/60 text-left text-[10px] text-muted-foreground">
-                <th className="px-2 py-1.5 font-medium">开始时刻</th>
-                <th className="px-2 py-1.5 font-medium">类型</th>
-                <th className="px-2 py-1.5 font-medium">状态</th>
-                <th className="px-2 py-1.5 text-right font-medium">持续</th>
-                <th className="px-2 py-1.5 text-right font-medium">峰值</th>
-                <th className="px-2 py-1.5 text-right font-medium">点数</th>
+                <th className="whitespace-nowrap px-2 py-1.5 font-medium">开始时刻</th>
+                <th className="whitespace-nowrap px-2 py-1.5 font-medium">类型</th>
+                <th className="whitespace-nowrap px-2 py-1.5 font-medium">状态</th>
+                <th className="whitespace-nowrap px-2 py-1.5 text-right font-medium">持续</th>
+                <th className="whitespace-nowrap px-2 py-1.5 text-right font-medium">峰值</th>
+                <th className="whitespace-nowrap px-2 py-1.5 text-right font-medium">点数</th>
                 <th className="px-2 py-1.5 font-medium">结论</th>
               </tr>
             </thead>
@@ -122,14 +122,14 @@ export function EventTimeline() {
                     {fmtTime(e.startMs)}
                   </td>
                   <td className={`whitespace-nowrap px-2 py-1 font-hex text-[10px] ${SEV_TONE[e.severity]}`}>{e.type}</td>
-                  <td className="px-2 py-1">
-                    <span className={`rounded px-1 py-px text-[9px] ring-1 ${STATE_TONE[e.state]}`}>{STATE_LABEL[e.state]}</span>
+                  <td className="whitespace-nowrap px-2 py-1">
+                    <span className={`inline-block whitespace-nowrap rounded px-1 py-px text-[9px] ring-1 ${STATE_TONE[e.state]}`}>{STATE_LABEL[e.state]}</span>
                   </td>
                   <td className="whitespace-nowrap px-2 py-1 text-right font-hex text-[10px] text-foreground">{e.durationMs}ms</td>
                   <td className="whitespace-nowrap px-2 py-1 text-right font-hex text-[10px] text-foreground">
                     {Math.round(e.peakMs)}ms
                   </td>
-                  <td className="px-2 py-1 text-right font-hex text-[10px] text-muted-foreground">{e.anomalyIds.length}</td>
+                  <td className="whitespace-nowrap px-2 py-1 text-right font-hex text-[10px] text-muted-foreground">{e.anomalyIds.length}</td>
                   <td className="px-2 py-1 text-[10px] text-muted-foreground">{e.summary}</td>
                 </tr>
               ))}
