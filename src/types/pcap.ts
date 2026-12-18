@@ -112,6 +112,8 @@ export type FrameStatus =
   | 'unknown-mgmt'      // 未知管理帧子类型
   | 'eapol-retry'       // EAPOL 握手重传（认证不稳定）
   | 'gtk-rekey-fail'    // GTK 组播密钥更新异常
+  | 'co-channel-contention' // 邻区同信道/重叠信道抢占空口
+  | 'medium-saturated'  // 介质饱和（本 AP + 可见邻区合计）
   // ===== TCP 传输层 =====
   | 'out-of-order'      // 乱序
   | 'fast-retransmit'   // 快重传（3+ dup-ack 后重传）
@@ -148,6 +150,8 @@ export const FRAME_STATUS_META: Record<FrameStatus, { label: string; color: stri
   'unknown-mgmt': { label: '未知管理帧', color: '#94a3b8', bg: 'rgba(148,163,184,.14)' },
   'eapol-retry': { label: '握手重传',   color: '#facc15', bg: 'rgba(250,204,21,.14)' },
   'gtk-rekey-fail': { label: 'GTK更新异常', color: '#f472b6', bg: 'rgba(244,114,182,.16)' },
+  'co-channel-contention': { label: '邻区抢占', color: '#fb923c', bg: 'rgba(251,146,60,.16)' },
+  'medium-saturated': { label: '介质饱和', color: '#ef4444', bg: 'rgba(239,68,68,.18)' },
   'out-of-order': { label: '乱序',      color: '#fbbf24', bg: 'rgba(251,191,36,.14)' },
   'fast-retransmit': { label: '快重传', color: '#f87171', bg: 'rgba(248,113,113,.16)' },
   'window-update-stall': { label: '窗口停滞', color: '#fb923c', bg: 'rgba(251,146,60,.14)' },
@@ -163,7 +167,7 @@ export const FRAME_STATUS_META: Record<FrameStatus, { label: string; color: stri
 
 /** 状态标签分组（供 UI 过滤） */
 export const STATUS_GROUPS: Record<'radio' | 'mgmt' | 'transport' | 'app', FrameStatus[]> = {
-  radio: ['weak-signal', 'retry-bit', 'bad-fcs', 'truncated'],
+  radio: ['weak-signal', 'retry-bit', 'bad-fcs', 'truncated', 'co-channel-contention', 'medium-saturated'],
   mgmt: ['deauth', 'sae-reject', 'assoc-fail', 'eapol-retry', 'gtk-rekey-fail', 'ps-poll-timeout', 'unknown-mgmt'],
   transport: ['retransmit', 'dup-ack', 'fast-retransmit', 'out-of-order', 'zero-window', 'window-update-stall', 'rst', 'fin-wait', 'keepalive', 'frag', 'slow-resp', 'timeout', 'no-response', 'icmp-unreachable'],
   app: ['tls-alert', 'tls-handshake-fail', 'http-error', 'dns-error', 'dhcp-nak', 'radius-reject', 'amsdu-anomaly'],

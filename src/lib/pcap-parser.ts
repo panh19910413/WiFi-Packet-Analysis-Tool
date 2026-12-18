@@ -1,6 +1,7 @@
 // ============ 纯前端 pcap / pcapng 解析引擎 ============
 import type { PcapFrame, StaApFlow, AnalysisSummary } from '@/types/pcap';
 import { detectAnomalies } from './diagnostics';
+import { channelCenterMhz, freqToBand } from './channel-overlap';
 
 const MAC = (b: Uint8Array, o: number) =>
   Array.from(b.slice(o, o + 6), (x) => x.toString(16).padStart(2, '0')).join(':').toUpperCase();
@@ -31,23 +32,12 @@ export function getFrameBytes(source: ArrayBuffer, f: PcapFrame): Uint8Array | n
 
 const ip4 = (b: Uint8Array, o: number) => `${b[o]}.${b[o + 1]}.${b[o + 2]}.${b[o + 3]}`;
 
-/** 中心频点(MHz) → 工作频段 */
-export function freqToBand(mhz: number): '2.4G' | '5G' | '6G' | undefined {
-  if (mhz >= 2400 && mhz <= 2500) return '2.4G';
-  if (mhz >= 4910 && mhz <= 5885) return '5G';
-  if (mhz >= 5950 && mhz <= 7125) return '6G'; // WiFi 6E/7 6GHz
-  return undefined;
-}
+/** 中心频点(MHz) → 工作频段：实现集中在 channel-overlap，解析/利用率/诊断共用同一套划分 */
+export { freqToBand };
 
-/** 信道号 → 中心频点(MHz) */
+/** 信道号 → 中心频点(MHz)；换算实现集中在 channel-overlap（纯函数模块，与诊断/利用率共用） */
 export function freqOfChannel(ch: number, f?: PcapFrame): number | undefined {
-  if (f?.channelFreqMHz) return f.channelFreqMHz;
-  if (ch === 14) return 2484;
-  if (ch >= 1 && ch <= 13) return 2407 + ch * 5;
-  if (ch >= 34 && ch <= 64) return 5000 + ch * 5;
-  if (ch >= 100 && ch <= 233) return 5000 + ch * 5;
-  if (ch >= 1 && ch <= 233) return 5950 + (ch - 1) * 5; // 6GHz UNII-5..8
-  return undefined;
+  return f?.channelFreqMHz ?? channelCenterMhz(ch);
 }
 
 /** 频点(MHz) → 802.11 信道号 */

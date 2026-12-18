@@ -2,6 +2,7 @@
 import type { PcapFrame, StaApFlow, AnomalyPoint, FrameStatus } from '@/types/pcap';
 import { ensureDissect } from './dissect';
 import { getFrameBytes } from './pcap-parser';
+import { annotateContention } from './contention-anomaly';
 
 type Ext = PcapFrame & { staMac?: string; apMac?: string; ssid?: string };
 
@@ -262,6 +263,7 @@ const SEV: Record<FrameStatus, 'critical' | 'warning' | 'info'> = {
   'out-of-order': 'warning', 'window-update-stall': 'warning', 'http-error': 'warning',
   'dns-error': 'warning', 'tls-handshake-fail': 'warning', 'icmp-unreachable': 'warning',
   'eapol-retry': 'warning', 'gtk-rekey-fail': 'warning', 'no-response': 'warning', 'fin-wait': 'warning',
+  'co-channel-contention': 'warning', 'medium-saturated': 'critical',
   'truncated': 'info', 'bad-fcs': 'info', 'unknown-mgmt': 'info', 'ps-poll-timeout': 'info',
   'keepalive': 'info', 'amsdu-anomaly': 'info',
 };
@@ -299,6 +301,8 @@ const CONCLUSION: Record<FrameStatus, { title: string; why: string }> = {
   'tls-handshake-fail': { title: 'TLS 握手失败', why: 'ClientHello 后无 ServerHello 或版本协商被降级，常见于证书链断裂、SNI 缺失或中间盒拦截。' },
   'radius-reject': { title: 'RADIUS Access-Reject', why: '802.1X 认证被 Radius 服务器拒绝，账号/证书/CN 校验不通过，企业网准入失败的直接证据。' },
   'icmp-unreachable': { title: 'ICMP 不可达', why: 'Destination/Port Unreachable 反馈，目标端口未监听或路由不可达，常用于诊断 UDP 服务缺席。' },
+  'co-channel-contention': { title: '邻区抢占介质', why: '同信道或部分重叠的其他 BSS 在本 AP 统计窗口内拿走了可观空口时间；音频/UDP 实时流会直接表现为抖动、丢包与排队延迟，而不是带宽不够。处置方向是换信道、收窄信道带宽或调整 AP 布点，不要一味加大业务侧缓冲。' },
+  'medium-saturated': { title: '介质饱和', why: '本 AP 与可见邻区的空口占用合计已接近打满：新增或重发的帧只能排队等待，重传与延迟同时上升。此时任何应用层调优都无效，必须先腾出介质时间（降码率、缩短 Beacon、改用 5G/6G、切割 BSS）。' },
 };
 
 /** 主检测：返回按时间排序的异常点列表；source 提供时先懒解码协议树（窗口/DNS/HTTP 等标注依赖 dissect） */
@@ -360,6 +364,8 @@ function detectCore(frames: Ext[], flows: StaApFlow[], byIdx: Map<number, Ext>):
   annotateAmsdu(frames);
   annotateSignal(frames);
   annotateApp(frames);
+  // 邻区抢占 / 介质饱和：AP 级聚合结论，锚定到该 AP 最费空口的那一帧
+  const contention = annotateContention(frames);
   const out: AnomalyPoint[] = [];
   const flowOf = new Map<string, string>();
   for (const fl of flows) for (const i of fl.frames) flowOf.set(String(i), fl.id);
@@ -382,10 +388,16 @@ function detectCore(frames: Ext[], flows: StaApFlow[], byIdx: Map<number, Ext>):
       const ctxStart = Math.max(1, f.index - 10);
       const ctxEnd = Math.min(frames.length, f.index + 10);
       const related = collectRelated(byIdx, f, ctxStart, ctxEnd);
+      // 邻区/介质两类结论是 AP 级聚合，带量化数字，优先于通用证据（通用证据只有单帧层面信息）
+      const hit = contention.get(f.index);
+      const quantified =
+        st === 'co-channel-contention' ? hit?.preempt
+        : st === 'medium-saturated' ? hit?.saturated
+        : undefined;
       out.push({
         id: `A${out.length + 1}`, flowId: fid, frameIndex: f.index, type: st,
         severity: SEV[st], title: meta.title, conclusion: meta.why,
-        evidence: buildEvidence(f, related), contextStart: ctxStart, contextEnd: ctxEnd, tsMs: f.tsMs,
+        evidence: quantified ?? buildEvidence(f, related), contextStart: ctxStart, contextEnd: ctxEnd, tsMs: f.tsMs,
       });
       if (out.length > ANOMALY_CAP) return out; // 上限保护（大 PCAP 全量备份可调高，见 AGENTS.md）
     }

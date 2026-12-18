@@ -76,6 +76,24 @@ type Action =
   | { type: 'PIN_GROUP'; bssid: string }
   | { type: 'MERGE_EVENTS'; events: StreamEvent[] };
 
+/**
+ * 解析完成后默认选中哪条流：优先异常最多的那条。
+ * 直接取 flows[0] 会让演示场景/真实抓包默认停在「异常 0 条」的流上，
+ * 顶栏明明写着有异常、中间却显示「未发现异常点」。
+ */
+function pickDefaultFlow(flows: { id: string }[], anomalies: { flowId: string }[]): string | null {
+  if (!flows.length) return null;
+  const cnt = new Map<string, number>();
+  for (const x of anomalies) cnt.set(x.flowId, (cnt.get(x.flowId) ?? 0) + 1);
+  let best = flows[0].id;
+  let bestN = cnt.get(best) ?? 0;
+  for (const f of flows) {
+    const n = cnt.get(f.id) ?? 0;
+    if (n > bestN) { bestN = n; best = f.id; }
+  }
+  return best;
+}
+
 function reducer(s: AppState, a: Action): AppState {
   switch (a.type) {
     case 'PARSE_START': return { ...s, parsing: true, parseError: null };
@@ -89,7 +107,7 @@ function reducer(s: AppState, a: Action): AppState {
         source: a.type === 'PARSE_DONE' ? a.source : null,
         fileHandle: a.type === 'PARSE_DONE_STREAM' ? a.fileHandle : null,
         sourceFiles: a.type === 'PARSE_DONE_MULTI' ? a.sourceFiles : [],
-        selectedFlowId: a.summary.flows[0]?.id ?? null, selectedAnomalyId: null, selectedFrameIndex: null,
+        selectedFlowId: pickDefaultFlow(a.summary.flows, a.summary.anomalies), selectedAnomalyId: null, selectedFrameIndex: null,
         decryption: { ...emptyDec }, utilization: analyzeApUtilization(a.frames),
         targetGroups: [], activeGroupId: null, patterns: [], events: [],
       };

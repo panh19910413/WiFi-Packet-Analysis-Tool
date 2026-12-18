@@ -4,10 +4,10 @@
 - 除模板默认依赖（React/Vite/Tailwind/shadcn）外，无 WiFi/网络分析相关第三方库。pcap 解析、Radiotap 解码、802.11 帧解析、协议 dissect、WPA2 密码学（PBKDF2-SHA1/PRF-X/HMAC-MD5/CCMP）、ZIP 打包全部为 `src/lib/` 手写实现。
 
 ## Architecture
-- `src/types/pcap.ts` — 共享契约：FrameStatus（31 类异常）、STATUS_GROUPS（radio/mgmt/transport/app 四层分组）、DissectInfo、PcapFrame 等。新增异常类型必须同时补 FRAME_STATUS_META 与 STATUS_GROUPS。
+- `src/types/pcap.ts` — 共享契约：FrameStatus（34 类异常）、STATUS_GROUPS（radio/mgmt/transport/app 四层分组）、DissectInfo、PcapFrame 等。新增异常类型必须同时补 FRAME_STATUS_META 与 STATUS_GROUPS（漏一处会 TS2741 或让异常在批量导出里无分组）。
 - `src/lib/pcap-parser.ts` — pcap/pcapng 二进制解析 + Radiotap 逐 bit 字段解析 + 802.11 帧头/管理帧 body 解析；导出 `getFrameBytes(source, f)` 按帧偏移回读原始字节、`channelToFreq(mhz)` 频点↔信道换算。
 - `src/lib/dissect.ts` — Wireshark 风格协议树解码器：`dissectFrame()` / `ensureDissect(f, readBytes)`（懒解码并缓存到 `f.dissect`）。覆盖 LLC/SNAP、IPv4/IPv6/ARP/EAPOL、TCP/UDP/ICMP、DNS/DHCP/TLS(SNI)/HTTP/RADIUS/MQTT。
-- `src/lib/diagnostics.ts` — 异常检测引擎（annotateTcp/NoResponse/Eapol/Amsdu/Signal 等），SEV/CONCLUSION 表须覆盖全部 FrameStatus；detectAnomalies 输出上限 600。
+- `src/lib/diagnostics.ts` — 异常检测引擎（annotateTcp/NoResponse/Eapol/Amsdu/Signal 等），SEV/CONCLUSION 表须覆盖全部 FrameStatus；detectAnomalies 输出上限 5000。AP 级结论（邻区抢占/介质饱和）由 `src/lib/contention-anomaly.ts` 折算成挂在「该 AP 单帧最费空口」那一帧上的标签，走同一条 AnomalyPoint 管线，异常表/批量导出/CSV 自动包含；空口时长原语集中在 `src/lib/airtime.ts`（利用率与诊断共用一套口径），频段/频点换算在 `channel-overlap.ts`——诊断侧不得 import pcap-parser，否则形成 pcap-parser→diagnostics→ap-utilization→pcap-parser 模块环。
 - `src/lib/analysis-store.tsx` — Context+useReducer 全局会话状态；解密管线：extractHandshakes → derivePmk/Ptk → verifyEapolMic → cacheTemporalKey → ccmpDecryptFrames。UI 懒解码用 `frameReader(state.source)`。
 - `src/lib/key-store.ts` — WPA2 密钥持久化：localStorage（packetscope-keys / packetscope-keys-masked），KeyPanel 挂载时恢复并 dispatch ADD_KEY、dec.keys 变化时同步保存；支持掩码显示切换与一键清除。
 - `src/lib/output-store.ts` — 结果输出统一出口 outputArtifact(blob,name,kind)：优先经 backup-store 写「结果输出目录」，失败回退 downloadBlob；全部分析产物导出点（BatchExportBar ZIP/CSV、ContextInspector 单点 pcap、demo pcap）必须走此出口，禁止散调 downloadBlob。
