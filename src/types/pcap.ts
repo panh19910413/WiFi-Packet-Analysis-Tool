@@ -355,7 +355,25 @@ export interface StreamEvent {
   mergedFrom?: string[];
   /** 升级来源事件 id（state=escalated 时） */
   escalatedFrom?: string;
-  /** 结论摘要 */
+  // ===== 归属（由 event-attribution 在异常点标注后补齐，排障要能直接读出「谁的故障」） =====
+  apMac?: string;
+  staMac?: string;
+  ssid?: string;
+  /** 该 BSS 的 SSID IE 为空/全 NUL：隐藏网络，UI 显示「隐藏 SSID」而不是「未知 SSID」 */
+  hiddenSsid?: boolean;
+  channel?: number;
+  band?: '2.4G' | '5G' | '6G';
+  /** 归因：受谁影响/为什么发生；取不到证据时为 undefined，UI 统一显示「未发现」 */
+  attribution?: string;
+  /** 受影响范围 */
+  impact?: string;
+  /** 逐条可核对证据 */
+  evidence?: string[];
+  /** 峰值单位（ms / dBm / 帧/秒 / 点/秒 / % / 个） */
+  peakUnit?: string;
+  /** 峰值指标名（最大到达间隔 / 最低 RSSI / 重传速率 …），禁止再用持续时间冒充峰值 */
+  peakLabel?: string;
+  /** 结论摘要（含归属与归因的一句话） */
   summary: string;
 }
 

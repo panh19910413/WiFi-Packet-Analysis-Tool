@@ -120,6 +120,13 @@ function buildMultiSummary(
     flowMap.get(key)!.push(f.index);
   }
 
+  // 多文件会话同样要按 BSSID 回填 SSID：Beacon/Probe Response 的 staMac 被置空、
+  // 不属于任何 STA 流，只从流内帧取 ssid 会让所有流显示「ssid 缺失」，与单文件/流式口径不一致。
+  const bssidSsid = new Map<string, string>();
+  for (const f of frames) {
+    if (f.ssid && f.apMac && !bssidSsid.has(f.apMac)) bssidSsid.set(f.apMac, f.ssid);
+  }
+
   const flows: StaApFlow[] = [];
   for (const [key, idxs] of flowMap) {
     if (idxs.length < 3) continue;
@@ -143,13 +150,17 @@ function buildMultiSummary(
     let dominant: string | undefined; let best = 0;
     for (const [sc, n] of svcCount) if (n > best) { best = n; dominant = sc; }
     flows.push({
-      id: key, staMac, apMac, ssid, frames: idxs,
+      id: key, staMac, apMac, ssid: ssid ?? bssidSsid.get(apMac), frames: idxs,
       upFrames: up, downFrames: down, bytesUp: bUp, bytesDown: bDown,
       firstTs: first.tsMs, lastTs: last.tsMs, durationMs: last.tsMs - first.tsMs,
       retransmits: retrans, anomalyCount: anom, healthScore: health,
       dominantService: dominant,
       signalAvgDbm: sigN ? Math.round(sigSum / sigN) : undefined,
     });
+  }
+  if (import.meta.env.DEV) {
+    const withSsid = flows.filter((f) => f.ssid).length;
+    console.log(`[multi-file] 流 ${flows.length} 条，按 BSSID 回填 SSID 后 ${withSsid} 条有 SSID（Beacon 索引 ${bssidSsid.size} 个 BSS）`);
   }
   flows.sort((a, b) => b.frames.length - a.frames.length);
 

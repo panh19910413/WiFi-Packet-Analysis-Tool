@@ -18,6 +18,7 @@ import { makeGiantPcapHandle } from './giant-pcap-synth';
 import { detectTargetGroups, pinTargetGroup } from './target-group';
 import { detectStreamPatterns } from './stream-pattern';
 import { buildEvents } from './event-engine';
+import { attributeEvents } from './event-attribution';
 import { loadPcapFolder, makeMultiFileReader, type SourceFile } from './multi-file';
 
 export interface AppState {
@@ -129,8 +130,9 @@ function reducer(s: AppState, a: Action): AppState {
       const counts = new Map<string, number>();
       for (const ap of a.anomalies) counts.set(ap.flowId, (counts.get(ap.flowId) ?? 0) + 1);
       const flows = s.summary.flows.map((fl) => ({ ...fl, anomalyCount: counts.get(fl.id) ?? 0 }));
-      // 异常点变化后事件状态机需重算
-      return { ...s, summary: { ...s.summary, anomalies: a.anomalies, flows }, events: buildEvents(a.anomalies) };
+      // 异常点变化后事件状态机需重算（归属/归因依赖最新的流与利用率）
+      const next: AppState = { ...s, summary: { ...s.summary, anomalies: a.anomalies, flows } };
+      return { ...next, events: withEvents(next, a.anomalies) };
     }
     case 'MERGE_HANDSHAKES': {
       const merged = mergeHs(s.decryption.handshakes, a.extra);
@@ -221,8 +223,32 @@ function withP0Derived(s: AppState): AppState {
   if (!s.summary) return s;
   const targetGroups = detectTargetGroups(s.frames, s.decryption.handshakes);
   const patterns = detectStreamPatterns(s.frames);
-  const events = buildEvents(s.summary.anomalies);
+  const events = withEvents(s, s.summary.anomalies);
   return { ...s, targetGroups, patterns, events };
+}
+
+/**
+ * 事件构建 + 归属/归因补齐。
+ * 异常点标注完成后必须走这里：直接用 buildEvents 只得到类型与计数，
+ * 事件表读不出「哪个 AP / 哪个 STA / 受谁影响」，也无法给出可核对证据。
+ */
+function withEvents(s: AppState, anomalies: AnomalyPoint[]): StreamEvent[] {
+  const events = buildEvents(anomalies);
+  if (!events.length) return events;
+  const out = attributeEvents(events, {
+    flows: s.summary?.flows ?? [],
+    anomalies,
+    frames: s.frames,
+    byIdx: s.byIdx,
+    utilization: s.utilization,
+  });
+  if (import.meta.env.DEV) {
+    const owned = out.filter((e) => e.apMac && e.staMac).length;
+    const withCause = out.filter((e) => e.attribution).length;
+    const peakKinds = new Set(out.map((e) => e.peakUnit));
+    console.log(`[analysis-store] 事件归属：${out.length} 个事件，AP+STA 齐全 ${owned}，有归因证据 ${withCause}，峰值口径 ${[...peakKinds].join('/')}`);
+  }
+  return out;
 }
 
 /** 流式模式派生：握手提取需读盘 → 异步完成后经 MERGE_HANDSHAKES 回写并触发 runKeys */

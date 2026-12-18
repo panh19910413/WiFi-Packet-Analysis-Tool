@@ -1,37 +1,23 @@
-// ============ P0-4/5/6/7 事件时间线视图：事件生命周期 + 整案归档 + verify 门禁 ============
-import { useState } from 'react';
-import { Archive, CheckCircle2, CircleAlert, Clock, GitBranch, Loader2, ShieldCheck } from 'lucide-react';
+// ============ 事件时间线视图：顶部总览 + 过滤 + 事件卡（可下钻异常点与上下文）============
+// 实测问题：原来是一张「类型 / 状态 / 持续 / 峰值 / 点数」的表，排障时看不出是谁的故障、
+// 受谁影响、证据在哪。现在按 AP/STA 分组呈现为事件卡，并提供 AP、严重度、协议层三级过滤。
+import { useMemo, useState } from 'react';
+import { Archive, CheckCircle2, CircleAlert, GitBranch, Loader2, ShieldCheck } from 'lucide-react';
 import { useAnalysis } from '@/lib/analysis-store';
 import { exportArchive, archiveSummaryText, type ArchiveResult } from '@/lib/archive-export';
-import type { StreamEvent } from '@/types/pcap';
+import { EventCard } from '@/components/EventCard';
+import type { StatusLayer, StreamEvent } from '@/types/pcap';
+import { STATUS_LAYER_META } from '@/types/pcap';
 
-const STATE_LABEL: Record<StreamEvent['state'], string> = {
-  open: '进行中',
-  closed: '已结束',
-  merged: '已合并',
-  escalated: '已升级',
-  orphan: '孤立',
-};
+type SevFilter = 'all' | StreamEvent['severity'];
+type LayerFilter = 'all' | StatusLayer;
 
-const STATE_TONE: Record<StreamEvent['state'], string> = {
-  open: 'text-sky-400 bg-sky-400/10 ring-sky-400/40',
-  closed: 'text-muted-foreground bg-secondary/60 ring-border',
-  merged: 'text-violet-400 bg-violet-400/10 ring-violet-400/40',
-  escalated: 'text-red-400 bg-red-400/10 ring-red-400/40',
-  orphan: 'text-amber-400 bg-amber-400/10 ring-amber-400/40',
-};
-
-const SEV_TONE: Record<StreamEvent['severity'], string> = {
-  critical: 'text-red-400',
-  warning: 'text-amber-400',
-  info: 'text-sky-400',
-};
-
-function fmtTime(ms: number) {
-  const d = new Date(ms);
-  const p = (n: number, w = 2) => String(n).padStart(w, '0');
-  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${p(d.getMilliseconds(), 3)}`;
-}
+const SEV_BTN: Array<{ k: SevFilter; label: string; tone: string }> = [
+  { k: 'all', label: '全部', tone: 'text-foreground' },
+  { k: 'critical', label: '严重', tone: 'text-red-400' },
+  { k: 'warning', label: '警告', tone: 'text-amber-400' },
+  { k: 'info', label: '提示', tone: 'text-sky-400' },
+];
 
 export function EventTimeline() {
   const { state, dispatch } = useAnalysis();
@@ -39,7 +25,40 @@ export function EventTimeline() {
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const [result, setResult] = useState<ArchiveResult | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [sev, setSev] = useState<SevFilter>('all');
+  const [layer, setLayer] = useState<LayerFilter>('all');
+  const [ap, setAp] = useState<string>('all');
   const events = state.events;
+
+  /** 左栏目标组锁定的 AP：事件列表跟随收敛，与其他视图口径一致 */
+  const groupBssid = state.activeGroupId?.startsWith('tg_')
+    ? state.activeGroupId.slice(3).replace(/(..)(?=.)/g, '$1:')
+    : null;
+
+  const aps = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const e of events) if (e.apMac) m.set(e.apMac, e.ssid ?? '未知 SSID');
+    return [...m.entries()];
+  }, [events]);
+
+  const list = useMemo(
+    () => events.filter((e) => {
+      if (groupBssid && e.apMac !== groupBssid) return false;
+      if (ap !== 'all' && e.apMac !== ap) return false;
+      if (sev !== 'all' && e.severity !== sev) return false;
+      if (layer !== 'all' && e.attribution === undefined && layer === 'radio') return false;
+      return true;
+    }),
+    [events, groupBssid, ap, sev, layer],
+  );
+
+  const stats = useMemo(() => {
+    const critical = events.filter((e) => e.severity === 'critical').length;
+    const apN = new Set(events.map((e) => e.apMac).filter(Boolean)).size;
+    const staN = new Set(events.map((e) => e.staMac).filter(Boolean)).size;
+    const withCause = events.filter((e) => e.attribution).length;
+    return { critical, apN, staN, withCause, coverage: events.length ? Math.round((withCause / events.length) * 100) : 0 };
+  }, [events]);
 
   const runArchive = async () => {
     setBusy(true);
@@ -59,12 +78,14 @@ export function EventTimeline() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {/* 工具条：整案归档 + verify 门禁 */}
+      {/* 工具条：整案归档 */}
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border/60 bg-card/30 px-3 py-1.5">
         <span className="flex items-center gap-1.5 text-[11px] font-semibold text-foreground">
           <GitBranch size={12} className="text-primary" /> 事件时间线
         </span>
-        <span className="text-[10px] text-muted-foreground">{events.length} 个事件</span>
+        <span className="text-[10px] text-muted-foreground">
+          {events.length} 个事件{list.length !== events.length ? ` · 当前筛出 ${list.length}` : ''}
+        </span>
         <button
           onClick={runArchive}
           disabled={busy || !events.length}
@@ -74,6 +95,64 @@ export function EventTimeline() {
           {busy ? (progress ? `归档中 ${progress.done}/${progress.total}` : '归档中…') : '整案归档'}
         </button>
       </div>
+
+      {/* 顶部总览：事件量、严重度、涉及范围、归因覆盖率 */}
+      {events.length > 0 && (
+        <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b border-border/60 bg-card/20 px-3 py-1.5 text-[10.5px]">
+          <span className="text-muted-foreground">涉及 <span className="font-hex font-semibold text-foreground">{stats.apN}</span> 个 AP · <span className="font-hex font-semibold text-foreground">{stats.staN}</span> 个 STA</span>
+          <span className="text-muted-foreground">严重 <span className="font-hex font-semibold text-red-400">{stats.critical}</span></span>
+          <span className="text-muted-foreground">
+            归因覆盖 <span className={`font-hex font-semibold ${stats.coverage >= 60 ? 'text-emerald-400' : 'text-amber-400'}`}>{stats.coverage}%</span>
+            <span className="ml-1 text-[9.5px]">（{stats.withCause}/{events.length} 有证据）</span>
+          </span>
+          {groupBssid && <span className="font-hex text-primary">已跟随目标组 {groupBssid}</span>}
+        </div>
+      )}
+
+      {/* 过滤：严重度 / 协议层 / AP */}
+      {events.length > 0 && (
+        <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border/60 bg-card/10 px-3 py-1.5">
+          <div className="flex items-center gap-1">
+            {SEV_BTN.map((s) => (
+              <button
+                key={s.k}
+                onClick={() => setSev(s.k)}
+                aria-pressed={sev === s.k}
+                aria-label={`按严重度筛选：${s.label}`}
+                className={`rounded px-1.5 py-0.5 text-[10px] transition-colors ${sev === s.k ? 'bg-secondary ring-1 ring-border' : 'hover:bg-secondary/60'} ${s.tone}`}
+              >
+                {s.label}
+              </button>
+            ))}
+          </div>
+          <div className="flex items-center gap-1">
+            {(['all', 'radio', 'mgmt', 'transport', 'app'] as const).map((k) => (
+              <button
+                key={k}
+                onClick={() => setLayer(k)}
+                aria-pressed={layer === k}
+                aria-label={`按协议层筛选：${k === 'all' ? '全部' : STATUS_LAYER_META[k].label}`}
+                className={`rounded px-1.5 py-0.5 text-[10px] transition-colors ${layer === k ? 'bg-secondary text-foreground ring-1 ring-border' : 'text-muted-foreground hover:bg-secondary/60'}`}
+              >
+                {k === 'all' ? '全层' : `${STATUS_LAYER_META[k].glyph} ${STATUS_LAYER_META[k].label}`}
+              </button>
+            ))}
+          </div>
+          {aps.length > 1 && !groupBssid && (
+            <select
+              value={ap}
+              onChange={(ev) => setAp(ev.target.value)}
+              aria-label="按 AP 筛选事件"
+              className="ml-auto rounded border border-border/60 bg-background px-1.5 py-0.5 text-[10px] text-foreground"
+            >
+              <option value="all">全部 AP（{aps.length}）</option>
+              {aps.map(([mac, ssid]) => (
+                <option key={mac} value={mac}>{ssid} · {mac}</option>
+              ))}
+            </select>
+          )}
+        </div>
+      )}
 
       {result && (
         <div className="shrink-0 border-b border-border/60 bg-emerald-500/5 px-3 py-1.5">
@@ -91,50 +170,24 @@ export function EventTimeline() {
         </div>
       )}
 
-      {/* 事件列表：窄屏下表格列宽合计会超出容器，外层允许横向滚动，避免单元格被压成竖排 */}
-      <div className="thin-scroll min-h-0 flex-1 overflow-y-auto max-xl:overflow-x-auto">
+      {/* 事件卡列表 */}
+      <div className="thin-scroll min-h-0 flex-1 space-y-1.5 overflow-y-auto px-2.5 py-2">
         {!events.length ? (
           <div className="px-3 py-6 text-center text-[11px] text-muted-foreground">
             当前会话未产生事件（异常点为空）
           </div>
+        ) : !list.length ? (
+          <div className="px-3 py-6 text-center text-[11px] text-muted-foreground">
+            当前过滤条件下没有事件，试试切回「全部」
+          </div>
         ) : (
-          <table className="w-full border-collapse text-[11px] max-xl:min-w-[600px]">
-            <thead className="sticky top-0 z-10 bg-card/95 backdrop-blur">
-              <tr className="border-b border-border/60 text-left text-[10px] text-muted-foreground">
-                <th className="whitespace-nowrap px-2 py-1.5 font-medium">开始时刻</th>
-                <th className="whitespace-nowrap px-2 py-1.5 font-medium">类型</th>
-                <th className="whitespace-nowrap px-2 py-1.5 font-medium">状态</th>
-                <th className="whitespace-nowrap px-2 py-1.5 text-right font-medium">持续</th>
-                <th className="whitespace-nowrap px-2 py-1.5 text-right font-medium">峰值</th>
-                <th className="whitespace-nowrap px-2 py-1.5 text-right font-medium">点数</th>
-                <th className="px-2 py-1.5 font-medium">结论</th>
-              </tr>
-            </thead>
-            <tbody>
-              {events.map((e) => (
-                <tr
-                  key={e.id}
-                  onClick={() => e.anomalyIds[0] && dispatch({ type: 'SELECT_ANOMALY', id: e.anomalyIds[0] })}
-                  className="cursor-pointer border-b border-border/40 transition-colors hover:bg-secondary/50"
-                >
-                  <td className="whitespace-nowrap px-2 py-1 font-hex text-[10px] text-muted-foreground">
-                    <Clock size={9} className="mr-1 inline" />
-                    {fmtTime(e.startMs)}
-                  </td>
-                  <td className={`whitespace-nowrap px-2 py-1 font-hex text-[10px] ${SEV_TONE[e.severity]}`}>{e.type}</td>
-                  <td className="whitespace-nowrap px-2 py-1">
-                    <span className={`inline-block whitespace-nowrap rounded px-1 py-px text-[9px] ring-1 ${STATE_TONE[e.state]}`}>{STATE_LABEL[e.state]}</span>
-                  </td>
-                  <td className="whitespace-nowrap px-2 py-1 text-right font-hex text-[10px] text-foreground">{e.durationMs}ms</td>
-                  <td className="whitespace-nowrap px-2 py-1 text-right font-hex text-[10px] text-foreground">
-                    {Math.round(e.peakMs)}ms
-                  </td>
-                  <td className="whitespace-nowrap px-2 py-1 text-right font-hex text-[10px] text-muted-foreground">{e.anomalyIds.length}</td>
-                  <td className="px-2 py-1 text-[10px] text-muted-foreground">{e.summary}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          list.map((e) => (
+            <EventCard
+              key={e.id}
+              e={e}
+              onGoto={() => e.anomalyIds[0] && dispatch({ type: 'SELECT_ANOMALY', id: e.anomalyIds[0] })}
+            />
+          ))
         )}
       </div>
 

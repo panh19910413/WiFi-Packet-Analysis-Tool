@@ -54,6 +54,7 @@ export function buildEvents(anomalies: AnomalyPoint[]): StreamEvent[] {
 
   // 跨类型合并：同 flow 内时间高度重叠且类型相同严重度的相邻事件合并
   const merged = mergeOverlapping(events);
+  if (import.meta.env.DEV) console.log(`[event-engine] 异常点 ${anomalies.length} 个 → 分组合并后事件 ${merged.length} 个（峰值按窗口内最密 1 秒）`);
   return merged.sort((a, b) => a.startMs - b.startMs);
 }
 
@@ -66,9 +67,19 @@ function makeEvent(key: string, points: AnomalyPoint[]): StreamEvent {
   const frameStart = Math.min(...points.map((p) => p.contextStart));
   const frameEnd = Math.max(...points.map((p) => p.contextEnd));
 
-  // 峰值：取事件内最晚的异常点时刻作为峰值时刻（异常密度最高处）
-  const peakAtMs = endMs;
-  const peakMs = durationMs;
+  // 峰值：原实现把「持续时间」当峰值（峰值列永远等于持续列，等于没有信息）。
+  // 这里按窗口内最密的 1 秒给出真实峰值密度，具体类型（RSSI/抖动/重传速率…）
+  // 由 event-attribution 在拿到帧与利用率后覆盖成该类型对应的峰值指标。
+  const buckets = new Map<number, number>();
+  for (const p of points) {
+    const sec = Math.floor(p.tsMs / 1000);
+    buckets.set(sec, (buckets.get(sec) ?? 0) + 1);
+  }
+  let peakAtMs = endMs;
+  let peakMs = 0;
+  for (const [sec, n] of buckets) {
+    if (n > peakMs) { peakMs = n; peakAtMs = sec * 1000; }
+  }
 
   // 状态判定
   let state: StreamEvent['state'] = 'closed';
@@ -94,6 +105,8 @@ function makeEvent(key: string, points: AnomalyPoint[]): StreamEvent {
     frameStart,
     frameEnd,
     peakMs,
+    peakUnit: '点/秒',
+    peakLabel: '峰值密度',
     peakAtMs,
     summary,
   };
