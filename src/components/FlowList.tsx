@@ -3,6 +3,7 @@
 import { useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, CheckCircle2, Search, Wifi, X } from 'lucide-react';
 import { useAnalysis } from '@/lib/analysis-store';
+import { onClickUnlessSelecting } from '@/lib/text-selection';
 import { VirtualList } from './VirtualList';
 import type { StaApFlow } from '@/types/pcap';
 
@@ -51,7 +52,7 @@ function FlowCard({ flow, active, onClick }: { flow: StaApFlow; active: boolean;
   const downRate = flow.bytesDown / durSec;
   return (
     <button
-      onClick={onClick}
+      onClick={onClickUnlessSelecting(onClick)}
       className={[
         'group w-full overflow-hidden rounded border px-3 py-2.5 text-left transition-all duration-200 select-text',
         active
@@ -211,6 +212,7 @@ export function FlowList() {
             items={shown}
             itemHeight={FLOW_CARD_HEIGHT}
             overscan={4}
+            resetKey={`${state.activeGroupId ?? ''}|${q}`}
             renderItem={(f) => (
               <div style={{ height: FLOW_CARD_HEIGHT }} className="pb-2">
                 <FlowCard

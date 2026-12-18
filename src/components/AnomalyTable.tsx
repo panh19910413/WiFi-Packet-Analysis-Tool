@@ -5,6 +5,7 @@ import { useAnalysis } from '@/lib/analysis-store';
 import { FRAME_STATUS_META, type AnomalyPoint } from '@/types/pcap';
 import { VirtualList } from '@/components/VirtualList';
 import { compileFilter } from '@/lib/anomaly-filter';
+import { onClickUnlessSelecting } from '@/lib/text-selection';
 
 const SEV_META = {
   critical: { label: '严重', bar: 'bg-red-500', text: 'text-red-400' },
@@ -173,7 +174,11 @@ export function AnomalyTable() {
   }, [list, state.selectedAnomalyId, dispatch]);
 
   // 选中项滚出可视区时滚动定位
+  // 焦点在输入框时不滚：用 ↑↓ 逐条浏览异常点时，scrollIntoView 会让整个滚动容器带着输入框下移，
+  // 输入框被顶出可视区、过滤表达式看不到自己在改什么
   useEffect(() => {
+    const t = document.activeElement as HTMLElement | null;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
     const el = listRef.current?.querySelector('[data-selected="true"]');
     if (el) el.scrollIntoView({ block: 'nearest' });
   }, [state.selectedAnomalyId]);
@@ -296,6 +301,7 @@ export function AnomalyTable() {
       <VirtualList
         items={list}
         itemHeight={57}
+        resetKey={`${state.activeGroupId ?? ''}|${state.selectedFlowId ?? ''}|${sev}|${filterSrc}`}
         className="thin-scroll min-h-0 flex-1 overflow-y-auto overflow-x-hidden max-xl:overflow-x-auto"
         empty={
           <div className="flex h-full min-h-40 flex-col items-center justify-center gap-2 text-muted-foreground">
@@ -326,7 +332,7 @@ function AnomalyRow({ a, macs, selected, onSelect, colsClass, minWClass }: { a: 
   return (
     <button
       data-selected={selected ? 'true' : undefined}
-      onClick={() => onSelect(a.id)}
+      onClick={onClickUnlessSelecting(() => onSelect(a.id))}
       className={`group grid h-[56px] w-full items-center gap-2 border-b border-border/25 px-3 text-left transition-colors duration-150 ${minWClass} ${colsClass} ${
         selected ? 'bg-primary/12 ring-1 ring-inset ring-primary/40' : 'hover:bg-secondary/60'
       }`}

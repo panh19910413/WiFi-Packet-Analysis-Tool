@@ -5,6 +5,7 @@ import { useAnalysis } from '@/lib/analysis-store';
 import { groupSummary } from '@/lib/target-group';
 import { checkUpgradeReadiness } from '@/lib/upgrade';
 import { CollapsibleSection } from './CollapsibleSection';
+import { onClickUnlessSelecting } from '@/lib/text-selection';
 
 export function TargetGroupPanel() {
   const { state, dispatch } = useAnalysis();
@@ -61,7 +62,7 @@ export function TargetGroupPanel() {
                   {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
                 </button>
                 <button
-                  onClick={() => dispatch({ type: 'SELECT_GROUP', id: active ? null : g.id })}
+                  onClick={onClickUnlessSelecting(() => dispatch({ type: 'SELECT_GROUP', id: active ? null : g.id }))}
                   className="min-w-0 flex-1 text-left"
                 >
                   <div className="flex items-center gap-1.5">
