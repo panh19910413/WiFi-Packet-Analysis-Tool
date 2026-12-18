@@ -1,0 +1,108 @@
+# WebSearch 完整正文
+# query: wireshark sample capture RTP audio over 802.11 WiFi pcap download wpa-Induction SIP VoIP wifi capture
+# index: 4
+
+# Hjälpcentral
+
+## Capturing local VoIP data stream / Capture a TCP trace
+
+## Have we asked you to send a capture or call trace?
+
+Sometimes, we need a bit more detail to help pinpoint a problem. In those cases, we may ask you to send us a trace or capture of the phone call data at your side.
+
+This helps us see what’s happening between your devices and our servers.
+
+### Where to learn more
+
+You can find a helpful guide from the creators of Wireshark here:
+Wireshark VoIP Calls Guide
+
+For a more detailed explanation, try this article:
+Linux Journal – Network Capture
+
+### Quick steps to capture SIP traffic using Wireshark
+
+To check what’s really happening, it’s useful to see the SIP messages being exchanged. SIP (Session Initiation Protocol) is used to set up, manage, and end VoIP calls.
+
+You might want to:
+
+See if SIP traffic is reaching our servers
+
+Check if a firewall is blocking your connection
+
+View the details of your SIP messages, like INVITEs or REGISTER
+
+See how your devices are trying to connect to Voyced
+
+#### How to create a SIP capture:
+
+Download and install Wireshark
+
+Get it free from www.wireshark.org
+
+Choose the right network interface
+
+Open Wireshark, go toCapture > Interfaces, then select the one your device is using (usually Wi-Fi or Ethernet)
+
+Start capturing
+
+Click the start button to begin. Traffic will now appear.
+
+Make a test call or recreate the issue
+
+For example, register your phone with Voyced or try an outbound call.
+
+Stop and save the capture
+
+Once done, stop the capture and save it from theFile menu.
+
+#### Important: Save an unfiltered capture
+
+When saving:
+
+In the "Save" window, look for the Packet Range section
+
+Choose Captured and All packets
+
+This gives us everything, including possible issues outside SIP, like:
+
+Codec or port errors
+
+DNS or HTTP failures
+
+Other traffic interfering with the call
+
+Need help with this?
+Let us know, we’re happy to guide you through it.
+
+Last updated: 01/04/2025
+
+© Voyced
+All information provided is copyrighted and purely informative in nature. It is maintained by Voyced with the greatest of care using reliable sources only.
+Given the fast evolution of the telecom sector, Voyced does not offer any guarantee about the accuracy and completeness of the information offered.
+We explicitly do not give anyone permission to use this information in any other way than to inform themselves about what (legal) requirements there may be and they need to comply with when registering Services and/or DIDs with Voyced.
+
+- capture, trace, error, troubleshooting, wireshark, pcap
+- 2 användare blev hjälpta av detta svar
+
+### Relaterade artiklar
+
+1. First check if your Internet connection is functioning as it should
+
+1. First: Check Your Internet Connection Your VoIP service depends entirely on a working...
+
+2. Check the Announcements page for possible maintenance work or disruptions
+
+2. Check the Announcements Page for Maintenance or Known Issues While we do our best to keep...
+
+3. Have the problems started after updating firmware or replacing / adding devices?
+
+3. Did the Issue Start After a Change or Update? If your phones started having problems after a...
+
+4. Check if your phone is set to DND (Do Not Disturb)
+
+4. Check if Your Phone is Set to DND (Do Not Disturb) Can you call out but not receive calls?Do...
+
+5. Check if your phone is set to Forwarding
+
+5. Check if Your Phone is Set to Forwarding Are your calls not reaching your phone? It’s...

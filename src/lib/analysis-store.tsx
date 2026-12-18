@@ -611,6 +611,24 @@ export function downloadDemoScenarioPcap(id: string): void {
   });
 }
 
+/**
+ * URL 直链直接分析：供 `?pcapUrl=` 分享/验收入口复用，也方便把线上抓包地址直接灌进工作台。
+ * 失败统一走 PARSE_ERROR，由 ParseErrorBanner 常驻提示，不静默失败。
+ */
+export async function loadPcapUrl(url: string, dispatch: (a: Action) => void) {
+  try {
+    const res = await fetch(url, { credentials: 'omit' });
+    if (!res.ok) throw new Error(`拉取抓包失败（HTTP ${res.status}）`);
+    const buf = await res.arrayBuffer();
+    const raw = url.split('?')[0].split('/').filter(Boolean).pop() || 'remote_capture.pcap';
+    let name = raw;
+    try { name = decodeURIComponent(raw); } catch { name = raw; }
+    await parseFile(new File([buf], name, { type: 'application/vnd.tcpdump.pcap' }), dispatch);
+  } catch (e) {
+    dispatch({ type: 'PARSE_ERROR', message: e instanceof Error ? e.message : String(e) });
+  }
+}
+
 /** 导入额外 EAPOL 握手 pcap：提取其握手合并进当前会话 */
 export async function importEapol(file: File, dispatch: (a: Action) => void) {
   try {

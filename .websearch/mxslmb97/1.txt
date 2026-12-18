@@ -1,0 +1,128 @@
+# WebSearch 完整正文
+# query: wireshark sample capture RTP audio over 802.11 WiFi pcap download wpa-Induction SIP VoIP wifi capture
+# index: 2
+
+ Capture of Network Statistics basic (NS) frame.** 
+File: \*\*[homeplug_request_channel_estimation.pcap](uploads/__moin_import__/attachments/SampleCaptures/homeplug_request_channel_estimation.pcap)\ 
+\*\*Description: **Example traffic of** [**Homeplug**](/Homeplug)**. Capture of Request Channel Estimation (RCE) frame.** File: \*\*[homeplug_request_parameters_and_statistics.pcap](uploads/__moin_import__/attachments/SampleCaptures/homeplug_request_parameters_and_statistics.pcap)\ 
+\*\*Description: **Example traffic of** [**Homeplug**](/Homeplug)**. Capture of Request Parameters and Statistics (RPS) frame.** File: \*\*[homeplug_network_statistics_basic.pcap](uploads/__moin_import__/attachments/SampleCaptures/homeplug_network_statistics_basic.pcap)\ 
+\*\*Description: **Example traffic of** [**Homeplug**](/Homeplug)**. Capture of Network Statistics basic (NS) frame.** 
+### Wifi / Wireless LAN captures / 802.11 
+File: **[Network\_Join\_Nokia\_Mobile.pcap](uploads/__moin_import__/attachments/SampleCaptures/Network_Join_Nokia_Mobile.pcap) 
+**Description: **802.11 capture of a new client joining the network, authenticating and activating WPA ciphering** 
+File: \*\*[Network_Join_Nokia_Mobile.pcap](uploads/__moin_import__/attachments/SampleCaptures/Network_Join_Nokia_Mobile.pcap)\ 
+\*\*Description: **802.11 capture of a new client joining the network, authenticating and activating WPA ciphering** 
+File: **[wpa-Induction.pcap](uploads/__moin_import__/attachments/SampleCaptures/wpa-Induction.pcap) 
+**Description: **802.11 capture with WPA data encrypted using the password "Induction".** 
+File: \*\*[wpa-Induction.pcap](uploads/__moin_import__/attachments/SampleCaptures/wpa-Induction.pcap)\ 
+\*\*Description: **802.11 capture with WPA data encrypted using the password "Induction".** 
+File: **[wpa-eap-tls.pcap.gz](uploads/__moin_import__/attachments/SampleCaptures/wpa-eap-tls.pcap.gz) 
+**Description: **802.11 capture with WPA-EAP. PSK's to decode: a5001e18e0b3f792278825bc3abff72d7021d7c157b600470ef730e2490835d4 79258f6ceeecedd3482b92deaabdb675f09bcb4003ef5074f5ddb10a94ebe00a 23a9ee58c7810546ae3e7509fda9f97435778d689e53a54891c56d02f18ca162** 
+File: \*\*[wpa-eap-tls.pcap.gz](uploads/__moin_import__/attachments/SampleCaptures/wpa-eap-tls.pcap.gz)\ 
+\*\*Description: **802.11 capture with WPA-EAP. PSK's to decode: a5001e18e0b3f792278825bc3abff72d7021d7c157b600470ef730e2490835d4 79258f6ceeecedd3482b92deaabdb675f09bcb4003ef5074f5ddb10a94ebe00a 23a9ee58c7810546ae3e7509fda9f97435778d689e53a54891c56d02f18ca162** 
+File: **[http_PPI.cap](uploads/e8cebabd278b76e3bc9edbd484c4d293/http_PPI.cap) 
+**Description: **802.11n capture with PPI encapsulation containing HTTP data.** 
+File: \*\*[http_PPI.cap](uploads/e8cebabd278b76e3bc9edbd484c4d293/http_PPI.cap)\ 
+\*\*Description: **802.11n capture with PPI encapsulation containing HTTP data.** 
+File: **[mesh.pcap](uploads/__moin_import__/attachments/SampleCaptures/mesh.pcap) 
+**Description: **802.11s capture with Radiotap encapsulation.** 
+File: \*\*[mesh.pcap](uploads/__moin_import__/attachments/SampleCaptures/mesh.pcap)\ 
+\*\*Description: **802.11s capture with Radiotap encapsulation.** 
+### TrunkPack Network Control Protocol (TPNCP) 
+File: **[tpncp\_udp.pcap](uploads/__moin_import__/attachments/SampleCaptures/tpncp_udp.pcap) 
+**Description: **Example traffic of [TPNCP](/TPNCP) over [UDP](/UDP).** 
+File: \*\*[tpncp_udp.pcap](uploads/__moin_import__/attachments/SampleCaptures/tpncp_udp.pcap)\ 
+\*\*Description: **Example traffic of** [**TPNCP**](/TPNCP) **over** [**UDP**](/UDP)**.** 
+File: **[tpncp\_tcp.pcap](uploads/__moin_import__/attachments/SampleCaptures/tpncp_tcp.pcap) 
+**Description: **Example traffic of [TPNCP](/TPNCP) over [TCP](/TCP).** 
+File: \*\*[tpncp_tcp.pcap](uploads/__moin_import__/attachments/SampleCaptures/tpncp_tcp.pcap)\ 
+\*\*Description: **Example traffic of** [**TPNCP**](/TPNCP) **over** [**TCP**](/TCP)**.** 
+### EtherCAT 
+File: **[ethercat.cap.gz](uploads/__moin_import__/attachments/SampleCaptures/ethercat.cap.gz) 
+**Description: **Example traffic of [Ethercat](/Ethercat). Capture shows the boot up of an network with Beckhoff 1100, 1014, 2004, 3102 and 4132 modules.** 
+File: \*\*[ethercat.cap.gz](uploads/__moin_import__/attachments/SampleCaptures/ethercat.cap.gz)\ 
+\*\*Description: **Example traffic of** [**Ethercat**](/Ethercat)**. Capture shows the boot up of an network with Beckhoff 1100, 1014, 2004, 3102 and 4132 modules.** 
+### iWARP Protocol Suite 
+... | ... | @@ -1289,160 +1426,160 @@ These captures show MPA/DDP/RDMAP communication. 
+Contributor: **Philip Frey** 
+File: **[iwarp\_connect.tar.gz](uploads/__moin_import__/attachments/SampleCaptures/iwarp_connect.tar.gz) (1.4KB) 
+**Description: **MPA connection setup without data exchange.** 
+File: \*\*[iwarp_connect.tar.gz](uploads/__moin_import__/attachments/SampleCaptures/iwarp_connect.tar.gz) (1.4KB)\ 
+\*\*Description: **MPA connection setup without data exchange.** 
+File: **[iwarp\_send\_recv.tar.gz](uploads/__moin_import__/attachments/SampleCaptures/iwarp_send_recv.tar.gz) (1.9KB) 
+**Description: **MPA connection setup followed by RDMA Send/Receive data exchange.** 
+File: \*\*[iwarp_send_recv.tar.gz](uploads/__moin_import__/attachments/SampleCaptures/iwarp_send_recv.tar.gz) (1.9KB)\ 
+\*\*Description: **MPA connection setup followed by RDMA Send/Receive data exchange.** 
+File: **[iwarp\_rdma.tar.gz](uploads/__moin_import__/attachments/SampleCaptures/iwarp_rdma.tar.gz) (7KB) 
+**Description: **MPA connection setup followed by RDMA Write/Read data exchange.** 
+File: \*\*[iwarp_rdma.tar.gz](uploads/__moin_import__/attachments/SampleCaptures/iwarp_rdma.tar.gz) (7KB)\ 
+\*\*Description: **MPA connection setup followed by RDMA Write/Read data exchange.** 
+### IPv6 (and tunneling mechanism) 
+File: **[Teredo.pcap](uploads/__moin_import__/attachments/SampleCaptures/Teredo.pcap) 
+**Description: **Example of [IPv6](/IPv6) traffic using Teredo for encapsulation.** 
+File: \*\*[Teredo.pcap](uploads/__moin_import__/attachments/SampleCaptures/Teredo.pcap)\ 
+\*\*Description: **Example of** [**IPv6**](/IPv6) **traffic using Teredo for encapsulation.** 
+File: **[6to4.pcap](uploads/__moin_import__/attachments/SampleCaptures/6to4.pcap) 
+**Description: **Example of [IPv6](/IPv6) traffic using 6to4 for encapsulation.** 
+File: \*\*[6to4.pcap](uploads/__moin_import__/attachments/SampleCaptures/6to4.pcap)\ 
+\*\*Description: **Example of** [**IPv6**](/IPv6) **traffic using 6to4 for encapsulation.** 
+File: **[6in4.pcap.gz](uploads/__moin_import__/attachments/SampleCaptures/6in4.pcap.gz) 
+**Description: **Example of [IPv6](/IPv6) traffic using 6in4 for encapsulation.** 
+File: \*\*[6in4.pcap.gz](uploads/__moin_import__/attachments/SampleCaptures/6in4.pcap.gz)\ 
+\*\*Description: **Example of** [**IPv6**](/IPv6) **traffic using 6in4 for encapsulation.** 
+File: **[6LoWPAN.pcap.gz](uploads/__moin_import__/attachments/SampleCaptures/6LoWPAN.pcap.gz) 
+**Description: **[IPv6](/IPv6) over IEEE 802.15.4.** 
+File: \*\*[6LoWPAN.pcap.gz](uploads/__moin_import__/attachments/SampleCaptures/6LoWPAN.pcap.gz)\ 
+\*\*Description: [**IPv6**](/IPv6) **over IEEE 802.15.4.** 
+File: **[6lowpan-rfrag-icmpv6.pcapng](uploads/__moin_import__/attachments/SampleCaptures/6lowpan-rfrag-icmpv6.pcapng) 
+**Description: **Example of [6LoWPAN Selective Fragment Recovery (RFRAG)](https://tools.ietf.org/html/draft-ietf-6lo-fragment-recovery-02) packets. Payload is ICMPv6 echo request in 6LoWPAN RFRAGs.** 
+File: \*\*[6lowpan-rfrag-icmpv6.pcapng](uploads/__moin_import__/attachments/SampleCaptures/6lowpan-rfrag-icmpv6.pcapng)\ 
+\*\*Description: **Example of** [**6LoWPAN Selective Fragment Recovery (RFRAG)**](https://tools.ietf.org/html/draft-ietf-6lo-fragment-recovery-02) **packets. Payload is ICMPv6 echo request in 6LoWPAN RFRAGs.** 
+File: **[sr-header.pcap](uploads/__moin_import__/attachments/SampleCaptures/sr-header.pcap) 
+**Description: **[IPv6](/IPv6) Segment Routing header.** 
+File: \*\*[sr-header.pcap](uploads/__moin_import__/attachments/SampleCaptures/sr-header.pcap)\ 
+\*\*Description: [**IPv6**](/IPv6) **Segment Routing header.** 
+### TTEthernet (TTE) 
+File: **[TTE\_mix\_small.pcap](uploads/__moin_import__/attachments/SampleCaptures/TTE_mix_small.pcap) 
+**Description: **Example of [TTEthernet](/TTEthernet) traffic showing different traffic classes.** 
+File: \*\*[TTE_mix_small.pcap](uploads/__moin_import__/attachments/SampleCaptures/TTE_mix_small.pcap)\ 
+\*\*Description: **Example of** [**TTEthernet**](/TTEthernet) **traffic showing different traffic classes.** 
+### GSM 
+File: **[abis-accept-network.pcap](uploads/__moin_import__/attachments/SampleCaptures/abis-accept-network.pcap) 
+**Description: **Abis: Setup + Location Updating Request + Accept + SMS. Note: Set "Use GSM SAPI Values" in LAPD preferences.** 
+File: \*\*[abis-accept-network.pcap](uploads/__moin_import__/attachments/SampleCaptures/abis-accept-network.pcap)\ 
+\*\*Description: **Abis: Setup + Location Updating Request + Accept + SMS. Note: Set "Use GSM SAPI Values" in LAPD preferences.** 
+File: **[abis-reject-network.pcap](uploads/__moin_import__/attachments/SampleCaptures/abis-reject-network.pcap) 
+**Description: **Abis: Setup + Location Updating Request + Reject. Note: Set "Use GSM SAPI Values" in LAPD preferences.** 
+File: \*\*[abis-reject-network.pcap](uploads/__moin_import__/attachments/SampleCaptures/abis-reject-network.pcap)\ 
+\*\*Description: **Abis: Setup + Location Updating Request + Reject. Note: Set "Use GSM SAPI Values" in LAPD preferences.** 
+File: **[gsm\_call\_1525.xml](uploads/__moin_import__/attachments/SampleCaptures/gsm_call_1525.xml) 
+**Description: **Um: Mobile phone called the number 1525 and stayed connected for 2-3 seconds.** 
+File: \*\*[gsm_call_1525.xml](uploads/__moin_import__/attachments/SampleCaptures/gsm_call_1525.xml)\ 
+\*\*Description: **Um: Mobile phone called the number 1525 and stayed connected for 2-3 seconds.** 
+File: **[gsm\_sms2.xml](uploads/__moin_import__/attachments/SampleCaptures/gsm_sms2.xml) 
+**Description: **Um: SMS containing "abc"** 
+File: \*\*[gsm_sms2.xml](uploads/__moin_import__/attachments/SampleCaptures/gsm_sms2.xml)\ 
+\*\*Description: **Um: SMS containing "abc"** 
+File: **[gsm-r.uus1.pcap](uploads/__moin_import__/attachments/SampleCaptures/gsm-r.uus1.pcap) 
+**Description: **GSM-R specific messages in the user-user signalling** 
+File: \*\*[gsm-r.uus1.pcap](uploads/__moin_import__/attachments/SampleCaptures/gsm-r.uus1.pcap)\ 
+\*\*Description: **GSM-R specific messages in the user-user signalling** 
+### UMTS 
+#### IuB interface 
+File: **[UMTS\_FP\_MAC\_RLC\_RRC\_NBAP.pcap](uploads/__moin_import__/attachments/SampleCaptures/UMTS_FP_MAC_RLC_RRC_NBAP.pcap) 
+**Description: **IuB: Mobile Originating Video Call Signaling and traffic. Contains all common IuB protocols: NBAP, FP, MAC, RLC, RRC** 
+File: \*\*[UMTS_FP_MAC_RLC_RRC_NBAP.pcap](uploads/__moin_import__/attachments/SampleCaptures/UMTS_FP_MAC_RLC_RRC_NBAP.pcap)\ 
+\*\*Description: **IuB: Mobile Originating Video Call Signaling and traffic. Contains all common IuB protocols: NBAP, FP, MAC, RLC, RRC** 
+#### Iu-CS over IP interface(MoC) 
+File: **[Mobile Originating Call(AMR).pcap](uploads/__moin_import__/attachments/SampleCaptures/Mobile-Originating-Call\(AMR\).pcap) 
+**Description: **Iu-CS: Mobile Originating Call Signaling and Bearer in IP network AMR(12.2).** 
+File: \*\*[Mobile Originating Call(AMR).pcap](uploads/__moin_import__/attachments/SampleCaptures/Mobile-Originating-Call(AMR).pcap)\ 
+\*\*Description: **Iu-CS: Mobile Originating Call Signaling and Bearer in IP network AMR(12.2).** 
+#### Iu-CS over IP interface(MtC) 
+File: **[Mobile Terminating Call(AMR).pcap](uploads/__moin_import__/attachments/SampleCaptures/Mobile-Terminating-Call\(AMR\).pcap) 
+**Description: **Iu-CS: Mobile Terminating Call Signaling and Bearer in IP network AMR(12.2)** 
+File: \*\*[Mobile Terminating Call(AMR).pcap](uploads/__moin_import__/attachments/SampleCaptures/Mobile-Terminating-Call(AMR).pcap)\ 
+\*\*Description: **Iu-CS: Mobile Terminating Call Signaling and Bearer in IP network AMR(12.2)** 
+### X11 
+File: **[x11-gtk.pcap.gz](uploads/__moin_import__/attachments/SampleCaptures/x11-gtk.pcap.gz) A GTK app opening only an error dialog. Exercises a surprising portion of the RENDER extension.** 

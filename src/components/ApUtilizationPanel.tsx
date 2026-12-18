@@ -190,9 +190,19 @@ function UtilCard({ u, active, onClick }: { u: ApUtilization; active: boolean; o
     return new URLSearchParams(window.location.search).get('fair') === '1';
   });
   return (
-    <button
+    // 外层不能用 <button>：卡片内含「查看依据」按钮，button 嵌套 button 是非法 HTML
+    // （React 会报 hydration 校验错误）。用 role=button + tabIndex 保留键盘可达性。
+    <div
+      role="button"
+      tabIndex={0}
       onClick={onClick}
-      className={`w-full rounded-lg border p-3 text-left transition-all duration-200 ${
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onClick();
+        }
+      }}
+      className={`w-full cursor-pointer rounded-lg border p-3 text-left transition-all duration-200 outline-none focus-visible:ring-1 focus-visible:ring-primary/60 ${
         active ? 'border-primary/60 bg-primary/[0.07] shadow-[0_0_0_1px_rgba(56,189,248,0.25)]' : 'border-border/60 bg-card/50 hover:border-border hover:bg-card'
       }`}
     >
@@ -254,6 +264,14 @@ function UtilCard({ u, active, onClick }: { u: ApUtilization; active: boolean; o
             {u.pmfRequired ? 'PMF 强制' : 'PMF 可选'}
           </span>
         )}
+        {!hasDataFlow(u) && (
+          <span
+            className="rounded bg-secondary px-1 py-px text-[9.5px] font-bold text-muted-foreground ring-1 ring-border"
+            title="抓包内没有该 BSS 的数据帧（只见到 Beacon 等管理帧），因此重传率/管理开销只反映它自身的广播，不代表负载压力"
+          >
+            仅信标
+          </span>
+        )}
         <span className="inline-flex items-center gap-1"><SignalHigh size={11} />在线 STA {u.assocStas}</span>
         <span className="font-hex">吞吐 {(u.throughputKbps / 1000).toFixed(2)} Mbps</span>
         <span className={u.coChannelBssids > 3 ? 'text-amber-400' : ''}>同频 BSS {u.coChannelBssids}</span>
@@ -271,8 +289,13 @@ function UtilCard({ u, active, onClick }: { u: ApUtilization; active: boolean; o
           </p>
         </div>
       )}
-    </button>
+    </div>
   );
+}
+
+/** 只发管理/控制帧、没有数据帧的 BSS：能证明「它在这」，但不能代表负载压力 */
+function hasDataFlow(u: { airtimeBudget?: { dataPct?: number }; assocStas: number }) {
+  return (u.airtimeBudget?.dataPct ?? 0) > 0 || u.assocStas > 0;
 }
 
 export function ApUtilizationPanel() {
@@ -287,8 +310,17 @@ export function ApUtilizationPanel() {
   }, [state.utilization, focusedAp]);
   const [sel, setSel] = useState<string | null>(null);
 
-  const sorted = useMemo(() => [...list].sort((a, b) => b.airtimeUtilPct - a.airtimeUtilPct), [list]);
-  const worst = sorted[0];
+  // 无数据流的 BSS 排末尾，且不参与「压力最大」标题位：
+  // 否则 1 个被重传的 Beacon 就会让 0.1% 占用的邻区 AP 抢走标题，读者会误判全网拥塞点
+  const sorted = useMemo(
+    () =>
+      [...list].sort(
+        (a, b) =>
+          Number(hasDataFlow(b)) - Number(hasDataFlow(a)) || b.airtimeUtilPct - a.airtimeUtilPct,
+      ),
+    [list],
+  );
+  const worst = sorted.find(hasDataFlow);
 
   if (!sorted.length) {
     // 聚焦了某台 AP 却没有利用率数据：明确说明原因与退出路径，不静默显示全网列表

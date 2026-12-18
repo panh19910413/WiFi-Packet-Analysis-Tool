@@ -1,0 +1,99 @@
+# WebSearch 完整正文
+# query: public 802.11 wifi pcap dataset multi STA single AP RTP audio traffic capture download 2026
+# index: 9
+
+Following the data capture, we ran an anonymization script to hide any user information in order to preserve user privacy in accordance with GDPR. For this purpose, a selection of bytes from the SHA512 hashes was used. The use of the selection of bytes from hashes reduces the size of the dataset and memory requirements for further analysis while protecting sensitive data even further. That is because the use of partial hashes reduces the chance of finding the original values of fields by using a reverse hash lookup. The hashing of fields is employed to maintain the data’s analyzability, allowing for analysis in a manner similar to data that have not undergone anonymization.
+
+To preserve information related to both randomized and globally unique MAC addresses, only the last 3 B of MAC addresses are subjected to hashing. This strategy preserves the least significant bits of the first byte of the MAC address, as well as the OUI [31]. Importantly, anonymization through hashing ensures that it is impossible to establish a direct link between the actual identities of individuals and the captured probe requests.
+
+V. DATA AVAILABILITY
+
+To ensure reproducibility, all of the variations of the packet sniffer firmware for the ESP32 are available to the public from GitLab repository [32] under the Public Domain license. The firmware is targeted at the ESP32-CAM variant written in C using the ESP-IDF, but is suitable for other ESP32 board variants as well; however, in such cases, modifications to ensure correct connections of the button, LED, and the micro SD slot might be necessary.
+
+The anonymized version of the created dataset in the standardized packet capture format is readily accessible from the Zenodo repository [23].
+
+VI. CONCLUSION
+
+This article primarily focused on the review of existing probe request datasets as well as an introduction of a new Wi-Fi dataset. The new dataset overcame a majority of the shortcomings affecting the existing datasets. This included that the implementation of aggressive anonymization, noncontinuous data capture, or the length of the capture was insufficient for the purposes of pattern analysis. In addition to the dataset, we also published the firmware for the ESP32 microcontroller, which allows people to create more datasets, be it for personal use or for release to the public.
+
+Throughout this article, we introduced the methodology for the capture of probe requests as well as went over the important features of the dataset. Apart from describing the dataset, we also presented some of the applications, such as detection presence detection, estimation of room occupancy, evaluating security and possibilities of privacy breaches, and the stability of Wi-Fi over time, and a brief look into the pattern analysis, which is all possible with the dataset.
+
+In future research, we will continue our focus on indoor positioning applications. We will further explore the possibilities of noncooperative tracking of users as well as other privacy-related issues and possibilities inside the IEEE 802.11 communication protocol. We plan to achieve this by employing several ESP32-based probe request sniffers working together.
+
+ACKNOWLEDGMENT
+
+This work does not represent the opinion of the European Union, and the European Union is not responsible for any use that might be made of its content.
+
+REFERENCES
+
+[1] A. Musa and J. Eriksson, “Tracking unmodified smartphones using Wi-Fi monitors,” in Proc. 10th ACM Conf. Embedded Netw. Sens. Syst., 2012, pp. 281–294.
+[2] M. V. Barbera, A. Epasto, A. Mei, V. C. Perta, and J. Stefa, “Signals from the crowd: Uncovering social relationships through smartphone probes,” in Proc. Conf. Internet Meas. Conf., 2013, pp. 265–276.
+[3] M. V. Barbera, A. Epasto, A. Mei, S. Kosta, V. C. Perta, and J. Stefa, “CRAWDAD sapienaz/probe-requests,” 2013, doi: 10.15783/C7GC72.
+[4] N. Cheng, X. Q. Wang, W. Cheng, P. Mohapatra, and A. Seneviratne, “Characterizing privacy leakage of public WiFi networks for users on travel,” in Proc. IEEE INFOCOM, 2013, pp. 2769–2777.
+[5] M. Cunche, M.-A. Kaafar, and R. Boreli, “Linking wireless devices using information contained in Wi-Fi probe requests,” Pervasive Mobile Comput., vol. 11, pp. 56–69, 2014.
+[6] L. Hutchinson, “IOS 8 to stymie trackers and marketers with MAC address randomization,” Ars Technica, 2014. [Online]. Available: https://arsrechnic.com/gagles/2014/06/ios8-to-stymie-trackers-and-marketers-with-mac-address-randomization/
+[7] J. Freudiger, “How talkative is your mobile device? An experimental study of Wi-Fi probe requests,” in Proc. 8th ACM Conf. Secur. Privacy Wireless Mobile Netw., 2015, pp. 1–6.
+[8] A. D. Luzio, A. Mei, and J. Stefa, “Mind your probes: De-anonymization of large crowds through smartphone WiFi probe requests,” in Proc. 35th Annu. IEEE Int. Conf. Comput. Commun., 2016, pp. 1–9.
+[9] C. Matte, M. Cunche, F. Rousseau, and M. Vanhoef, “Defeating MAC address randomization through timing attacks,” in Proc. 9th ACM Conf. Secur. Privacy Wireless Mobile Netw., 2016, pp. 15–20.
+[10] J. Martin et al., “A study of MAC address randomization in mobile devices and when it fails,” Proc. Privacy Enhancing Technol., vol. 2017, no. 4, pp. 365–383, 2017.
+[11] E. Fenske, D. Brown, J. Martin, T. Mayberry, P. Ryan, and E. Rye, “Three years later: A study of MAC address randomization in mobile devices and when it succeeds,” Proc. Privacy Enhancing Technol., vol. 2021, no. 3, pp. 164–181, 2021.
+[12] T. Bravenec, J. Torres-Sospedra, M. Gould, and T. Fryza, “UJI probes: Dataset of Wi-Fi probe requests,” in Proc. 13th Int. Conf. Indoor Position. Indoor Navigat., 2023, pp. 1–6.
+[13] IEEE Standard for Information Technology—Telecommunications and Information Exchange Between Systems Local and Metropolitan Area Networks—Specific Requirements Part 11: Wireless LAN Medium Access Control (MAC) and Physical Layer (PHY) Specifications Amendment 5: Preassociation Discovery, IEEE Standard 802.11ag-2018, 2018.
+
+230    IEEE JOURNAL OF INDOOR AND SEAMLESS POSITIONING AND NAVIGATION, VOL. 1, 2023
+
+[14] Google, “Google developers: Geolocation API,” Google, 2022. [Online]. Available: https://developers.google.com/maps/documentation/geolocation/
+
+[15] Google, “Google support: Control access point inclusion in Google’s location services,” 2022. [Online]. Available: https://support.google.com/maps/answer/17256327nl-en
+
+[16] WiGLE, “Wigle: Wireless network mapping,” 2023. [Online]. Available: https://wigle.net/
+
+[17] P. Robyns, B. Bonné, P. Quax, and W. Lamotte, “CRAWDAD has-selt/glimps2015,” 2015, doi: 10.15783/c7sd19.
+
+[18] B. Abdulrahem, “CRAWDAD nile/probe-requests,” 2021, doi: 10.15783/s9mm-z673.
+
+[19] T. Bravenec, J. Torres-Sospedra, M. Gould, and T. Fryza, “Supplementary materials for “what your wearable devices revealed about you and possibilities of non-cooperative 802.11 presence detection during your last IPIN visit”,” 2022, doi: 10.5281/zenodo.6798302.
+
+[20] T. Bravenec, J. Torres-Sospedra, M. Gould, and T. Fryza, “What your wearable devices revealed about you and possibilities of non-cooperative 802.11 presence detection during your last IPIN visit,” in Proc. IEEE 12th Int. Conf. Indoor Position. Indoor Navigat., 2022, pp. 1–7.
+
+[21] L. Pintor and L. Atzori, “A dataset of labelled device Wi-Fi probe requests for MAC address de-randomization,” Comput. Netw., vol. 205, 2022, Art. no. 108783.
+
+[22] L. Pintor and L. Atzori, “A dataset of labelled device Wi-Fi probe requests for MAC address de-randomization,” 2021, doi: 10.17632/j64bzdxdy.1.
+
+[23] T. Bravenec, J. Torres-Sospedra, M. Gould, and T. Fryza, “Supplementary materials for “UJI probes: Dataset of Wi-Fi probe requests”,” 2022, doi: 10.5281/zenodo.7801798.
+
+[24] T. Bravenec, J. Torres-Sospedra, M. Gould, and T. Fryza, “Exploration of user privacy in 802.11 probe requests with MAC address randomization using temporal pattern analysis,” 2022, arXiv:2206.10927.
+
+[25] T. Fryza, T. Bravenec, and Z. Kohli, “Security and reliability of room occupancy detection using probe requests in smart buildings,” in Proc. 33rd Int. Conf. Radioelectronics, 2023, pp. 1–6.
+
+[26] “Radiotap,” Dec. 2023. [Online]. Available: http://www.radiotap.org/
+
+[27] T. Bravenec, M. Gould, T. Fryza, and J. Torres-Sospedra, “Influence of measured radio map interpolation on indoor positioning algorithms,” IEEE Sens. J., vol. 23, no. 17, pp. 2004–20054, Sep. 2023.
+
+[28] T. Bravenec, J. Torres-Sospedra, M. Gould, and T. Fryza, “Supplementary materials for “influence of measured radio environment map interpolation on indoor positioning algorithms”,” 2022, doi: 10.5281/zenodo.7193602.
+
+[29] D. Jaisinghani, “Understanding the role of active scans for their better utilization in large-scale WiFi networks,” Ph.D. dissertation, Dept. Comput. Sci. Eng., Indrangsha Inst. Inf. Technol. Delhi, New Delhi, India, 2019.
+
+[30] B. S. Ciftier, S. DiKinese, I. Guvenc, K. Akkaya, and A. Kadri, “Occupancy counting with burst and intermittent signals in smart buildings,” IEEE Internet Things J., vol. 5, no. 2, pp. 724–735, Apr. 2018.
+
+[31] IEEE, “IEEE Standards-OUI/MA-L,” Jun. 2023. [Online]. Available: https://standards-out.ieee.org/
+
+[32] T. Bravenec, “ESP32 probe sniffer,” 2022. [Online]. Available: https://gitlab.com/tbravenec/esp32-probe-sniffer
+
+Tomas Bravenec (Member, IEEE) received the M.S. degree in electronics and communications from the Brno University of Technology, Brno, Czechia, in 2019. He is currently working toward the joint Ph.D. degree computer science with University Jaume I, Castellón de la Plana, Spain, and the Brno University of Technology, Czechia.
+He is working on the A-WEAR project as an Early Stage Researcher. His research interests include machine learning, indoor localization, and privacy and security issues related to wearable applications.
+
+Joaquin Torres-Sospedra received the Ph.D. degree in computer science from Universitat Jaume I, Castellón de la Plana, Spain, in 2011. He is currently an MSCA Postdoctoral Fellow with the University of Minho, Guimarães, Portugal, where he works on indoor positioning (Wi-Fi, Bluetooth low energy, visual light communication, and machine learning) for industrial applications. He has authored more than 170 articles in journals and conferences and has supervised 21 master’s and five Ph.D. students.
+
+Currently, he is supervising five Ph.D. students.
+Dr. Torres-Sospedra is the Chair of the Indoor Positioning and Indoor Navigation (IPIN) International Standards Committee and IPIN Smartphone-Based Off-Site Competition.
+
+Michael Gould received the Ph.D. degree in geographic information systems from the University at Buffalo—State University of New York, Buffalo, NY, USA.
+He is currently an Associate Professor of Information Systems with Universitat Jaume I, Castellón de la Plana, Spain. He has been Principal Investigator and Researcher on several European and global projects. Since 2009, he has been a Global Education Manager with the software company Esri, Inc., Redlands, CA, USA, where he works on capacity development projects around the world. His research and teaching focuses on geospatial information, smart cities, and spatial data infrastructures.
+Dr. Gould was the Chair of the Association of Geographic Information Laboratories in Europe.
+
+Tomas Fryza (Senior Member, IEEE) received the Ph.D. degree in electronics and communication technologies from the Brno University of Technology, Brno, Czechia, in 2006.
+Since 2010, he has been an Associate Professor with the Department of Radio Electronics, Brno University of Technology, where he was a Vice Head of the Department of Radio Electronics from 2013 to 2021. He visited the Simula Research Laboratory, Oslo, Norway; CSC—IT Center for Science, Espoo, Finland; and Umeå University, Umeå, Sweden, in 2012, 2018, and 2022, respectively. His research interests include the development of optimized codes for embedded systems, intelligent data analysis, machine learning, and signal processing.
+Dr. Fryza was an Executive Editor for Radiofengineering Journal.
+
+

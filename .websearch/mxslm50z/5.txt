@@ -1,0 +1,46 @@
+# WebSearch 完整正文
+# query: public 802.11 wifi pcap dataset multi STA single AP RTP audio traffic capture download 2026
+# index: 6
+
+## NIH Websites are changing
+
+- Get the Latest Updates and FAQs on the transition(opens in a new tab)
+- Per Executive Order 14434(opens in a new tab), federal agencies are now using "Super Intelligence" (SI) in place of "Artificial Intelligence" (AI). You may see both terms across NIH content during this transition.
+
+## 0 Item(s)
+
+No datasets saved yet.
+
+Zenodo:2026 7月;URI: 10.5281/zenodo.21648765
+
+# VESPER: Activity-Conditioned Smart-Home Network Testbed and VESPER-SH Dataset
+
+Contributors:
+
+Description:
+
+VESPER is a reproducible, activity-conditioned smart-home network testbed. It couples embodied resident activity (a 3D simulator driven by LLM-generated daily schedules), stateful device-software simulations, live SmartThings and Matter/Home Assistant connectors, and a packet-observable IEEE 802.11 backend (mac80211_hwsim/wmediumd) on a single, timestamp-aligned event timeline. This lets resident actions, device state, automation decisions, and network frames be recorded and related within one experiment. This release accompanies a double-blind conference submission and is anonymized for review. Contents VESPER platform source and experiment configurations Persisted resident schedules and scene configurations (replayable without re-sampling an LLM) 802.11 packet captures (.pcap) and per-trial network measurements for the bridge vs. 802.11-aware backend comparison Proxy/broker and TAP-rule records for the activity-conditioned (Phantom-Delay) experiment VESPER-SH dataset: one-second windows, split files, baseline detector scripts, and a datasheet VESPER-SH dataset 17,983 one-second windows from 60 episodes across 20 simulated homes and 3 resident models Per-window activity, device, automation, and network features with controlled attack labels Home-disjoint and resident-disjoint train/test splits; baseline detectors and per-class results described in the datasheet Single access-point LAN Scope and limitations Device containers are stateful device-software simulations, not general vendor-firmware rehosting Network uses single-station/single-AP 802.11 emulation and is not RF/PHY-calibrated to physical hardware Attack labels are controlled, author-injected targets; the dataset is not established to generalize to physical homes or unseen attack implementations
+
+Keyword(s):
+
+smart home, Internet of Things, IoT security, network testbed, IEEE 802.11 emulation, intrusion detection dataset, anomaly detection, human activity recognition, SmartThings, Matter, reproducible measurement, embodied simulation, cyber-physical systems.
+
+MeSH Term(s):
+
+Grants and Funding:
+
+No Grants or Funding Data Available
+
+Associated Publication(s):
+
+No Associated Publication Data Available
+
+Supplementary Data:
+
+No Supplementary Data Available
+
+Related Dataset(s):
+
+No Related Dataset Data Available
+
+The National Library of Medicine (NLM) provides information about biomedical datasets. Inclusion on an NLM Web page does not imply endorsement of, or agreement with, the contents by NLM or the National Institutes of Health. Learn more: NLM Web Policies (nih.gov)

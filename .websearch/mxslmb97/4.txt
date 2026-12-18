@@ -1,0 +1,308 @@
+# WebSearch 完整正文
+# query: wireshark sample capture RTP audio over 802.11 WiFi pcap download wpa-Induction SIP VoIP wifi capture
+# index: 5
+
+File: wpa-Induction.pcap
+Description: 802.11 capture with WPA data encrypted using the password "Induction".
+
+File: wpa-eap-tls.pcap.gz
+Description: 802.11 capture with WPA-EAP. PSK's to decode: a5001e18e0b3f792278825bc3abff72d7021d7c157b600470ef730e2490835d4 79258f6ceeecedd3482b92deaabdb675f09bcb4003ef5074f5ddb10a94ebe00a 23a9ee58c7810546ae3e7509fda9f97435778d689e53a54891c56d02f18ca162
+
+File: http_PPI.cap
+Description: 802.11n capture with PPI encapsulation containing HTTP data.
+
+File: mesh.pcap
+Description: 802.11s capture with Radiotap encapsulation.
+
+File: mesh_assoc_truncated.pcapng Description: 802.11s capture of an association and beacon packets
+
+File:wpa2linkuppassphraseiswireshark
+Description: Typical WPA2 PSK linked up process (SSID is ikeriri-5g and passphrase is wireshark so you may input wireshark:ikeriri-5g choosing wpa-pwd in decryption key settings in IEEE802.11 wireless LAN settings)
+
+### TrunkPack Network Control Protocol (TPNCP)
+
+File: tpncp_udp.pcap
+Description: Example traffic of TPNCP over UDP.
+
+File: tpncp_tcp.pcap
+Description: Example traffic of TPNCP over TCP.
+
+### EtherCAT
+
+File: ethercat.cap.gz
+Description: Example traffic of Ethercat. Capture shows the boot up of an network with Beckhoff 1100, 1014, 2004, 3102 and 4132 modules.
+
+### iWARP Protocol Suite
+
+These captures show MPA/DDP/RDMAP communication.
+
+Contributor: Philip Frey
+
+File: iwarp_connect.tar.gz (1.4KB)
+Description: MPA connection setup without data exchange.
+
+File: iwarp_send_recv.tar.gz (1.9KB)
+Description: MPA connection setup followed by RDMA Send/Receive data exchange.
+
+File: iwarp_rdma.tar.gz (7KB)
+Description: MPA connection setup followed by RDMA Write/Read data exchange.
+
+### IPv6 (and tunneling mechanism)
+
+File: Teredo.pcap
+Description: Example of IPv6 traffic using Teredo for encapsulation.
+
+File: 6to4.pcap
+Description: Example of IPv6 traffic using 6to4 for encapsulation.
+
+File: 6in4.pcap.gz
+Description: Example of IPv6 traffic using 6in4 for encapsulation.
+
+File: 6LoWPAN.pcap.gz
+Description: IPv6 over IEEE 802.15.4.
+
+File: 6lowpan-rfrag-icmpv6.pcapng
+Description: Example of 6LoWPAN Selective Fragment Recovery (RFRAG) packets. Payload is ICMPv6 echo request in 6LoWPAN RFRAGs.
+
+File: sr-header.pcap
+Description: IPv6 Segment Routing header.
+
+### TTEthernet (TTE)
+
+File: TTE_mix_small.pcap
+Description: Example of TTEthernet traffic showing different traffic classes.
+
+### GSM
+
+File: abis-accept-network.pcap
+Description: Abis: Setup + Location Updating Request + Accept + SMS. Note: Set "Use GSM SAPI Values" in LAPD preferences.
+
+File: abis-reject-network.pcap
+Description: Abis: Setup + Location Updating Request + Reject. Note: Set "Use GSM SAPI Values" in LAPD preferences.
+
+File: gsm_call_1525.xml
+Description: Um: Mobile phone called the number 1525 and stayed connected for 2-3 seconds.
+
+File: gsm_sms2.xml
+Description: Um: SMS containing "abc"
+
+File: gsm-r.uus1.pcap
+Description: GSM-R specific messages in the user-user signalling
+
+### UMTS
+
+#### IuB interface
+
+File: UMTS_FP_MAC_RLC_RRC_NBAP.pcap
+Description: IuB: Mobile Originating Video Call Signaling and traffic. Contains all common IuB protocols: NBAP, FP, MAC, RLC, RRC
+
+#### Iu-CS over IP interface(MoC)
+
+File: Mobile Originating Call(AMR).pcap
+Description: Iu-CS: Mobile Originating Call Signaling and Bearer in IP network AMR(12.2).
+
+#### Iu-CS over IP interface(MtC)
+
+File: Mobile Terminating Call(AMR).pcap
+Description: Iu-CS: Mobile Terminating Call Signaling and Bearer in IP network AMR(12.2)
+
+### X11
+
+File: x11-gtk.pcap.gz A GTK app opening only an error dialog. Exercises a surprising portion of the RENDER extension.
+
+File: x11-shape.pcap.gz vtwm, xcalc, and xeyes. Multiple SHAPE extension requests and one ShapeNotify event.
+
+File: x11-composite.pcap.gz vtwm, 2x xlogo, and xcompmgr. Exercises parts of Composte, Damage, and XFixes extensions.
+
+File: x11-glx.pcap.gz A couple of frames of glxgears, to demonstrate GLX/glRender dissection.
+
+File: x11-xtest.pcap.gz An xtest test run, uses the XTEST extension.
+
+File: x11-res.pcap.gz xlogo and one iteration of xrestop, to demonstrate the X-Resource extension.
+
+File: x11-xinput.pcapngxinput list, to demonstrate the XInputExtension extension.
+
+### Gopher
+
+File: gopher.pcap A capture of the Gopher protocol (a gopher browser retrieving few files and directories).
+
+### InfiniBand
+
+File infiniband.pcap (8.7KB)
+Description A libpcap trace file of low level InfiniBand frames in DLT_ERF format.
+
+### Network News Transfer Protocol (NNTP)
+
+File: nntp.pcap A capture of the NNTP protocol (a KNode client retrieving few messages from two groups on a Leafnode server).
+
+### FastCGI (FCGI)
+
+File: fcgi.pcap.gz A capture of the FCGI protocol (a single HTTP request being processed by an FCGI application).
+
+### Lontalk (EIA-709.1) encapsulated in EIA-852
+
+File: eia709.1-over-eia852.pcap A capture of the Lontalk homeautomation protocol. Lots of button presses, temperature sensors, etc.
+
+### DVB-CI (Common Interface)
+
+A DVB-CI module is plugged into a receiver and initialized. The receiver asks the module to descramble a Pay-TV service. After a moment, there’s a service change and another request to descramble the newly selected service. After some seconds, the module is removed from the receiver.
+
+Communication between a DVB-CI host and module where the maximum message size on the link layer is 16 bytes. Larger messages from upper layers must be fragmented and reassembled.
+
+### ANSI C12.22 (c1222)
+
+File: c1222overIPv4.cap.gz (ANSI C12.22) C12.22 read of Standard Table 1 with response. This communication was using Ciphertext with Authenticaton mode with key 0 = 6624C7E23034E4036FE5CB3A8B5DAB44
+
+File: c1222_over_ipv6.pcap (ANSI C12.22) C12.22 read of Standard Tables 1 and 2 with response. This communication was using Ciphertext with Authenticaton mode with key 0 = 000102030405060708090A0B0C0D0E0F
+
+### HDCP
+
+HDCP authentication between a DVB receiver and a handheld device
+
+### openSAFETY
+
+File: opensafety_udp_trace.pcap openSAFETY communication using UDP as transport protocol
+
+File: opensafety_epl_trace.pcap openSAFETY communication using Ethernet Powerlink V2 as transport protocol
+
+File: opensafety_sercosiii_trace.pcap openSAFETY communication using SercosIII as transport protocol
+
+### Radio Frequency Identification (RFID), and Near-Field Communication (NFC)
+
+File: Read-FeliCa-Lite-NDEF-Tags.cap A trace file from a USB-connected NFC transceiver based upon the NXP PN532 chipset, containing packets from a successful attempt at enumerating, and reading the contents of two Sony FeliCa Lite tags.
+
+### IEC 60870-5-104
+
+File: iec104.pcap IEC 60870-5-104 communication log.
+
+File: IEC104_SQ.pcapng IEC 60870-5-104 communication log with SQ bit.
+
+### IEC 61850 9-2
+
+### SISO-STD-002
+
+Simulation Interoperability Standards Organization SISO-STD-002 Standard for Link 16 Simulation
+
+### STANAG-5602 SIMPLE
+
+Standard Interface for Multiple Platform Evaluation
+
+### S7COMM - S7 Communication
+
+s7comm_downloading_block_db1.pcap s7comm: Connecting and downloading program block DB1 into PLC
+
+s7comm_program_blocklist_onlineview.pcap s7comm: Connecting and getting a list of all available blocks in the S7-300 PLC
+
+s7comm_reading_plc_status.pcap s7comm: Connecting and viewing the S7-300 PLC status
+
+s7comm_reading_setting_plc_time.pcap s7comm: Connecting, reading and setting the time of the S7-300 PLC
+
+s7comm_varservice_libnodavedemo.pcap s7comm: running libnodave demo with a S7-300 PLC, using variable-services reading several different areas and sizes
+
+s7comm_varservice_libnodavedemo_bench.pcap s7comm: running libnodave demo benchmark with S7-300 PLC using variable-services to check the communication capabilities
+
+### Harman Pro HiQnet
+
+hiqnet_netsetter-soundcraft_session.pcapng.gz hiqnet: A session between Harman NetSetter desktop application and a Soundcraft Si Compact 16 digital mixing console reading and writing very basic informations.
+
+hiqnet_visiremote-soundcraft_session.pcapng.gz hiqnet: A session between Soundcraft's ViSiRemote iPad application and a Soundcraft Si Compact 16 digital mixing console playing around with different values. The VU-meters stream is not part of this capture because it uses another protocol (UDP on port 3333).
+
+### DJI Drones control Protocol
+
+djiuav.pcap.gz DJI drone getting managed and sending video stream.
+
+### HCrt (Hotline Command-response Transaction) Protocol
+
+hcrt.pcap Some captures of the HCRT protocol. Specifications of the protocol can be found here: https://github.com/ShepardSiegel/hotline/tree/master/doc.
+
+### DOF (Distributed Object Framework) Protocols
+
+tunnel.pcap Contains a DOF session which exercises many aspects of the protocol, best viewed with display filter "dof"
+
+Most of the packets in this capture are encrypted, to view them:
+
+- Open Edit/Preferences.
+- Expand Protocols, select DOF.
+- Click “Edit…” on DPS Identity Secrets.
+- Click “New”.
+- In Domain, add ‘[{03}:james.simister@us.panasonic.com]’ without the quotes.
+- In Identity, add ‘[{03}:dt@pan9320.pslcl.com]’.
+- In Secret, add ‘2BCFE378663EBF2B5C4D8F971175B4767984CC2544EA969FB37799C777CF4C8F’ without the quotes.
+- Click OK on all the dialogs.
+
+dof-small-device.pcapng Example of a small device communicating with a server.
+
+dof-short-capture.pcapng Larger example of two nodes communicating.
+
+Both of these captures create secure sessions, but the keys are not provided.
+
+Information on the DOF protocols can be found at https://opendof.org. Full protocol specifications are available on the downloads page.
+
+### CBOR (Concise Binary Object Representation)
+
+coap-cbor.pcap The CBOR test vectors over CoAP defined here: https://github.com/cbor/test-vectors/
+
+### RADIUS (RFC 2865)
+
+This file contains RADIUS packets sent from localhost to localhost, using FreeRADIUS Server and the radtest utility.
+
+Description of packets: | Frame | Description | shared secret | | on server | on client | | 1-4 | user steve authenticating with EAP-MD5, password bad (Access rejected) | testing123 | | 5-8 | user steve authenticating with EAP-MD5, password testing (Access Accepted) | testing123 | | 9-10 | same user, same password, PAP (Access Accepted) | testing123 | | 11-12 | same user/password, CHAP (Access Accepted) | testing123 | | 13-14 | same user, password bad_passsword, PAP (Access Rejected) | testing123 | | 15-17 | The client has a wrong shared secret, the server does not answer | bad_secret | testing123 | | 18-19 | Authentication successfull with PAP | bad_secret |
+
+### Distributed Interactive Simulation (IEEE 1278)
+
+Distributed Interactive Simulation (DIS) is described here.
+
+Capture files:
+
+- DIS_EntityState_1.pcapng - Basic EntityState PDUs capture
+- DIS_EntityState_2.pcapng - Another basic EntityState PDUs capture
+- DIS_EnvironmentalProcess.pcapng - EnvironmentalProcessPDU capture
+- DIS_Signal.pcapng - Signal PDUs capture
+- DIS_signal_and_transmitter.pcapng - Signal and Transmitter PDUs capture
+
+### Financial Information eXchange (FIX)
+
+Capture files generated using the "f8test" program from the open-source FIX protocol implementation Fix8 (version 1.3.4).
+
+The SSL keylog file forfix-ssl.pcap should contain:
+CLIENT_RANDOM 330221F6F09769F5F0E128551DF5C75F18464BEFB88B9CFE77FB83EFEEE4A6B5 3494FD0D729C23E590F8F7F9B150D534E5F225AA60873E91719A289D8BB92A9CDB482185213F11BB105C7C634A32BCEF
+
+### UserLog
+
+userlog is user flow logs of H3C device.
+
+Flow logging records users’ access to the extranet. The device classifies and calculates flows through the 5-tuple information, which includes source IP address, destination IP address, source port, destination port, and protocol number, and generates user flow logs. Flow logging records the 5-tuple information of the packets and number of the bytes received and sent. With flow logs, administrators can track and record accesses to the network, facilitating the availability and security of the network.
+
+### OpenFlow
+
+openflow_v1.3_messages.pcapng.gz: A collection of OpenFlow v1.3 packets (taken from bug 9283).
+
+### ISO 8583-1
+
+iso8583_messages.tar.gz: A collection of ISO8583-1 packets (taken from bug 12244).
+
+### DNP3
+
+dnp3_read.pcap; dnp3_select_operate.pcap; dnp3_write.pcap. Source: pcapr.net by bwilkerson.
+
+### System Calls
+
+curl-packets+syscalls-2016-05-04.pcapng: Network traffic and system calls generated by runningcurl to download a file. To be opened with Wireshark.
+
+curl-wsdl-win64.scap: System calls generated by runningcurl captured with sysdig. To be opened with Stratoshark.
+
+### Linux netlink
+
+netlink.pcap: Linux netlink with rtnetlink (route) and Netfilter protocols, captured in a Ubuntu 14.04.4 QEMU VM. Also contains NFQUEUE traffic with some DNS queries.
+
+netlink-nflog.pcap: Linux netlink embedding rtnetlink and NFLOG (Netfilter) protocols. The NFLOG packets contain HTTP and ICMP packets, usingnf-queue program as listener.
+
+netlink-conntrack.pcap: Linux netlink, an HTTP request and DNS query with Netfilter (NFQUEUE and conntrack) packets. Used theconntrack -E command as listener.
+
+netlink-ipset.pcap: Linux netlink-netfilter traffic while executing various ipset commands.
+
+nlmon-big.pcap: Linux netlink traffic captured on a MIPS (big-endian) device.
+
+Related (NFLOG):
+
+- nflog.pcap: another HTTP and ICMP trace captured withtcpdump -i nflog:42 (NFLOG encapsulation, not netlink).

@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import { createFileRoute } from '@tanstack/react-router';
 import { Activity, FileDiff, GaugeCircle, GitBranch, GitCommitHorizontal, KeyRound, RadioTower, ShieldAlert, UploadCloud, Waves } from 'lucide-react';
-import { AnalysisProvider, useAnalysis, loadDemo, loadDemoScenario, loadGiantVirtual, loadFolder } from '@/lib/analysis-store';
+import { AnalysisProvider, useAnalysis, loadDemo, loadDemoScenario, loadGiantVirtual, loadFolder, loadPcapUrl } from '@/lib/analysis-store';
 import { buildSamplePcap } from '@/lib/sample-data';
 import { DropZone } from '@/components/DropZone';
 import { FlowList } from '@/components/FlowList';
@@ -29,7 +29,7 @@ const autoDemo = typeof window!=='undefined' && new URLSearchParams(window.locat
 export const Route = createFileRoute('/')({ component: Workbench });
 
 const LINKTYPE_LABEL: Record<number, string> = {
-  0: 'IEEE 802.11', 1: 'Ethernet', 105: '802.11 Radiotap+AVS', 127: 'Radiotap (802.11)', 147: 'Prism',
+  0: 'IEEE 802.11', 1: 'Ethernet', 105: '802.11 Radiotap+AVS', 119: 'Prism (802.11)', 127: 'Radiotap (802.11)', 147: 'Prism (旧值)',
 };
 
 function fmtBytes(n: number) {
@@ -87,6 +87,9 @@ function WorkbenchInner() {
   useEffect(() => {
     const q = new URLSearchParams(window.location.search);
     const dm = q.get('demo');
+    // ?pcapUrl=<抓包直链>：把线上/同源抓包直接灌进工作台，便于复现真实数据问题与分享现场
+    const pcapUrl = q.get('pcapUrl');
+    if (pcapUrl) { void loadPcapUrl(pcapUrl, dispatch); return; }
     if (q.get('giant') === '1') {
       void loadGiantVirtual(dispatch, 1);
       return;
