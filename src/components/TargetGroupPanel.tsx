@@ -4,6 +4,7 @@ import { CheckCircle2, ChevronDown, ChevronRight, CircleAlert, Crosshair, Lock, 
 import { useAnalysis } from '@/lib/analysis-store';
 import { groupSummary } from '@/lib/target-group';
 import { checkUpgradeReadiness } from '@/lib/upgrade';
+import { CollapsibleSection } from './CollapsibleSection';
 
 export function TargetGroupPanel() {
   const { state, dispatch } = useAnalysis();
@@ -26,13 +27,12 @@ export function TargetGroupPanel() {
   }
 
   return (
-    <div className="flex flex-col">
-      <div className="flex items-center justify-between px-3 py-1.5">
-        <span className="flex items-center gap-1.5 text-[11px] font-semibold text-foreground">
-          <Crosshair size={12} className="text-primary" /> 目标组候选
-        </span>
-        <span className="text-[10px] text-muted-foreground">{groups.length} 组</span>
-      </div>
+    <CollapsibleSection
+      storageKey="target-group"
+      title="目标组候选"
+      icon={<Crosshair size={12} className="shrink-0 text-primary" />}
+      meta={`${groups.length} 组`}
+    >
       <div className="max-h-[220px] overflow-y-auto px-2 pb-2">
         {groups.map((g) => {
           const active = state.activeGroupId === g.id;
@@ -124,6 +124,6 @@ export function TargetGroupPanel() {
           );
         })}
       </div>
-    </div>
+    </CollapsibleSection>
   );
 }

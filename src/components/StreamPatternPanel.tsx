@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react';
 import { Activity, ArrowLeftRight, Radio, Waves } from 'lucide-react';
 import { useAnalysis } from '@/lib/analysis-store';
 import { computeDeltaMetrics, gradeDelta } from '@/lib/metrics';
+import { CollapsibleSection } from './CollapsibleSection';
 
 const CONF_TONE: Record<string, string> = {
   high: 'text-emerald-400 ring-emerald-400/40 bg-emerald-400/10',
@@ -58,15 +59,12 @@ export function StreamPatternPanel() {
   }
 
   return (
-    <div className="flex flex-col">
-      <div className="flex items-center justify-between px-3 py-1.5">
-        <span className="flex items-center gap-1.5 text-[11px] font-semibold text-foreground">
-          <Waves size={12} className="text-primary" /> 周期流识别
-        </span>
-        <span className="font-hex text-[10px] text-muted-foreground">
-          {patterns.length} 条{activeAp ? ' · 当前 AP' : ''}
-        </span>
-      </div>
+    <CollapsibleSection
+      storageKey="stream-pattern"
+      title="周期流识别"
+      icon={<Waves size={12} className="shrink-0 text-primary" />}
+      meta={`${patterns.length} 条${activeAp ? ' · 当前 AP' : ''}`}
+    >
       {/* 周期流列表：max-h 限制高度并内部滚动。
           必须同时给 min-h-0 + overflow-y-auto：父级是 flex 列，默认 min-height:auto 会让
           容器被内容撑开、行溢出到面板外压住中列批量导出条（曾出现该压盖）。 */}
@@ -127,6 +125,6 @@ export function StreamPatternPanel() {
           </div>
         </div>
       )}
-    </div>
+    </CollapsibleSection>
   );
 }

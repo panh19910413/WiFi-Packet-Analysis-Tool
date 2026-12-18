@@ -1,8 +1,8 @@
 // ============ 多文件会话源文件面板：展示参与时间线拼接的抓包清单 ============
 // 仅在多文件会话（state.sourceFiles 非空）时渲染；单文件/流式会话不占位。
-import { useState } from 'react';
-import { ChevronDown, ChevronRight, Files, TriangleAlert } from 'lucide-react';
+import { Files, TriangleAlert } from 'lucide-react';
 import { useAnalysis } from '@/lib/analysis-store';
+import { CollapsibleSection } from './CollapsibleSection';
 
 function fmtBytes(n: number): string {
   if (n >= 1073741824) return (n / 1073741824).toFixed(2) + ' GB';
@@ -20,7 +20,6 @@ function fmtClock(ms: number): string {
 
 export function SourceFilesPanel() {
   const { state } = useAnalysis();
-  const [open, setOpen] = useState(true);
   const sources = state.summary?.sources ?? [];
   if (!sources.length) return null;
 
@@ -33,21 +32,13 @@ export function SourceFilesPanel() {
   const span = Math.max(1, spanEnd - spanStart);
 
   return (
-    <div className="flex flex-col">
-      <button
-        onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center gap-1.5 px-3 py-1.5 text-left transition-colors duration-150 hover:bg-accent/40"
-      >
-        {open ? <ChevronDown size={12} className="text-primary" /> : <ChevronRight size={12} className="text-muted-foreground" />}
-        <Files size={12} className="text-sky-400" />
-        <span className="text-[11px] font-semibold tracking-wide text-muted-foreground">源文件时间线</span>
-        <span className="ml-auto font-hex text-[10.5px] text-muted-foreground">
-          {sources.length} 个 · {totalFrames.toLocaleString()} 帧 · {fmtBytes(totalSize)}
-        </span>
-      </button>
-
-      {open && (
-        <div className="thin-scroll max-h-[168px] min-h-0 shrink-0 overflow-y-auto overflow-x-hidden px-2 pb-2">
+    <CollapsibleSection
+      storageKey="source-files"
+      title="源文件时间线"
+      icon={<Files size={12} className="shrink-0 text-sky-400" />}
+      meta={`${sources.length} 个 · ${totalFrames.toLocaleString()} 帧 · ${fmtBytes(totalSize)}`}
+    >
+      <div className="thin-scroll max-h-[168px] min-h-0 shrink-0 overflow-y-auto overflow-x-hidden px-2 pb-2">
           {warnCount > 0 && (
             <p className="mb-1.5 flex items-start gap-1 rounded border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-[10.5px] leading-snug text-amber-300">
               <TriangleAlert size={11} className="mt-0.5 shrink-0" />
@@ -84,8 +75,7 @@ export function SourceFilesPanel() {
               );
             })}
           </ul>
-        </div>
-      )}
-    </div>
+      </div>
+    </CollapsibleSection>
   );
 }
