@@ -169,20 +169,22 @@ function WorkbenchInner() {
               {/* 窄屏（<xl）下整列按内容自然高度展开并随外层滚动，避免固定 max-height 把流列表挤出可视区；
                   xl 及以上左列锁定视口高度，流列表吃掉剩余空间 */}
               <section className="flex min-h-0 flex-col xl:flex-1">
-                <div className="shrink-0 border-b border-border/60">
+                {/* 上方四个区块都是 shrink-0 固定高度：多 STA 时目标组展开会把下方流列表挤到 0 高，
+                    因此各自限制最大高度并内部滚动，保证 FlowList 始终有可见空间 */}
+                <div className="max-h-[26vh] shrink-0 overflow-y-auto border-b border-border/60">
                   <ApOverviewPanel />
                 </div>
-                <div className="shrink-0 border-b border-border/60">
+                <div className="max-h-[30vh] shrink-0 overflow-y-auto border-b border-border/60">
                   <TargetGroupPanel />
                 </div>
                 {/* 多文件会话才渲染：展示参与时间线拼接的源文件清单 */}
-                <div className="shrink-0 border-b border-border/60">
+                <div className="max-h-[18vh] shrink-0 overflow-y-auto border-b border-border/60">
                   <SourceFilesPanel />
                 </div>
-                <div className="shrink-0 border-b border-border/60">
+                <div className="max-h-[18vh] shrink-0 overflow-y-auto border-b border-border/60">
                   <StreamPatternPanel />
                 </div>
-                <div className="min-h-[320px] xl:min-h-0 xl:flex-1">
+                <div className="min-h-[320px] xl:min-h-[180px] xl:flex-1">
                   <FlowList />
                 </div>
               </section>

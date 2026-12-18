@@ -1,6 +1,6 @@
 // ============ STA-AP 流列表：健康分环 + 流量统计，点击过滤异常表 ============
 // 支持按 activeGroupId（目标组 / AP 总览选中的 AP）收敛范围，标题显示当前 AP 范围并可一键清除
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, CheckCircle2, Search, Wifi, X } from 'lucide-react';
 import { useAnalysis } from '@/lib/analysis-store';
 import { VirtualList } from './VirtualList';
@@ -127,6 +127,16 @@ export function FlowList() {
   const { state, dispatch } = useAnalysis();
   const allFlows = state.summary?.flows ?? [];
   const [q, setQ] = useState('');
+  const listBoxRef = useRef<HTMLDivElement>(null);
+
+  // 排查用：多 STA 时上方区块会把流列表挤到 0 高，这里记录实际可用高度便于确认修复生效
+  useEffect(() => {
+    const el = listBoxRef.current;
+    if (!el) return;
+    const h = el.clientHeight;
+    console.log(`[FlowList] 流列表可视高度=${h}px，流数=${allFlows.length}`);
+    if (h < 40) console.warn('[FlowList] 流列表高度过小，可能被上方区块挤压');
+  }, [allFlows.length, state.activeGroupId]);
 
   // 目标组 / AP 总览选中的 AP：activeGroupId 形如 tg_<bssid 去冒号>
   const activeGroup = useMemo(
@@ -197,7 +207,7 @@ export function FlowList() {
           </button>
         )}
       </div>
-      <div className="thin-scroll min-h-0 flex-1 overflow-y-auto p-2.5">
+      <div ref={listBoxRef} className="thin-scroll min-h-0 flex-1 overflow-y-auto p-2.5">
         {allFlows.length === 0 ? (
           <p className="px-2 py-8 text-center text-[11px] text-muted-foreground">
             未识别到 STA↔AP 数据流（文件可能不含 802.11 数据帧）
