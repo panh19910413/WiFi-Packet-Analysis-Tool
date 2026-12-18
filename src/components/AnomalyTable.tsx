@@ -113,12 +113,34 @@ export function AnomalyTable() {
     // 严重度优先排序，保证「严重」异常点不被海量提示淹没
     const rank = { critical: 0, warning: 1, info: 2 } as const;
     return [...arr].sort((x, y) => rank[x.severity] - rank[y.severity] || x.tsMs - y.tsMs);
-  }, [s, state.selectedFlowId, sev, compiled]);
+  }, [s, state.activeGroupId, state.selectedFlowId, sev, compiled]);
+
+  // 目标组内该 AP 下的全部 STA 流（多 STA 单 AP 时供用户逐个切换查看）
+  const groupStas = useMemo(() => {
+    if (!s || !state.activeGroupId) return [];
+    const bssid = state.activeGroupId.replace(/^tg_/, '');
+    return s.flows
+      .filter((f) => f.apMac.replace(/:/g, '') === bssid)
+      .sort((a, b) => (b.upFrames + b.downFrames) - (a.upFrames + a.downFrames));
+  }, [s, state.activeGroupId]);
+
+  // 行内 MAC 展示：按 flowId 反查 STA/AP，避免每行重复查找
+  const flowMacs = useMemo(() => {
+    const m = new Map<string, { sta: string; ap: string }>();
+    for (const f of s?.flows ?? []) m.set(f.id, { sta: f.staMac, ap: f.apMac });
+    return m;
+  }, [s]);
 
   const flowLabel = useMemo(() => {
     const f = s?.flows.find((x) => x.id === state.selectedFlowId);
-    return f ? `${f.staMac} ⇄ ${f.apMac}` : '全部 STA-AP 流';
-  }, [s, state.selectedFlowId]);
+    if (f) return `${f.staMac} ⇄ ${f.apMac}`;
+    if (state.activeGroupId) {
+      const bssid = state.activeGroupId.replace(/^tg_/, '');
+      const ap = s?.flows.find((x) => x.apMac.replace(/:/g, '') === bssid)?.apMac;
+      return ap ? `全部 STA ⇄ ${ap}` : '全部 STA-AP 流';
+    }
+    return '全部 STA-AP 流';
+  }, [s, state.selectedFlowId, state.activeGroupId]);
 
   const counts = useMemo(() => {
     const c = { critical: 0, warning: 0, info: 0 };
@@ -203,6 +225,38 @@ export function AnomalyTable() {
         )}
       </div>
 
+      {/* 目标组内 STA 切换：多 STA 单 AP 时逐个查看，或直接看全 STA 汇总 */}
+      {groupStas.length > 1 && (
+        <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border/40 bg-card/30 px-3 py-1.5">
+          <span className="mr-0.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">STA</span>
+          <button
+            onClick={() => dispatch({ type: 'SELECT_FLOW', id: null })}
+            className={`rounded px-2 py-0.5 font-hex text-[10.5px] transition-colors duration-150 ${
+              !state.selectedFlowId
+                ? 'bg-primary/20 text-primary ring-1 ring-primary/50'
+                : 'text-muted-foreground hover:bg-secondary hover:text-foreground'
+            }`}
+            title="查看该 AP 下全部 STA 的异常事件"
+          >
+            全部 STA（{groupStas.length}）
+          </button>
+          {groupStas.map((f) => (
+            <button
+              key={f.id}
+              onClick={() => dispatch({ type: 'SELECT_FLOW', id: state.selectedFlowId === f.id ? null : f.id })}
+              className={`rounded px-2 py-0.5 font-hex text-[10.5px] transition-colors duration-150 ${
+                state.selectedFlowId === f.id
+                  ? 'bg-primary/20 text-primary ring-1 ring-primary/50'
+                  : 'text-muted-foreground hover:bg-secondary hover:text-foreground'
+              }`}
+              title={`${f.staMac} ⇄ ${f.apMac}`}
+            >
+              {f.staMac}
+            </button>
+          ))}
+        </div>
+      )}
+
       {/* 表头（证据摘要列右缘可拖拽调宽，双击复位） */}
       <div
         className={`relative grid shrink-0 items-center gap-2 border-b border-border/40 bg-card/50 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground ${minWClass} ${colsClass}`}
@@ -254,6 +308,7 @@ export function AnomalyTable() {
           <AnomalyRow
             key={a.id}
             a={a}
+            macs={flowMacs.get(a.flowId)}
             colsClass={colsClass}
             minWClass={minWClass}
             selected={state.selectedAnomalyId === a.id}
@@ -265,7 +320,7 @@ export function AnomalyTable() {
   );
 }
 
-function AnomalyRow({ a, selected, onSelect, colsClass, minWClass }: { a: AnomalyPoint; selected: boolean; onSelect: (id: string) => void; colsClass: string; minWClass: string }) {
+function AnomalyRow({ a, macs, selected, onSelect, colsClass, minWClass }: { a: AnomalyPoint; macs?: { sta: string; ap: string }; selected: boolean; onSelect: (id: string) => void; colsClass: string; minWClass: string }) {
   const meta = FRAME_STATUS_META[a.type];
   const sev = SEV_META[a.severity];
   return (
@@ -289,6 +344,11 @@ function AnomalyRow({ a, selected, onSelect, colsClass, minWClass }: { a: Anomal
       <span className="min-w-0">
         <span className="block truncate text-[12px] font-medium text-foreground">{a.title}</span>
         <span className="block truncate font-hex text-[10.5px] text-muted-foreground">{a.evidence}</span>
+        {macs && (
+          <span className="block truncate font-hex text-[10px] text-muted-foreground/80 select-text" title={`${macs.sta} ⇄ ${macs.ap}`}>
+            {macs.sta} ⇄ {macs.ap}
+          </span>
+        )}
       </span>
       <span className="whitespace-nowrap text-right font-hex text-[10.5px] text-muted-foreground">
         #{a.contextStart}–{a.contextEnd}
