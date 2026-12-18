@@ -61,6 +61,7 @@ type Action =
   | { type: 'PARSE_DONE_STREAM'; summary: AnalysisSummary; frames: PcapFrame[]; fileHandle: FsaFileHandle }
   | { type: 'PARSE_DONE_MULTI'; summary: AnalysisSummary; frames: PcapFrame[]; sourceFiles: SourceFile[] }
   | { type: 'PARSE_ERROR'; message: string }
+  | { type: 'DISMISS_PARSE_ERROR' }
   | { type: 'SELECT_FLOW'; id: string | null }
   | { type: 'SELECT_ANOMALY'; id: string | null }
   | { type: 'SELECT_FRAME'; index: number | null }
@@ -97,6 +98,7 @@ function reducer(s: AppState, a: Action): AppState {
       return withDerived(ns);
     }
     case 'PARSE_ERROR': return { ...s, parsing: false, parseError: a.message };
+    case 'DISMISS_PARSE_ERROR': return { ...s, parseError: null };
     case 'SELECT_FLOW': return { ...s, selectedFlowId: a.id };
     case 'SELECT_ANOMALY': return { ...s, selectedAnomalyId: a.id, selectedFrameIndex: null };
     case 'SELECT_FRAME': return { ...s, selectedFrameIndex: a.index };
