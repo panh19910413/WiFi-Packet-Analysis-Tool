@@ -50,7 +50,7 @@ export function VirtualList<T>({ items, itemHeight, className = '', overscan = 6
     const prev = el.scrollTop;
     if (prev <= 0) return;
     el.scrollTop = 0;
-    console.log(`[VirtualList] resetKey 变化（${resetKey}）：滚动位置 ${prev}px → 0px`);
+    if (import.meta.env.DEV) console.log(`[VirtualList] resetKey 变化（${resetKey}）：滚动位置 ${prev}px → 0px`);
     recompute();
   }, [resetKey, recompute]);
 

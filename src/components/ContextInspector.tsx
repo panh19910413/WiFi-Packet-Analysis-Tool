@@ -47,31 +47,44 @@ export function ContextInspector() {
   // Hook 必须无条件调用：treeOpen 与协议树懒解码不能放在 early-return 之后，
   // 否则「未选择 → 已选择」切换时 hook 数量变化触发 Rendered more hooks 崩溃
   const centerFrame = anomaly ? state.byIdx.get(anomaly.frameIndex) : undefined;
+  // 上下文帧表里点选某一行后，协议树与高亮跟随该帧（原先 SELECT_FRAME 没有任何消费方，
+  // 点击只改状态、界面毫无反应）。未点选时仍以异常中心帧为准。
+  const activeFrame =
+    anomaly && state.selectedFrameIndex !== null
+      ? state.byIdx.get(state.selectedFrameIndex) ?? centerFrame
+      : centerFrame;
   const [treeOpen, setTreeOpen] = useState(false); // 协议树默认收起，点击标题栏再展开
   const [asyncDissect, setAsyncDissect] = useState<DissectInfo | null>(null);
   const streaming = !!state.fileHandle && !state.source;
   const multi = state.sourceFiles.length > 0;
 
+  // 排查日志：确认点选上下文帧确实改写了 selectedFrameIndex（该状态此前没有消费方，
+  // 点击只改 store、界面无反馈，属「无效点击」；现在它驱动协议树与行高亮）
+  const selectFrame = (index: number | null) => {
+    if (import.meta.env.DEV) console.log('[ContextInspector] 切换查看帧', { from: state.selectedFrameIndex, to: index });
+    dispatch({ type: 'SELECT_FRAME', index });
+  };
+
   // 内存模式：同步懒解码（沿用缓存的 dissect 结果）；多文件会话按 sourceFileId 路由取字节
   const syncDissect = useMemo(() => {
-    if (!centerFrame || streaming) return null;
+    if (!activeFrame || streaming) return null;
     const read = multi ? frameReaderMulti(state.sourceFiles) : frameReader(state.source);
-    const d = ensureDissect(centerFrame, read);
+    const d = ensureDissect(activeFrame, read);
     return d;
-  }, [centerFrame, state.source, state.sourceFiles, streaming, multi, anomaly?.id]);
+  }, [activeFrame, state.source, state.sourceFiles, streaming, multi, anomaly?.id]);
 
   // 流式模式：帧字节按需读盘后懒解码；优先复用扫描阶段已缓存的 dissect
   useEffect(() => {
-    if (!streaming || !centerFrame) { setAsyncDissect(null); return; }
+    if (!streaming || !activeFrame) { setAsyncDissect(null); return; }
     let cancelled = false;
     const reader = frameReaderAsync(state);
     if (!reader) { setAsyncDissect(null); return; }
     void (async () => {
       try {
-        const bytes = await reader(centerFrame);
+        const bytes = await reader(activeFrame);
         if (cancelled) return;
-        if (!bytes) { console.warn('[ContextInspector] stream read failed for frame', centerFrame.index); setAsyncDissect(null); return; }
-        const d = centerFrame.dissect ?? ensureDissect(centerFrame, () => bytes);
+        if (!bytes) { console.warn('[ContextInspector] stream read failed for frame', activeFrame.index); setAsyncDissect(null); return; }
+        const d = activeFrame.dissect ?? ensureDissect(activeFrame, () => bytes);
         if (!cancelled) setAsyncDissect(d ?? null);
       } catch (e) {
         console.error('[ContextInspector] stream dissect failed', e);
@@ -79,7 +92,7 @@ export function ContextInspector() {
       }
     })();
     return () => { cancelled = true; };
-  }, [streaming, centerFrame, state, anomaly?.id]);
+  }, [streaming, activeFrame, state, anomaly?.id]);
 
   const dissect = streaming ? asyncDissect : syncDissect;
 
@@ -163,7 +176,7 @@ export function ContextInspector() {
             {treeOpen ? <ChevronDown size={12} className="text-primary" /> : <ChevronRight size={12} className="text-muted-foreground" />}
             <TreeDeciduous size={12} className="text-primary" />
             <span className="text-[11px] font-semibold tracking-wide text-muted-foreground">
-              协议解码 · 帧 #{anomaly.frameIndex}
+              协议解码 · 帧 #{activeFrame?.index ?? anomaly.frameIndex}
             </span>
             <span className="ml-auto truncate font-hex text-[10px] text-muted-foreground">
               {dissect.layers.slice(-3).join(' → ')}
@@ -199,7 +212,17 @@ export function ContextInspector() {
         <span className="text-[11px] font-semibold tracking-wide text-muted-foreground">
           上下文帧窗口 #{anomaly.contextStart} – #{anomaly.contextEnd}
         </span>
-        <span className="font-hex text-[10px] text-muted-foreground">中心帧 #{anomaly.frameIndex}</span>
+        {state.selectedFrameIndex !== null ? (
+          <button
+            onClick={() => dispatch({ type: 'SELECT_FRAME', index: null })}
+            className="rounded px-1.5 py-0.5 font-hex text-[10px] text-primary ring-1 ring-primary/40 transition-colors duration-150 hover:bg-primary/15"
+            aria-label="回到异常中心帧"
+          >
+            已看 #{state.selectedFrameIndex} · 回到中心帧 #{anomaly.frameIndex}
+          </button>
+        ) : (
+          <span className="font-hex text-[10px] text-muted-foreground">中心帧 #{anomaly.frameIndex} · 点击任意行查看该帧解码</span>
+        )}
       </div>
       <div className="thin-scroll min-h-0 flex-1 overflow-y-auto px-2 pb-3">
         {ctxFrames.length === 0 ? (
@@ -222,8 +245,12 @@ export function ContextInspector() {
               {ctxFrames.map((f) => (
                 <tr
                   key={f.index}
-                  onClick={() => dispatch({ type: 'SELECT_FRAME', index: f.index })}
-                  className={`cursor-pointer border-b border-border/30 transition-colors duration-100 hover:bg-accent/40 ${rowClass(f, anomaly.frameIndex)}`}
+                  // 再次点击同一行 = 取消选中，回到异常中心帧
+                  onClick={() => selectFrame(state.selectedFrameIndex === f.index ? null : f.index)}
+                  title={`点击查看帧 #${f.index} 的协议解码`}
+                  className={`cursor-pointer border-b border-border/30 transition-colors duration-100 hover:bg-accent/40 ${rowClass(f, activeFrame?.index ?? null)} ${
+                    state.selectedFrameIndex === f.index ? 'shadow-[inset_0_0_0_1px_var(--color-primary)]' : ''
+                  }`}
                 >
                   <td className="px-1.5 py-1 font-hex text-muted-foreground">{f.index}</td>
                   <td className="px-1.5 py-1 font-hex whitespace-nowrap text-foreground/80">{fmtTime(f.tsMs)}</td>

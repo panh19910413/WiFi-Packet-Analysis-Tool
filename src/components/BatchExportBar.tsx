@@ -72,7 +72,7 @@ export function BatchExportBar() {
       for (const a of selected) {
         if (cancelRef.current) {
           // 取消后必须一并清掉上一轮的产物信息，否则再进来会混用旧的「已写入 X 个窗口」
-          console.log('[batch-export] 用户取消，已处理', i, '个窗口');
+          if (import.meta.env.DEV) console.log('[batch-export] 用户取消，已处理', i, '个窗口');
           setPhase('idle');
           setSavedTo(null);
           setBackupCount(0);
@@ -164,6 +164,8 @@ export function BatchExportBar() {
             className={`whitespace-nowrap rounded px-1.5 py-0.5 text-[10.5px] transition-colors duration-150 ${
               groups.has(g) ? 'bg-primary/15 text-primary ring-1 ring-primary/40' : 'text-muted-foreground hover:bg-secondary'
             }`}
+            aria-pressed={groups.has(g)}
+            aria-label={`${groups.has(g) ? '取消导出' : '加入导出'}${GROUP_LABEL[g]}异常点`}
           >
             {GROUP_LABEL[g]}
           </button>

@@ -19,7 +19,7 @@ export function hasTextSelection(): boolean {
 export function onClickUnlessSelecting(fn: () => void): () => void {
   return () => {
     if (hasTextSelection()) {
-      console.log('[text-selection] 检测到文本选区，跳过本次行选中');
+      if (import.meta.env.DEV) console.log('[text-selection] 检测到文本选区，跳过本次行选中');
       return;
     }
     fn();

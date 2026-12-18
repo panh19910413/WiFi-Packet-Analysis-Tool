@@ -57,12 +57,15 @@ export function TargetGroupPanel() {
                 <button
                   onClick={() => setOpenId(open ? null : g.id)}
                   className="mt-0.5 shrink-0 text-muted-foreground hover:text-foreground"
-                  aria-label="展开判定依据"
+                  aria-expanded={open}
+                  aria-label={open ? `收起 ${g.ssid ?? g.bssid} 的判定依据` : `展开 ${g.ssid ?? g.bssid} 的判定依据`}
                 >
                   {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
                 </button>
                 <button
                   onClick={onClickUnlessSelecting(() => dispatch({ type: 'SELECT_GROUP', id: active ? null : g.id }))}
+                  aria-pressed={active}
+                  aria-label={`${active ? '取消选中' : '选中'}目标组 ${g.ssid ?? g.bssid}`}
                   className="min-w-0 flex-1 text-left"
                 >
                   <div className="flex items-center gap-1.5">
@@ -82,6 +85,8 @@ export function TargetGroupPanel() {
                   onClick={() => dispatch({ type: 'PIN_GROUP', bssid: g.bssid })}
                   className="mt-0.5 shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:bg-secondary hover:text-primary"
                   title="人工指定该组为分析目标"
+                  aria-label={`人工指定 ${g.ssid ?? g.bssid} 为分析目标`}
+                  aria-pressed={g.manual}
                 >
                   <Pin size={11} />
                 </button>
