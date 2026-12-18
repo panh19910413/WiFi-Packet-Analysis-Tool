@@ -19,7 +19,7 @@
 - `src/lib/demo-library.ts` — 典型异常 pcap 合成库（DEMO_SCENARIOS 共 13 场景：10 个 2.4G/5G + 3 个 6GHz WiFi 6E/7）；手工构造 Radiotap+802.11 字节流，linktype 0（无 radiotap）或 127（带 radiotap，6GHz 场景用）。
 - 频段识别链路：`pcap-parser.ts` 导出 `freqToBand(mhz)`（2.4G/5G/6G 划分）与 `freqOfChannel(ch, f?)`（信道号→中心频点，6GHz 为 5950+5n）；PcapFrame.band 在解析时打标；`ap-utilization.ts` 按帧投票输出 AP 主导 band；ApUtilizationPanel 以徽标展示（6G=violet、5G=sky、2.4G=emerald）。
 - 多 STA 场景的 AP 视角：`src/lib/ap-overview.ts` 的 `buildApOverview` 把 flows/anomalies/utilization 按 BSSID 归并成总览表；utilization 只用于补充已有 AP 的画像，**不得**因 utilization 单独建行——`analyzeApUtilization` 会把只发 Beacon 的 AP 也纳入，这类 AP 无数据流，单独成行会显示「0 STA 0 帧 占用 100%」的误导条目。`activeGroupId`（形如 `tg_<bssid 去冒号>`）是 AP 范围选择的唯一来源，FlowList / AnomalyTable / ApUtilizationPanel / StreamPatternPanel 均据此收敛。
-- 三栏布局断点：`xl`（1280px）以下为 `grid-cols-1` 纵向堆叠，`main` 需 `overflow-y-auto`、grid 用 `min-h-full`（不能用 `h-full`），否则固定高度会把左栏下方的流列表裁掉；`xl` 及以上左栏锁定视口高度，`FlowList` 用 `xl:flex-1` 吃掉剩余高度。
+- 三栏布局断点：`xl`（1280px）以下为 `grid-cols-1` 纵向堆叠，`main` 需 `overflow-y-auto`、grid 用 `min-h-full`（不能用 `h-full`），否则固定高度会把左栏下方的流列表裁掉；`xl` 及以上左栏 section 必须显式 `xl:h-full`——ResizablePane 内部的 `min-w-0 flex-1 overflow-hidden` 包裹层是块级 div 而非 flex 容器，写 `xl:flex-1` 不生效，section 只按内容收缩、流列表吃不到剩余高度；`FlowList` 外层再用 `xl:flex-1`。`ResizablePane` 的拖拽宽度只能经 CSS 变量并在 `xl` 生效（`w-full xl:w-[var(--pane-w)]`），直接 `style={{width}}` 会让窄屏单列布局只剩 300px 并留出右侧空白，拖拽手柄需 `hidden xl:block`。左栏各区块的常驻包裹 div 带 `border-b`，组件在空数据时返回 null（如 SourceFilesPanel 单文件会话）必须同步用条件渲染包裹层，否则留下一条悬空分割线。
 
 ## Lessons
 - TS5+ BlobPart 不接受 `Uint8Array<ArrayBufferLike>`：向 new Blob([...]) 传入外部持有的 typed array 时需 `bytes.slice().buffer as ArrayBuffer` 拷贝；类内部字段声明用 `Uint8Array<ArrayBuffer>[]` 收窄。
