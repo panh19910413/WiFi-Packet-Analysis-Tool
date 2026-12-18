@@ -338,6 +338,7 @@ export function AnomalyTable() {
             key={a.id}
             a={a}
             macs={flowMacs.get(a.flowId)}
+            showMacs={!state.selectedFlowId}
             colsClass={colsClass}
             minWClass={minWClass}
             selected={state.selectedAnomalyId === a.id}
@@ -349,7 +350,7 @@ export function AnomalyTable() {
   );
 }
 
-function AnomalyRow({ a, macs, selected, onSelect, colsClass, minWClass }: { a: AnomalyPoint; macs?: { sta: string; ap: string }; selected: boolean; onSelect: (id: string) => void; colsClass: string; minWClass: string }) {
+function AnomalyRow({ a, macs, showMacs, selected, onSelect, colsClass, minWClass }: { a: AnomalyPoint; macs?: { sta: string; ap: string }; showMacs: boolean; selected: boolean; onSelect: (id: string) => void; colsClass: string; minWClass: string }) {
   const meta = FRAME_STATUS_META[a.type];
   const sev = SEV_META[a.severity];
   return (
@@ -373,7 +374,7 @@ function AnomalyRow({ a, macs, selected, onSelect, colsClass, minWClass }: { a: 
       <span className="min-w-0">
         <span className="block truncate text-[12px] font-medium text-foreground">{a.title}</span>
         <span className="block truncate font-hex text-[10.5px] text-muted-foreground">{a.evidence}</span>
-        {macs && (
+        {macs && showMacs && (
           <span className="block truncate font-hex text-[10px] text-muted-foreground/80 select-text" title={`${macs.sta} ⇄ ${macs.ap}`}>
             {macs.sta} ⇄ {macs.ap}
           </span>

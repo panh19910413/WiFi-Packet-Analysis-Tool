@@ -1,12 +1,13 @@
 // ============ 异常点上下文检查器：结论卡 + 帧窗口 + 协议树 + 小 pcap 导出（支持流式按需读盘）============
 import { useEffect, useMemo, useState } from 'react';
-import { BookMarked, ChevronDown, ChevronRight, Download, FileSearch, PackageOpen, TreeDeciduous, TriangleAlert } from 'lucide-react';
+import { BookMarked, ChevronDown, ChevronRight, Download, PackageOpen, TreeDeciduous, TriangleAlert } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAnalysis, anomalyById, frameReader, frameReaderMulti, frameReaderAsync, buildContextPcap } from '@/lib/analysis-store';
 import { outputArtifact } from '@/lib/output-store';
 import { ensureDissect } from '@/lib/dissect';
 import { FRAME_STATUS_META, type FrameStatus, type PcapFrame, type DissectInfo } from '@/types/pcap';
 import { basisOf } from '@/lib/protocol-basis';
+import { InspectorOverview } from './InspectorOverview';
 
 const SEV_META = {
   critical: { label: '严重', cls: 'bg-red-500/15 text-red-400 ring-red-500/40' },
@@ -99,19 +100,9 @@ export function ContextInspector() {
 
   if (!state.summary) return null;
 
-  if (!anomaly) {
-    return (
-      <div className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center">
-        <div className="grid size-12 place-items-center rounded-full bg-muted/60 ring-1 ring-border/60">
-          <FileSearch size={20} className="text-muted-foreground" />
-        </div>
-        <p className="text-[13px] font-medium text-foreground">未选择异常点</p>
-        <p className="max-w-[240px] text-[11px] leading-relaxed text-muted-foreground">
-          在中间「异常事件」列表中点击任意一行，这里会展开该问题点的结论、证据映射与上下文帧窗口。
-        </p>
-      </div>
-    );
-  }
+  // 未选中时不再留一块 420px 的空白占位：改为会话概览（范围 / 指标 / 异常构成），
+  // 让人不点也能先看清全局，点开明细后仍回到检查器本体
+  if (!anomaly) return <InspectorOverview />;
 
   const sev = SEV_META[anomaly.severity];
   const meta = FRAME_STATUS_META[anomaly.type as FrameStatus] ?? FRAME_STATUS_META['retransmit'];
