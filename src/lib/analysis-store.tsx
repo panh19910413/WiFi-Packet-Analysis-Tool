@@ -435,6 +435,11 @@ function buildStreamSummary(frames: PcapFrame[], linktype: number, fileName: str
     flowMap.get(key)!.push(f.index);
   }
   const byIdx = new Map(frames.map((f) => [f.index, f]));
+  // 与 analyzePcap 同口径：Beacon/Probe Response 的 SSID 按 BSSID 索引，回填给该 AP 下的数据流
+  const bssidSsid = new Map<string, string>();
+  for (const f of frames) {
+    if (f.ssid && f.apMac && !bssidSsid.has(f.apMac)) bssidSsid.set(f.apMac, f.ssid);
+  }
   const flows = [];
   for (const [key, idxs] of flowMap) {
     if (idxs.length < 3) continue;
@@ -458,7 +463,7 @@ function buildStreamSummary(frames: PcapFrame[], linktype: number, fileName: str
     let dominant: string | undefined; let best = 0;
     for (const [sc, n] of svcCount) if (n > best) { best = n; dominant = sc; }
     flows.push({
-      id: key, staMac, apMac, ssid, frames: idxs,
+      id: key, staMac, apMac, ssid: ssid ?? bssidSsid.get(apMac), frames: idxs,
       upFrames: up, downFrames: down, bytesUp: bUp, bytesDown: bDown,
       firstTs: first.tsMs, lastTs: last.tsMs, durationMs: last.tsMs - first.tsMs,
       retransmits: retrans, anomalyCount: anom, healthScore: health,
