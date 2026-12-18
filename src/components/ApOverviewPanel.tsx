@@ -48,7 +48,7 @@ function ApRow({ ap, active, onSelect }: { ap: ApOverview; active: boolean; onSe
               {ap.healthScore}
             </span>
           </div>
-          <div className="truncate font-hex text-[10px] text-muted-foreground">{ap.apMac}</div>
+          <div className="truncate font-hex text-[10px] text-muted-foreground select-text">{ap.apMac}</div>
           <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-hex text-[10px] text-muted-foreground">
             <span className="text-foreground/80">{ap.staCount} STA</span>
             <span>{ap.frames} 帧</span>

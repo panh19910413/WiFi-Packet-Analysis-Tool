@@ -219,7 +219,7 @@ export function TimeSequenceView() {
                   className="flex w-full items-center gap-2 border-b border-border/40 px-2 py-1.5 text-left transition-colors hover:bg-accent/40"
                 >
                   <Radio size={12} className="shrink-0 text-primary" />
-                  <span className="font-hex text-[11px] font-semibold text-foreground">
+                  <span className="font-hex text-[11px] font-semibold text-foreground select-text">
                     {g.apMac === 'global' ? '全局 / 广播' : g.apMac}
                   </span>
                   {g.ssid && <span className="truncate text-[10.5px] text-muted-foreground">· {g.ssid}</span>}
@@ -235,7 +235,7 @@ export function TimeSequenceView() {
                     {g.lanes.map((lane) => (
                       <div key={lane.key} className="group/lane mb-1 flex items-center">
                         <span
-                          className="shrink-0 truncate pr-2 font-hex text-[10px] text-muted-foreground"
+                          className="shrink-0 truncate pr-2 font-hex text-[10px] text-muted-foreground select-text"
                           style={{ width: macCol }}
                           title={`${lane.staMac} ⇄ ${lane.apMac}`}
                         >
