@@ -26,8 +26,9 @@
 - `src/components/VirtualList.tsx` — 定高虚拟列表，`resetKey` prop 变化时把 `scrollTop` 归零（容器 DOM 节点复用，切视图/换筛选后不重置会停在旧位置甚至超出新列表总高度显示空白）。调用方须把自身筛选维度拼进 resetKey：FlowList 用 `activeGroupId|搜索词`，AnomalyTable 用 `activeGroupId|selectedFlowId|严重级|过滤源`。
 
 ## Lessons
-- Prism 抓包（真实 Cisco/Aironet 嗅探）的 linktype 是 **119**（LINKTYPE_PRISM_HEADER），147 只是历史误用值，两者都要认；头长度取 offset 4 的 msglen（通常 144），写死 144 遇到非标准长度会整帧错位。只认 147 时真实 Prism 抓包解析出 0 帧、0 流、0 异常。
+- Prism 抓包（真实 Cisco/Aironet 嗅探）的 linktype 是 **119**（LINKTYPE_PRISM_HEADER），147 只是历史误用值，两者都要认；头长度取 offset 4 的 msglen（通常 144），写死 144 遇到非标准长度会整帧错位。只认 147 时真实 Prism 抓包解析出 0 帧、0 流、0 异常。头内两套布局并存，字段码靠实测确定：AVS 条目式（offset 24 起 did(4)+status(2)+len(2)+data，**字段码在 did 高 16 位**，低 16 位是版本 0x44：3=channel 4=rssi 6=signal 8=rate），定长 hosttime 式（32=channel 36=rssi 44=signal 52=rate）作兜底。**rssi 是未标定的设备相对值（实测同一抓包值域 -21..42），绝不能当 dBm 写进 signalDbmHint**，否则弱信号诊断全量误报；只有 signal 字段落在 -128..0 才认定为 dBm。
 - 管理帧地址图与数据帧不同：Beacon 是 addr1=DA（常为广播）/addr2=TA(AP)/addr3=BSSID，Probe Response 是 addr1=DA(STA)/addr2=TA(AP)/addr3=BSSID。沿用 `dir==='unknown'` 分支会让广播地址变成 AP，真实抓包里凭空出现 `FF:FF:FF:FF:FF:FF` 为 BSSID 的伪 AP 与伪流；另外 AP 自身发出的组播（STP BPDU 01:80:C2:00:00:00，SA=BSSID）走下行分支会生成「AP → 自己」的流，需 `staMac===apMac` 兜底剔除。
+- 建流逻辑有两份同口径复刻：`analyzePcap`（内存）与 `analysis-store.tsx` 的 `buildStreamSummary`（流式）。SSID 只出现在 Beacon/Probe Response 上，而这两类管理帧的 `staMac` 被置空、不属于任何 STA 流，所以流里的 `ssid` 恒为空——必须按 BSSID 建索引回填（`bssidSsid.get(apMac)`），且两处都要改，只改一处会让流式模式继续显示「ssid 缺失」。
 - AP 利用率的 `grade` 同时看占用率与重传率，但只发 Beacon 的邻区 BSS 重传率必然算成 100%，会把 0.1% 占用的信道判成「繁忙」并抢走「压力最大」标题位。无数据帧的 BSS 不参与重传判级，ApUtilizationPanel 用 `hasDataFlow` 把它排到末尾、打「仅信标」标注并排除出标题位。
 - 卡片外层不能用 `<button>` 再嵌独立按钮：`UtilCard` 里「查看依据」是 button，嵌套过会触发 React「button cannot be a descendant of button」hydration 校验错误。外层改 `div role="button" tabIndex={0}` + Enter/Space 处理，键盘可达性不丢，内层按钮才是合法结构。
 - TS5+ BlobPart 不接受 `Uint8Array<ArrayBufferLike>`：向 new Blob([...]) 传入外部持有的 typed array 时需 `bytes.slice().buffer as ArrayBuffer` 拷贝；类内部字段声明用 `Uint8Array<ArrayBuffer>[]` 收窄。

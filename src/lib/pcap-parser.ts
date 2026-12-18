@@ -219,9 +219,63 @@ export function decodeFrame(data: Uint8Array, origLen: number, index: number, ts
       const msglen = data[4] | (data[5] << 8) | (data[6] << 16) | (data[7] << 24);
       if (msglen >= 16 && msglen < data.length) hl = msglen;
     }
+    if (data.length >= 24) parsePrismMeta(f, data, hl);
     if (data.length > hl) { parse80211(f, data.subarray(hl)); }
   }
   return f;
+}
+
+/**
+ * Prism 头元数据：信道、速率、信号。
+ * 两套布局在真实抓包里并存，字段码都靠实测确认：
+ *   AVS 条目式（offset 24 起，每条 did(4)+status(2)+len(2)+data，字段码在 did 高 16 位）：
+ *     1=hosttime 2=mactime 3=channel 4=rssi 6=signal 8=rate
+ *   定长 hosttime 式：32=channel 36=rssi 44=signal 48=noise 52=rate
+ * 先按 AVS 试探，读不到信道再用定长布局兜底。
+ * 注意 rssi 是设备原始相对值（实测同一抓包值域 -21..42，既非 dBm 也不是 0-100 质量分），
+ * 绝不能当 dBm 写进 signalDbmHint，否则弱信号诊断会全量误报；只有 signal 字段
+ * 落在 -128..0 时才认定为 dBm。
+ */
+function parsePrismMeta(f: FrameExt, d: Uint8Array, hdrLen: number) {
+  const u32 = (o: number) => (d[o] | (d[o + 1] << 8) | (d[o + 2] << 16) | (d[o + 3] << 24)) >>> 0;
+  const i32 = (o: number) => { const v = u32(o); return v > 0x7fffffff ? v - 0x100000000 : v; };
+  let channel: number | undefined, rate: number | undefined, signal: number | undefined, rssi: number | undefined;
+
+  let p = 24;
+  let guard = 0;
+  while (p + 8 <= hdrLen && guard++ < 64) {
+    const did = u32(p);
+    const len = d[p + 6] | (d[p + 7] << 8);
+    const code = did >>> 16;
+    const body = p + 8;
+    if (body + len > hdrLen) break;
+    if (len === 4) {
+      const v = i32(body);
+      if (code === 3) channel = v;
+      else if (code === 4) rssi = v;
+      else if (code === 6) signal = v;
+      else if (code === 8) rate = v;
+    }
+    if (did === 0 && len === 0) break; // 空条目视为结束（实测抓包尾部存在未对齐块）
+    p = body + len;
+  }
+  // 定长布局兜底：信道在 offset 32。AVS 抓包此处读到的会是 did 值（远超信道范围）而被过滤。
+  if (channel === undefined && hdrLen >= 40) {
+    const ch = i32(32);
+    if (ch > 0 && ch <= 233) channel = ch;
+  }
+  if (channel !== undefined) {
+    if (channel >= 5000) { f.channelFreqMHz = channel; f.channel = channelToFreq(channel); }
+    else if (channel > 0 && channel <= 233) {
+      f.channel = channel;
+      const fq = freqOfChannel(channel, f);
+      if (fq) { f.channelFreqMHz = fq; f.band = freqToBand(fq); }
+    }
+  }
+  // Prism 的 rate 与 radiotap 同为 500kbps 单位
+  if (rate !== undefined && rate > 0) f.rateKbps = rate / 2;
+  if (signal !== undefined && signal < 0 && signal >= -128) f.signalDbmHint = signal;
+  if (rssi !== undefined && rssi >= 0 && rssi <= 100) f.ssiQuality = rssi;
 }
 
 function parse80211(f: FrameExt, d: Uint8Array) {
@@ -532,6 +586,12 @@ export function analyzePcap(buf: ArrayBuffer, fileName: string, fileSize: number
     }, undefined);
   }
   const byIdx = new Map(frames.map((f) => [f.index, f]));
+  // SSID 只出现在 Beacon/Probe Response 上，而这些管理帧不属于任何 STA 流，
+  // 不按 BSSID 建索引回填的话，真实抓包里每条流都会显示「ssid 缺失」。
+  const bssidSsid = new Map<string, string>();
+  for (const f of frames) {
+    if (f.ssid && f.apMac && !bssidSsid.has(f.apMac)) bssidSsid.set(f.apMac, f.ssid);
+  }
   const flows: StaApFlow[] = [];
   for (const [key, idxs] of flowMap) {
     if (idxs.length < 3) continue;
@@ -555,7 +615,7 @@ export function analyzePcap(buf: ArrayBuffer, fileName: string, fileSize: number
     let dominant: string | undefined; let best = 0;
     for (const [s, n] of svcCount) if (n > best) { best = n; dominant = s; }
     flows.push({
-      id: key, staMac, apMac, ssid, frames: idxs,
+      id: key, staMac, apMac, ssid: ssid ?? bssidSsid.get(apMac), frames: idxs,
       upFrames: up, downFrames: down, bytesUp: bUp, bytesDown: bDown,
       firstTs: first.tsMs, lastTs: last.tsMs, durationMs: dur,
       retransmits: retrans, anomalyCount: anom, healthScore: health,
