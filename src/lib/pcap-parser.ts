@@ -5,6 +5,21 @@ import { detectAnomalies } from './diagnostics';
 const MAC = (b: Uint8Array, o: number) =>
   Array.from(b.slice(o, o + 6), (x) => x.toString(16).padStart(2, '0')).join(':').toUpperCase();
 
+/** 广播地址 */
+export const BROADCAST_MAC = 'FF:FF:FF:FF:FF:FF';
+
+/**
+ * 是否为组播/广播地址（首字节最低位 = 1）。
+ * 下行帧的 addr1 是接收方，可能是广播（FF:FF:FF:FF:FF:FF）或 IPv4 组播
+ * （01:00:5E:xx:xx:xx，如 mDNS 224.0.0.251）——这类地址不是 STA，
+ * 若直接当作 staMac 会凭空多出「STA」，导致 AP 下 STA 数量统计虚高。
+ */
+export function isGroupMac(mac?: string): boolean {
+  if (!mac) return false;
+  const first = parseInt(mac.slice(0, 2), 16);
+  return Number.isFinite(first) && (first & 0x01) === 1;
+}
+
 /** 读取某帧的原始字节（跳过 pcap record header；pcapng EPB 直接定位数据区） */
 export function getFrameBytes(source: ArrayBuffer, f: PcapFrame): Uint8Array | null {
   const u8 = new Uint8Array(source);
@@ -215,8 +230,28 @@ function parse80211(f: FrameExt, d: Uint8Array) {
   const toDS = !!(fc & 0x0100), fromDS = !!(fc & 0x0200);
   f.addr1 = MAC(d, 4); f.addr2 = MAC(d, 10); f.addr3 = MAC(d, 16);
   let hdr = 24;
-  if (toDS && !fromDS) { f.dir = 'ul'; f.staMac = f.addr2; f.apMac = f.addr3; }
-  else if (!toDS && fromDS) { f.dir = 'dl'; f.staMac = f.addr1; f.apMac = f.addr3; }
+  if (toDS && !fromDS) {
+    // 上行：addr1=BSSID addr2=SA(STA) addr3=DA(目的地址)
+    // DA 为广播/组播时（如 ARP 广播、mDNS）它不是 BSSID，AP 归属应取 addr1。
+    f.dir = 'ul';
+    f.staMac = f.addr2;
+    f.apMac = f.addr1;
+    if (isGroupMac(f.addr3)) f.groupAddr = f.addr3;
+  }
+  else if (!toDS && fromDS) {
+    // 下行：addr1=RA(接收方) addr2=TA(AP) addr3=SA(源)
+    // RA 为广播/组播时（如 mDNS 224.0.0.251、ARP 广播）它不是 STA，
+    // 归属 STA 应取 addr3（源地址，即真正发起的对端）；addr3 也是组播时则无 STA 归属。
+    f.dir = 'dl';
+    f.apMac = f.addr2;
+    const ra = f.addr1;
+    if (isGroupMac(ra)) {
+      f.staMac = isGroupMac(f.addr3) ? undefined : f.addr3;
+      f.groupAddr = ra;
+    } else {
+      f.staMac = ra;
+    }
+  }
   else if (toDS && fromDS) { f.dir = 'ds'; f.addr4 = MAC(d, 24); hdr = 30; f.staMac = f.addr4; f.apMac = f.addr3; }
   else { f.dir = 'unknown'; f.staMac = f.addr2; f.apMac = f.addr1; }
   if (type === 2 && subtype >= 8 && hdr !== 30) hdr = 26; // QoS：+2B seqctl（4地址帧保持 30）
@@ -249,7 +284,13 @@ function parse80211(f: FrameExt, d: Uint8Array) {
       f.serviceHint = subtype === 0 ? '802.11 Association Request' : '802.11 Reassociation Request';
     }
   }
-  if (type === 0 && subtype === 4) { f.probeReq = true; f.serviceHint = '802.11 Probe Request'; }
+  if (type === 0 && subtype === 4) {
+    f.probeReq = true;
+    f.serviceHint = '802.11 Probe Request';
+    // Probe Request：addr1=DA(常为广播 FF:FF:FF:FF:FF:FF) addr2=SA(STA) addr3=BSSID(常为广播)
+    // 旧代码把 addr3 当 BSSID，广播地址会凭空造出一个 FF:FF:FF:FF:FF:FF 的伪 BSS。
+    if (isGroupMac(f.addr3)) f.apMac = undefined;
+  }
   if (type === 0 && subtype === 5) {
     f.serviceHint = '802.11 Probe Response';
     if (d.length > hdr + 12) {
@@ -268,6 +309,15 @@ function parse80211(f: FrameExt, d: Uint8Array) {
   }
   if (type === 0 && subtype === 13) { f.serviceHint = '802.11 Action'; }
   if (type === 0 && subtype === 6) { f.serviceHint = '802.11 PS-Poll'; } // A1=AP A2=STA，dir unknown 分支已按此映射 sta/ap
+  if (type === 1 && subtype === 9) {
+    // BlockAck：addr1=RA(接收方) addr2=TA(发送方)，无 addr3。
+    // 旧代码走 dir unknown 分支把 apMac=addr1、staMac=addr2，方向反了：
+    // 当 AP 发 BlockAck 给 STA 时，addr1 是 STA 却被当成 AP，凭空多出以 STA MAC 为 BSSID 的伪 AP。
+    f.serviceHint = '802.11 BlockAck';
+    f.staMac = f.addr1;
+    f.apMac = f.addr2;
+    f.dir = 'dl';
+  }
   if (type === 0 && subtype === 14) { f.actionCategory = d[hdr]; f.serviceHint = `802.11 Action · cat ${d[hdr]}`; }
   if (type === 0 && ![0, 1, 2, 3, 4, 5, 8, 11, 12, 13, 14].includes(subtype)) f.status.push('unknown-mgmt');
   if (type === 0 && subtype === 8) {

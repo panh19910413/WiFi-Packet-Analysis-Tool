@@ -20,6 +20,8 @@ export interface PcapFrame {
   sourceFileId?: string;
   staMac?: string;          // 数据帧归属 STA
   apMac?: string;           // 数据帧归属 AP
+  /** 下行帧接收方为广播/组播时的地址（如 FF:FF:FF:FF:FF:FF、01:00:5E:xx:xx:xx），非 STA */
+  groupAddr?: string;
   ssid?: string;            // Beacon 提取的 SSID
   signalDbmHint?: number;   // radiotap dBM_AntSignal
   channel?: number;         // radiotap/dsss 推导信道
