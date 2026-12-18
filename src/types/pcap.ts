@@ -59,6 +59,7 @@ export interface PcapFrame {
   dissect?: DissectInfo;
   /** Radiotap 扩展字段 */
   rateKbps?: number;        // 空口速率 (kbps)
+  chanWidthMHz?: number;    // radiotap 信道带宽 MHz（20/40/80/160），速率与空口时长折算用
   noiseDbm?: number;        // 噪声底
   ssiQuality?: number;      // 锁质量
   ssiLevel?: number;        // RSSI 原始值
@@ -413,16 +414,41 @@ export interface ApUtilization {
   airtimeUtilPct: number;
   /** 重试占比 %：retry 位置位帧 / 总帧 */
   retryPct: number;
-  /** 每 STA 公平性指数（Jain's fairness over 帧数） */
+  /** 每 STA 空口公平性指数（Jain's fairness over 空口时间，不是帧数） */
   fairnessIndex: number;
-  /** 公平性指数计算依据：参与计算的 STA 帧数分布（按帧数降序，最多 12 条） */
-  fairnessBasis?: Array<{ staMac: string; frames: number; sharePct: number }>;
-  /** 公平性指数计算依据：参与计算的 STA 总数（Jain 公式中的 n） */
+  /** 公平性计算依据：每 STA 空口时间分配（按 airtime 降序，最多 12 条） */
+  fairnessBasis?: Array<{
+    staMac: string;
+    frames: number;
+    /** 该 STA 数据帧累计空口时间（ms） */
+    airtimeMs: number;
+    /** 占该 AP 全部空口时间的比例 % */
+    sharePct: number;
+    /** 单帧平均空口占用（µs）：谁在用低速率小包吃掉空口 */
+    avgFrameUs: number;
+    /** 该 STA 重传帧占比 % */
+    retryPct: number;
+  }>;
+  /** 公平性计算依据：参与计算的 STA 总数（Jain 公式中的 n） */
   fairnessStaCount?: number;
-  /** 公平性指数计算依据：帧数总和 Σxi */
-  fairnessFrameSum?: number;
-  /** 公平性指数计算依据：帧数平方和 Σxi² */
-  fairnessFrameSqSum?: number;
+  /** 公平性计算依据：空口时间总和 Σxi（ms） */
+  fairnessBasisSum?: number;
+  /** 公平性计算依据：空口时间平方和 Σxi² */
+  fairnessBasisSqSum?: number;
+  /**
+   * 空口时间预算四分解：各项为占该 AP 总空口时间的比例 %。
+   * 有效数据 / 重传 / 管理帧 / 控制帧，加空闲后合计 100%；
+   * 「满 airtime 被什么吃掉」看这里，而不是只看单一利用率数字。
+   */
+  airtimeBudget?: {
+    dataPct: number;
+    retryPct: number;
+    mgmtPct: number;
+    ctrlPct: number;
+    idlePct: number;
+    /** 统计窗口长度（ms）：窗口越短，利用率越容易被单帧放大 */
+    windowMs: number;
+  };
   /** 关联 STA 数 */
   assocStas: number;
   /** 管理帧开销占比 %（Beacon/Probe/Deauth 等） */
@@ -431,6 +457,31 @@ export interface ApUtilization {
   throughputKbps: number;
   /** 干扰源：同信道其他 BSSID 数量 */
   coChannelBssids: number;
+  /**
+   * 邻区竞争明细：与本 AP 占频区间重叠的其他 BSS（同信道 / 邻信道 / 宽信道覆盖），
+   * 按可见空口时间降序，最多 8 条。
+   * 口径说明：只能统计「这张网卡抓到的」邻区帧，是真实干扰的下界，不是完整干扰源清单。
+   */
+  neighbors?: Array<{
+    bssid: string;
+    ssid?: string;
+    channel?: number;
+    /** 与本 AP 占频区间的重叠比例 %（100 = 完全重叠） */
+    overlapPct: number;
+    /** co-channel=同信道；adjacent=相邻或部分重叠（含 40/80MHz 宽信道覆盖） */
+    kind: 'co-channel' | 'adjacent';
+    /** 该邻区在统计窗口内的累计空口时间（ms） */
+    airtimeMs: number;
+    frames: number;
+    /** 占本 AP 统计窗口的比例 %：与自身利用率可直接相加对比 */
+    sharePct: number;
+    /** 该邻区平均信号强度（dBm）：越强说明物理位置越近、实际扣减越狠 */
+    signalDbm?: number;
+  }>;
+  /** 邻区可见空口占用 / 本 AP 统计窗口 %：本 AP 之外被别的 BSS 抢走的介质时间 */
+  interferencePct?: number;
+  /** 介质竞争份额 %：本 AP 空口时间 /（本 AP + 可见邻区空口时间） */
+  selfSharePct?: number;
   /** 综合评级 */
   grade: 'excellent' | 'good' | 'busy' | 'congested';
   /** 时序采样：用于迷你趋势图，[t, util%] */
