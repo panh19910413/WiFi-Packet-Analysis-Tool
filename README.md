@@ -9,7 +9,7 @@ Wi-Fi 抓包本地分析工作台。拖入 `.pcap` / `.pcapng` 文件，即可�
 | 能力 | 说明 |
 |---|---|
 | 流分析 | 按 STA↔AP 聚合，统计上下行帧数/字节、重传率、健康分、主导服务 |
-| 异常诊断 | 34 类异常，分空口/管理/传输/应用四层，每类带结论和证据（含「邻区抢占 / 介质饱和」AP 级判定） |
+| 异常诊断 | 37 类异常，分空口/管理/传输/应用四层，每类带结论和证据（含「邻区抢占 / 介质饱和」AP 级判定） |
 | 协议树 | Wireshark 风格逐字段解码，覆盖 LLC/SNAP、IPv4/IPv6/ARP、TCP/UDP/ICMP、DNS/DHCP/TLS/HTTP/RADIUS/MQTT |
 | WPA2 解密 | 从四次握手推导 PMK/PTK，校验 MIC，CCMP 解密数据帧；已录密钥本机记忆、下次启动自动恢复；明文可导出为 Ethernet pcap 供 Wireshark 复核 |
 | 大文件 | 数十 GB 文件流式索引，元数据常驻内存、payload 常驻磁盘 |
@@ -46,7 +46,7 @@ React 19 + Vite 7 + TanStack Router + Tailwind v4 + shadcn/ui。
 - [架构设计](./docs/architecture.md) — 分层、数据流、状态机
 - [pcap 解析](./docs/pcap-parsing.md) — 二进制格式、Radiotap、802.11
 - [协议树解码](./docs/dissection.md) — 懒解码机制
-- [异常诊断](./docs/diagnostics.md) — 32 类规则与分级
+- [异常诊断](./docs/diagnostics.md) — 37 类规则与分级
 - [WPA2 解密](./docs/wpa2-decryption.md) — 密码学链路
 - [大文件流式](./docs/large-file-streaming.md) — 分块索引与按需读盘
 - [UI 设计](./docs/ui-design.md) — 三视图布局与交互协议

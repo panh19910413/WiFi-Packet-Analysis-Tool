@@ -3,6 +3,7 @@ import type { PcapFrame, StaApFlow, AnomalyPoint, FrameStatus } from '@/types/pc
 import { ensureDissect } from './dissect';
 import { getFrameBytes } from './pcap-parser';
 import { annotateContention } from './contention-anomaly';
+import { annotateRtp } from './rtp-anomaly';
 
 type Ext = PcapFrame & { staMac?: string; apMac?: string; ssid?: string };
 
@@ -210,6 +211,29 @@ export function annotatePsPoll(frames: Ext[]): void {
   }
 }
 
+/** A-MPDU 聚合关闭：数据帧密集但几乎无聚合帧，小包高频发送把空口开销放大 */
+export function annotateAmpdu(frames: Ext[]): void {
+  // 按 STA-AP 对统计：聚合率低于 20% 且数据帧 ≥ 30 才判定，避免短会话误报
+  const groups = new Map<string, { total: number; agg: number; anchor?: Ext; anchorLen: number }>();
+  for (const f of frames) {
+    if (f.fcType !== 2 || !f.staMac || !f.apMac) continue;
+    const k = `${f.staMac}|${f.apMac}`;
+    let g = groups.get(k);
+    if (!g) { g = { total: 0, agg: 0, anchorLen: -1 }; groups.set(k, g); }
+    g.total++;
+    if (f.ampdu) g.agg++;
+    // 锚定帧取该流里最短的那个数据帧：小包不聚合最费空口
+    const len = f.originalLen || f.capturedLen;
+    if (len > 0 && (g.anchorLen < 0 || len < g.anchorLen)) { g.anchorLen = len; g.anchor = f; }
+  }
+  for (const [, g] of groups) {
+    if (g.total < 30 || !g.anchor) continue;
+    const rate = g.agg / g.total;
+    if (rate >= 0.2) continue;
+    if (!g.anchor.status.includes('ampdu-disabled')) g.anchor.status.push('ampdu-disabled');
+  }
+}
+
 /** 弱信号：RSSI < -70dBm */
 export function annotateSignal(frames: Ext[]): void {
   for (const f of frames) {
@@ -264,6 +288,7 @@ const SEV: Record<FrameStatus, 'critical' | 'warning' | 'info'> = {
   'dns-error': 'warning', 'tls-handshake-fail': 'warning', 'icmp-unreachable': 'warning',
   'eapol-retry': 'warning', 'gtk-rekey-fail': 'warning', 'no-response': 'warning', 'fin-wait': 'warning',
   'co-channel-contention': 'warning', 'medium-saturated': 'critical',
+  'rtp-loss': 'critical', 'rtp-jitter': 'warning', 'ampdu-disabled': 'warning',
   'truncated': 'info', 'bad-fcs': 'info', 'unknown-mgmt': 'info', 'ps-poll-timeout': 'info',
   'keepalive': 'info', 'amsdu-anomaly': 'info',
 };
@@ -303,6 +328,9 @@ const CONCLUSION: Record<FrameStatus, { title: string; why: string }> = {
   'icmp-unreachable': { title: 'ICMP 不可达', why: 'Destination/Port Unreachable 反馈，目标端口未监听或路由不可达，常用于诊断 UDP 服务缺席。' },
   'co-channel-contention': { title: '邻区抢占介质', why: '同信道或部分重叠的其他 BSS 在本 AP 统计窗口内拿走了可观空口时间；音频/UDP 实时流会直接表现为抖动、丢包与排队延迟，而不是带宽不够。处置方向是换信道、收窄信道带宽或调整 AP 布点，不要一味加大业务侧缓冲。' },
   'medium-saturated': { title: '介质饱和', why: '本 AP 与可见邻区的空口占用合计已接近打满：新增或重发的帧只能排队等待，重传与延迟同时上升。此时任何应用层调优都无效，必须先腾出介质时间（降码率、缩短 Beacon、改用 5G/6G、切割 BSS）。' },
+  'rtp-loss': { title: 'RTP 音频丢包', why: '按 RTP 序列号推算，该音频流有包未到达接收端。丢包在接收端直接表现为断音或杂音，且不会像 TCP 那样自动补发——必须从空口重传、邻区干扰或发送端码率三处找原因。' },
+  'rtp-jitter': { title: 'RTP 抖动超阈', why: '相邻包到达间隔的波动超过 30ms 告警线，接收端抖动缓冲会被迫加大，端到端延迟随之上升；持续抖动最终演变为缓冲欠载（断音）。抖动通常来自介质竞争排队，而非带宽不足。' },
+  'ampdu-disabled': { title: 'A-MPDU 聚合关闭', why: '该流的数据帧未走 A-MPDU 聚合，每个小包都要独占一次信道竞争与 ACK 开销。多路音频小包场景下，聚合关闭会让空口利用率成倍放大，是「带宽够但就是卡」的常见根因。' },
 };
 
 /** 主检测：返回按时间排序的异常点列表；source 提供时先懒解码协议树（窗口/DNS/HTTP 等标注依赖 dissect） */
@@ -363,9 +391,12 @@ function detectCore(frames: Ext[], flows: StaApFlow[], byIdx: Map<number, Ext>):
   annotateSae(frames);
   annotateAmsdu(frames);
   annotateSignal(frames);
+  annotateAmpdu(frames);
   annotateApp(frames);
   // 邻区抢占 / 介质饱和：AP 级聚合结论，锚定到该 AP 最费空口的那一帧
   const contention = annotateContention(frames);
+  // RTP 丢包 / 抖动：流级聚合结论，锚定到该流到达间隔最大的那一帧
+  const rtp = annotateRtp(frames);
   const out: AnomalyPoint[] = [];
   const flowOf = new Map<string, string>();
   for (const fl of flows) for (const i of fl.frames) flowOf.set(String(i), fl.id);
@@ -390,9 +421,12 @@ function detectCore(frames: Ext[], flows: StaApFlow[], byIdx: Map<number, Ext>):
       const related = collectRelated(byIdx, f, ctxStart, ctxEnd);
       // 邻区/介质两类结论是 AP 级聚合，带量化数字，优先于通用证据（通用证据只有单帧层面信息）
       const hit = contention.get(f.index);
+      const rhit = rtp.get(f.index);
       const quantified =
         st === 'co-channel-contention' ? hit?.preempt
         : st === 'medium-saturated' ? hit?.saturated
+        : st === 'rtp-loss' ? rhit?.loss
+        : st === 'rtp-jitter' ? rhit?.jitter
         : undefined;
       out.push({
         id: `A${out.length + 1}`, flowId: fid, frameIndex: f.index, type: st,

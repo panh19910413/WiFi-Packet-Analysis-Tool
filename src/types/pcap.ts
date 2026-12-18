@@ -79,6 +79,20 @@ export interface PcapFrame {
   pmfRequired?: boolean;    // Auth/Assoc/Deauth reason code
   probeReq?: boolean;       // Probe Request
   actionCategory?: number;  // Action 帧类别（0=Spectrum Mgmt 1=QoS 3=BlockAck …）
+  /** QoS Control（QoS Data 帧 subtype bit4 置位时存在，2 字节） */
+  qosTid?: number;          // Traffic ID 0-15（音频实时流通常 TID 6）
+  qosEosp?: boolean;        // End of Service Period
+  qosAckPolicy?: number;    // 0=Normal Ack 1=No Ack 2=No Explicit Ack 3=Block Ack
+  qosAmsdu?: boolean;       // A-MSDU Present
+  qosTxopLimit?: number;    // TXOP Limit（单位 32µs，0 表示无限制）
+  /** A-MPDU：Radiotap flags bit0（F_AGGREGATE）或帧 order 位标记 */
+  ampdu?: boolean;
+  /** RTP（UDP 载荷识别成功时填充） */
+  rtpSsrc?: number;
+  rtpSeq?: number;
+  rtpTimestamp?: number;
+  rtpPayloadType?: number;
+  rtpMarker?: boolean;
 }
 
 /** 单帧协议树解码结果 */
@@ -114,6 +128,9 @@ export type FrameStatus =
   | 'gtk-rekey-fail'    // GTK 组播密钥更新异常
   | 'co-channel-contention' // 邻区同信道/重叠信道抢占空口
   | 'medium-saturated'  // 介质饱和（本 AP + 可见邻区合计）
+  | 'rtp-loss'          // RTP 音频流丢包
+  | 'rtp-jitter'        // RTP 音频流抖动超阈
+  | 'ampdu-disabled'    // 聚合关闭（小包高频发送，空口开销放大）
   // ===== TCP 传输层 =====
   | 'out-of-order'      // 乱序
   | 'fast-retransmit'   // 快重传（3+ dup-ack 后重传）
@@ -152,6 +169,9 @@ export const FRAME_STATUS_META: Record<FrameStatus, { label: string; color: stri
   'gtk-rekey-fail': { label: 'GTK更新异常', color: '#f472b6', bg: 'rgba(244,114,182,.16)' },
   'co-channel-contention': { label: '邻区抢占', color: '#fb923c', bg: 'rgba(251,146,60,.16)' },
   'medium-saturated': { label: '介质饱和', color: '#ef4444', bg: 'rgba(239,68,68,.18)' },
+  'rtp-loss':    { label: 'RTP丢包',   color: '#f87171', bg: 'rgba(248,113,113,.16)' },
+  'rtp-jitter':  { label: 'RTP抖动',   color: '#fbbf24', bg: 'rgba(251,191,36,.14)' },
+  'ampdu-disabled': { label: '聚合关闭', color: '#a78bfa', bg: 'rgba(167,139,250,.14)' },
   'out-of-order': { label: '乱序',      color: '#fbbf24', bg: 'rgba(251,191,36,.14)' },
   'fast-retransmit': { label: '快重传', color: '#f87171', bg: 'rgba(248,113,113,.16)' },
   'window-update-stall': { label: '窗口停滞', color: '#fb923c', bg: 'rgba(251,146,60,.14)' },
@@ -167,10 +187,10 @@ export const FRAME_STATUS_META: Record<FrameStatus, { label: string; color: stri
 
 /** 状态标签分组（供 UI 过滤） */
 export const STATUS_GROUPS: Record<'radio' | 'mgmt' | 'transport' | 'app', FrameStatus[]> = {
-  radio: ['weak-signal', 'retry-bit', 'bad-fcs', 'truncated', 'co-channel-contention', 'medium-saturated'],
+  radio: ['weak-signal', 'retry-bit', 'bad-fcs', 'truncated', 'co-channel-contention', 'medium-saturated', 'ampdu-disabled'],
   mgmt: ['deauth', 'sae-reject', 'assoc-fail', 'eapol-retry', 'gtk-rekey-fail', 'ps-poll-timeout', 'unknown-mgmt'],
   transport: ['retransmit', 'dup-ack', 'fast-retransmit', 'out-of-order', 'zero-window', 'window-update-stall', 'rst', 'fin-wait', 'keepalive', 'frag', 'slow-resp', 'timeout', 'no-response', 'icmp-unreachable'],
-  app: ['tls-alert', 'tls-handshake-fail', 'http-error', 'dns-error', 'dhcp-nak', 'radius-reject', 'amsdu-anomaly'],
+  app: ['tls-alert', 'tls-handshake-fail', 'http-error', 'dns-error', 'dhcp-nak', 'radius-reject', 'amsdu-anomaly', 'rtp-loss', 'rtp-jitter'],
 };
 
 /** STA-AP 聚合流 */

@@ -2,6 +2,7 @@
 import type { PcapFrame, StaApFlow, AnalysisSummary } from '@/types/pcap';
 import { detectAnomalies } from './diagnostics';
 import { channelCenterMhz, freqToBand } from './channel-overlap';
+import { parseRtp, rtpPayloadName } from './rtp';
 
 const MAC = (b: Uint8Array, o: number) =>
   Array.from(b.slice(o, o + 6), (x) => x.toString(16).padStart(2, '0')).join(':').toUpperCase();
@@ -170,7 +171,7 @@ export function decodeFrame(data: Uint8Array, origLen: number, index: number, ts
         if (!(present & (1 << bit))) continue;
         switch (bit) {
           case 0: p += 4; break;                 // TSFT(u64)
-          case 1: f.flags = rd8(); if (f.flags & 0x04) f.fcsError = true; break; // Flags（bit2 = FCS bad）
+          case 1: f.flags = rd8(); if (f.flags & 0x04) f.fcsError = true; f.ampdu = !!(f.flags & 0x01); break; // Flags（bit0=F_AGGREGATE 聚合帧，bit2=FCS bad）
           case 2: f.rateKbps = rd8() / 2; break; // Rate(500kbps 单位)
           case 3: {
             // Channel 字段是 u16 频点 + u16 flags（共 4 字节）：只读 2 字节会让后续字段整体错位
@@ -257,6 +258,18 @@ function parse80211(f: FrameExt, d: Uint8Array) {
   else if (toDS && fromDS) { f.dir = 'ds'; f.addr4 = MAC(d, 24); hdr = 30; f.staMac = f.addr4; f.apMac = f.addr3; }
   else { f.dir = 'unknown'; f.staMac = f.addr2; f.apMac = f.addr1; }
   if (type === 2 && subtype >= 8 && hdr !== 30) hdr = 26; // QoS：+2B seqctl（4地址帧保持 30）
+  if (type === 2 && subtype >= 8) {
+    // QoS Control 位于 802.11 头最后 2 字节：四地址帧在 24..25，其余在 22..23
+    const qo = hdr - 2;
+    if (d.length >= hdr) {
+      const qc = d[qo] | (d[qo + 1] << 8);
+      f.qosTid = qc & 0x0f;
+      f.qosEosp = !!(qc & 0x0010);
+      f.qosAckPolicy = (qc >> 5) & 0x3;
+      f.qosAmsdu = !!(qc & 0x0080);
+      f.qosTxopLimit = (qc >> 8) & 0xff;
+    }
+  }
   if (f.fcsError) f.status.push('bad-fcs');
   if (type === 0 && (subtype === 12 || subtype === 13)) {
     f.status.push('deauth');
@@ -417,7 +430,18 @@ function parseL4(f: FrameExt, d: Uint8Array, proto: number) {
     } else if (f.srcPort === 67 || f.dstPort === 67 || f.srcPort === 68 || f.dstPort === 68) {
       f.serviceHint = 'DHCP';
     } else {
-      f.serviceHint = `UDP · ${portName(f.srcPort, f.dstPort)}`;
+      // RTP：音频/视频实时流的载体，识别出来才能算丢包与抖动
+      const rtp = parseRtp(payload);
+      if (rtp) {
+        f.rtpSsrc = rtp.ssrc;
+        f.rtpSeq = rtp.seq;
+        f.rtpTimestamp = rtp.timestamp;
+        f.rtpPayloadType = rtp.payloadType;
+        f.rtpMarker = rtp.marker;
+        f.serviceHint = `UDP · RTP ${rtpPayloadName(rtp.payloadType)}`;
+      } else {
+        f.serviceHint = `UDP · ${portName(f.srcPort, f.dstPort)}`;
+      }
     }
   } else if (proto === 1) {
     f.icmpType = d[0];

@@ -1,6 +1,6 @@
 # 异常诊断引擎
 
-本文说明 `diagnostics.ts` 如何从帧流中识别 34 类异常，如何分级，以及如何生成用户能看懂的结论。
+本文说明 `diagnostics.ts` 如何从帧流中识别 37 类异常，如何分级，以及如何生成用户能看懂的结论。
 
 ## 1. 设计目标
 
@@ -10,7 +10,7 @@
 
 | 字段 | 作用 |
 |---|---|
-| `type` | 异常类型（34 类之一） |
+| `type` | 异常类型（37 类之一） |
 | `severity` | 严重度（critical / warning / info） |
 | `conclusion` | 问题原因，一句话说清 |
 | `evidence` | 映射证据，指出具体是哪个字段/哪几帧支撑这个结论 |
@@ -19,7 +19,7 @@
 
 ## 2. 四层分组
 
-34 类异常按 OSI 层次归入四组，对应 UI 的过滤维度：
+37 类异常按 OSI 层次归入四组，对应 UI 的过滤维度：
 
 ### radio（空口层，4 类）
 
@@ -185,7 +185,7 @@ const isArpRep = arpOp !== undefined && arpOp.startsWith('reply');
 | warning | 性能劣化或重试 | `retransmit`、`slow-resp`、`no-response`、`weak-signal` |
 | info | 可观测但无害 | `keepalive`、`frag`、`retry-bit` |
 
-分级表在 `SEV` 常量里，必须覆盖全部 34 类。漏掉会触发 TypeScript 的 `Record<FrameStatus, ...>` 检查。
+分级表在 `SEV` 常量里，必须覆盖全部 37 类。漏掉会触发 TypeScript 的 `Record<FrameStatus, ...>` 检查。
 
 ## 7. 结论生成
 
