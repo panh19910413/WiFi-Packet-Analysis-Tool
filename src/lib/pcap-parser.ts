@@ -3,6 +3,7 @@ import type { PcapFrame, StaApFlow, AnalysisSummary } from '@/types/pcap';
 import { detectAnomalies } from './diagnostics';
 import { channelCenterMhz, freqToBand } from './channel-overlap';
 import { parseRtp, rtpPayloadName } from './rtp';
+import { decodeSsid } from './ssid';
 
 const MAC = (b: Uint8Array, o: number) =>
   Array.from(b.slice(o, o + 6), (x) => x.toString(16).padStart(2, '0')).join(':').toUpperCase();
@@ -164,9 +165,11 @@ function parseMgmtIes(f: FrameExt, elems: Uint8Array): void {
     const id = elems[p], len = elems[p + 1];
     if (p + 2 + len > elems.length) break; // 截断的 IE：不越界读
     if (id === 0) {
-      // SSID IE：长度 0 表示隐藏网络（Beacon/Probe Response 只广播长度不广播名字）
-      if (len > 0) f.ssid = new TextDecoder().decode(elems.subarray(p + 2, p + 2 + len));
-      else f.hiddenSsid = true;
+      // SSID IE：长度 0、或填满 0x00 都是隐藏网络；中文 SSID 多数是 GBK。
+      // 原先直接按 UTF-8 硬解，17 个 0x00 与 GBK 中文都会渲染成一串「□」，统一走 decodeSsid 回退链。
+      const d = decodeSsid(elems.subarray(p + 2, p + 2 + len));
+      if (d.ssid) f.ssid = d.ssid;
+      if (d.hidden) f.hiddenSsid = true;
     } else if (id === 3 && len >= 1) {
       f.channel = elems[p + 2]; // DS Parameter Set
     } else if (id === 48 && len >= 4) {
@@ -177,7 +180,7 @@ function parseMgmtIes(f: FrameExt, elems: Uint8Array): void {
     }
     p += 2 + len;
   }
-  if (import.meta.env.DEV) console.log('[pcap-parser] mgmt IE ssid=' + (f.ssid ?? (f.hiddenSsid ? '<隐藏>' : '-')) + ' ch=' + (f.channel ?? '-') + ' pmf=' + (f.pmfCapable ?? false));
+  if (import.meta.env.DEV) console.log('[pcap-parser] mgmt IE ssid=' + (f.ssid ?? '-') + ' hidden=' + (f.hiddenSsid ?? false) + ' ch=' + (f.channel ?? '-') + ' pmf=' + (f.pmfCapable ?? false));
 }
 
 interface FrameExt extends PcapFrame {

@@ -79,6 +79,11 @@ function WorkbenchInner() {
     const v = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('view') : null;
     return v === 'utilization' || v === 'decrypted' || v === 'sequence' || v === 'events' || v === 'compare' ? v : 'anomaly';
   });
+  // 记录「地址里本来就有 view=」的深链意图：URL 写回 effect 之后每个会话都会有 view 参数，
+  // 若按实时查询串判断，普通打开也会被强行跳到中列、跳过左栏。
+  const [deepLinkView] = useState(
+    () => typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('view'),
+  );
   const s = state.summary;
   const dec = state.decryption;
 
@@ -100,6 +105,17 @@ function WorkbenchInner() {
     }
     if (dm) loadDemoScenario(dm, dispatch, q.get('sel') ?? undefined); else if (autoDemo) loadDemo(dispatch, q.get('sel') ?? undefined);
   }, [dispatch]);
+
+  // 窄屏（<xl）为单列堆叠，中列在左列四段之后：带 ?view= 的分享链接要直接落到该视图，
+  // 否则打开后仍停在 AP 总览/流列表，看不到地址里指定的视图。
+  useEffect(() => {
+    if (!s || typeof window === 'undefined' || window.innerWidth >= 1280) return;
+    if (!deepLinkView) return;
+    const el = document.getElementById('center-view');
+    if (!el) return;
+    requestAnimationFrame(() => el.scrollIntoView({ block: 'start' }));
+    if (import.meta.env.DEV) console.log(`[router] 窄屏深链定位到中列视图 view=${view}`);
+  }, [s, view]);
 
   // URL 分享态：view / sel / filter 变化时静默写回查询串，便于复制地址还原现场
   useEffect(() => {
@@ -211,7 +227,7 @@ function WorkbenchInner() {
             {/* 中列：异常表 / 事件时间线 / 资源利用率 / 解密明文 / 时序图 五视图
                 xl 及以上必须给确定高度（h-full）：否则 flex 子项按内容收缩，
                 异常表滚动容器会被压到几十像素高、行溢出到批量导出条上 */}
-            <section className="flex min-h-0 min-w-0 flex-col bg-background xl:h-full xl:overflow-hidden">
+            <section id="center-view" className="flex min-h-0 min-w-0 flex-col bg-background xl:h-full xl:overflow-hidden">
               <div className="flex shrink-0 items-center gap-1 border-b border-border/60 bg-card/40 px-3 py-1.5">
                 {([
                     ['anomaly', '异常事件', ShieldAlert],

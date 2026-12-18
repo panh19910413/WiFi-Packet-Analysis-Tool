@@ -3,6 +3,8 @@
 //   <分析根目录>/events/*.json  slices/*.pcap  reports/*.csv|json  manifest/*.json
 // 全部产物经 outputArtifact 统一出口（优先写结果输出目录，失败回退下载）。
 import type { AnalysisSummary, PcapFrame, StreamEvent, VerifyReport } from '@/types/pcap';
+import { FRAME_STATUS_META } from '@/types/pcap';
+import { NO_ATTRIBUTION } from './event-attribution';
 import type { AppState } from './analysis-store';
 import { buildContextPcap } from './analysis-store';
 import { buildSliceWindows, sliceFileName, type SliceWindow } from './event-slice';
@@ -15,15 +17,23 @@ import { outputArtifact } from './output-store';
 
 /** 事件 → CSV（工单流转友好） */
 export function buildEventCsv(events: StreamEvent[]): Blob {
-  const head = ['事件ID', '流', '类型', '严重度', '状态', '开始时刻', '结束时刻', '持续ms', '峰值ms', '帧范围', '异常点数', '结论'];
+  // 类型给中文名（代号单独一列便于机器处理），并带上与页面同一句的归属/归因/证据
+  const head = ['事件ID', '流', '类型', '类型代码', '严重度', '状态', '开始时刻', '结束时刻', '持续ms',
+    '峰值', '峰值指标', '帧范围', '异常点数', 'AP', 'SSID', '信道', 'STA', '归因', '受影响', '证据', '结论'];
   const rows = events.map((e) => [
-    e.id, e.flowId, e.type, e.severity, e.state,
-    new Date(e.startMs).toISOString(), new Date(e.endMs).toISOString(),
-    String(e.durationMs), String(Math.round(e.peakMs)),
-    `${e.frameStart}-${e.frameEnd}`, String(e.anomalyIds.length), e.summary,
+    e.id, e.flowId, FRAME_STATUS_META[e.type]?.label ?? e.type, e.type, e.severity, e.state,
+    new Date(e.startMs).toISOString(), new Date(e.endMs).toISOString(), String(e.durationMs),
+    `${Math.round(e.peakMs)}${e.peakUnit ?? 'ms'}`, e.peakLabel ?? '',
+    `${e.frameStart}-${e.frameEnd}`, String(e.anomalyIds.length),
+    e.apMac ?? '', e.ssid ?? (e.hiddenSsid ? '隐藏 SSID' : ''), e.channel !== undefined ? String(e.channel) : '', e.staMac ?? '',
+    e.attribution ?? NO_ATTRIBUTION, e.impact ?? '', (e.evidence ?? []).join(' | '), e.summary,
   ]);
   const esc = (v: string) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
   const text = [head, ...rows].map((r) => r.map(esc).join(',')).join('\r\n');
+  if (import.meta.env.DEV) {
+    const attributed = events.filter((e) => e.attribution).length;
+    console.log(`[archive-export] 事件 CSV：${events.length} 行 × ${head.length} 列，其中 ${attributed} 行带归因结论`);
+  }
   return new Blob([new Uint8Array([0xef, 0xbb, 0xbf]), text], { type: 'text/csv;charset=utf-8' });
 }
 
