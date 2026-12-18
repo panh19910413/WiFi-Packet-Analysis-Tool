@@ -1,8 +1,9 @@
 // ============ 当前流异常点表格：严重度色条 / 类型 / 时间 / 证据摘要，行点击选中 + 过滤表达式 + ↑↓/Enter 键盘导航 ============
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Filter, ShieldAlert, ShieldCheck, X } from 'lucide-react';
+import { Filter, ShieldAlert, ShieldCheck, X } from 'lucide-react';
 import { useAnalysis } from '@/lib/analysis-store';
-import { FRAME_STATUS_META, type AnomalyPoint } from '@/types/pcap';
+import type { AnomalyPoint } from '@/types/pcap';
+import { StatusBadge } from '@/components/StatusBadge';
 import { VirtualList } from '@/components/VirtualList';
 import { compileFilter } from '@/lib/anomaly-filter';
 import { onClickUnlessSelecting } from '@/lib/text-selection';
@@ -351,7 +352,6 @@ export function AnomalyTable() {
 }
 
 function AnomalyRow({ a, macs, showMacs, selected, onSelect, colsClass, minWClass }: { a: AnomalyPoint; macs?: { sta: string; ap: string }; showMacs: boolean; selected: boolean; onSelect: (id: string) => void; colsClass: string; minWClass: string }) {
-  const meta = FRAME_STATUS_META[a.type];
   const sev = SEV_META[a.severity];
   return (
     <button
@@ -364,12 +364,7 @@ function AnomalyRow({ a, macs, showMacs, selected, onSelect, colsClass, minWClas
     >
       <span className={`h-7 w-full rounded-sm ${sev.bar} ${selected ? 'opacity-100' : 'opacity-70 group-hover:opacity-100'}`} />
       <span className="whitespace-nowrap font-hex text-[11px] font-semibold text-foreground">{a.id}</span>
-      <span
-        className="inline-flex w-fit items-center gap-1 whitespace-nowrap rounded px-1.5 py-0.5 text-[10px] font-semibold"
-        style={{ color: meta.color, background: meta.bg }}
-      >
-        <AlertTriangle size={10} /> {meta.label}
-      </span>
+      <StatusBadge status={a.type} />
       <span className="whitespace-nowrap font-hex text-[11px] text-muted-foreground">{fmtClock(a.tsMs)}</span>
       <span className="min-w-0">
         <span className="block truncate text-[12px] font-medium text-foreground">{a.title}</span>

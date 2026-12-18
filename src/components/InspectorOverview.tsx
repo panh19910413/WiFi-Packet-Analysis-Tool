@@ -5,6 +5,7 @@
 import { Activity, ArrowRight, ShieldAlert } from 'lucide-react';
 import { useAnalysis } from '@/lib/analysis-store';
 import { FRAME_STATUS_META, type FrameStatus } from '@/types/pcap';
+import { StatusLayerDot } from './StatusBadge';
 
 const SEV_ORDER = [
   { key: 'critical', label: '严重', bar: 'bg-red-500', text: 'text-red-400' },
@@ -109,7 +110,7 @@ export function InspectorOverview() {
               const m = FRAME_STATUS_META[t];
               return (
                 <li key={t} className="flex items-center gap-1.5 text-[11px]">
-                  <span className="size-1.5 shrink-0 rounded-full" style={{ background: m.color }} />
+                  <StatusLayerDot status={t} />
                   <span className="min-w-0 flex-1 truncate text-foreground/85">{m.label}</span>
                   <span className="font-hex shrink-0 text-[10.5px] text-muted-foreground">{n}</span>
                 </li>

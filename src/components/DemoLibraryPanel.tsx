@@ -1,7 +1,8 @@
 // ============ 测试数据 demo 库：典型异常场景 pcap 卡片网格（载入分析 / 下载）============
 import { Download, FlaskConical, MousePointerClick } from 'lucide-react';
 import { DEMO_SCENARIOS } from '@/lib/demo-library';
-import { FRAME_STATUS_META, type FrameStatus } from '@/types/pcap';
+import type { FrameStatus } from '@/types/pcap';
+import { StatusBadge } from './StatusBadge';
 
 export function DemoLibraryPanel({ onPick, onDownload }: { onPick: (id: string) => void; onDownload: (id: string) => void }) {
   return (
@@ -20,14 +21,9 @@ export function DemoLibraryPanel({ onPick, onDownload }: { onPick: (id: string) 
             <p className="mt-1 line-clamp-2 text-[11px] leading-snug text-muted-foreground">{sc.desc}</p>
             <div className="mt-1.5 flex flex-wrap gap-1">
               {sc.highlights.length ? (
-                sc.highlights.map((h) => {
-                  const m = FRAME_STATUS_META[h as FrameStatus];
-                  return (
-                    <span key={h} className="rounded px-1.5 py-px text-[9.5px] font-semibold" style={{ color: m.color, background: m.bg }}>
-                      {m.label}
-                    </span>
-                  );
-                })
+                sc.highlights.map((h) => (
+                  <StatusBadge key={h} status={h as FrameStatus} className="!px-1.5 !py-px !text-[9.5px]" />
+                ))
               ) : (
                 <span className="rounded bg-secondary/70 px-1.5 py-px text-[9.5px] font-semibold text-muted-foreground">基线环境</span>
               )}
