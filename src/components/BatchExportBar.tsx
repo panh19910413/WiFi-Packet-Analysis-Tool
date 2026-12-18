@@ -1,11 +1,12 @@
 // ============ 批量导出：全部异常点上下文 → 小 pcap 打包 ZIP（流式分片，兼容内存/磁盘两种会话）============
 import { useMemo, useRef, useState } from 'react';
-import { Archive, CheckCircle2, FileSpreadsheet, Loader2, PackageOpen } from 'lucide-react';
+import { Archive, Braces, CheckCircle2, FileSpreadsheet, Loader2, PackageOpen, Table2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAnalysis, buildContextPcap } from '@/lib/analysis-store';
 import { ZipBuilder } from '@/lib/pcap-export';
 import { outputArtifact } from '@/lib/output-store';
 import { buildAnomalyCsv } from '@/lib/report-export';
+import { buildMetrics, buildMetricsCsv, buildMetricsJson, metricsSummaryText } from '@/lib/metrics-export';
 import { STATUS_GROUPS, type AnomalyPoint, type FrameStatus, type PcapFrame } from '@/types/pcap';
 
 type Phase = 'idle' | 'working' | 'done';
@@ -124,6 +125,23 @@ export function BatchExportBar() {
     }
   }
 
+  /** 按 STA/流导出指标：CSV 给白盒测试人员直接看表，JSON 给脚本二次处理 */
+  async function exportMetrics(kind: 'csv' | 'json') {
+    if (!state.summary) return;
+    const base = state.summary.fileName.replace(/\.(pcap|pcapng|cap)$/i, '');
+    try {
+      const bundle = buildMetrics(state.summary, state.frames, state.utilization);
+      const blob = kind === 'csv' ? buildMetricsCsv(bundle) : buildMetricsJson(state.summary, bundle);
+      const out = await outputArtifact(blob, `${base}_metrics.${kind}`, 'report-csv');
+      toast.success(`指标表已导出（${metricsSummaryText(bundle)}）`, {
+        description: out.mode === 'written' ? `已写入「${out.fileName}」` : '已通过浏览器下载',
+      });
+    } catch (e) {
+      console.error('[batch-export] metrics failed', e);
+      toast.error('指标表导出失败', { description: e instanceof Error ? e.message : String(e) });
+    }
+  }
+
   return (
     <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-border/70 bg-card/70 px-3 py-2">
       <div className="grid size-7 shrink-0 place-items-center rounded bg-primary/12 ring-1 ring-primary/35">
@@ -184,6 +202,20 @@ export function BatchExportBar() {
         className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded border border-border/60 px-3 py-1.5 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
       >
         <FileSpreadsheet size={13} /> 诊断报告 CSV
+      </button>
+      <button
+        onClick={() => void exportMetrics('csv')}
+        title="按 STA-AP 流 / RTP 流 / AP 三类导出完整指标表（含空口时间、单帧空口 µs、丢包抖动、聚合率）"
+        className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded border border-border/60 px-3 py-1.5 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+      >
+        <Table2 size={13} /> 指标表 CSV
+      </button>
+      <button
+        onClick={() => void exportMetrics('json')}
+        title="导出同一套指标的 JSON（带会话元信息），便于脚本核对与回归比对"
+        className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded border border-border/60 px-3 py-1.5 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+      >
+        <Braces size={13} /> 指标 JSON
       </button>
       {phase === 'working' ? (
         <button

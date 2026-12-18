@@ -31,6 +31,8 @@ export interface DemoFrameInput {
   icmpPayload?: Uint8Array;
   /** EAPOL 帧 Protected 位（真实空口握手均加密） */
   protected?: boolean;
+  /** QoS Control 的 TID（0-7）：音频流用 6=AC_VO，视频 5=AC_VI；设置后强制走 QoS 数据帧 */
+  qosTid?: number;
   /** rawFrame 视为 L4 载荷并用 IPv4/UDP 封装（RADIUS 等应用层报文） */
   wrapUdp?: boolean;
   /** 原始帧字节直通（跳过所有构造，用于 CCMP 密文帧等手工合成） */
@@ -77,15 +79,17 @@ export function buildFrame(o: DemoFrameInput): Uint8Array {
     dnsQ.push(0, 0, 1, 0, 1);
   }
   const isRawL3 = !!o.ethertype && !o.icmpPayload; // ARP 等：SNAP 后直接是 L3 载荷
-  const isQos = o.order || o.protected; // A-MSDU/加密帧均为 QoS 数据帧（subtype 8，头 24B + 2B seqctl）
-  const fc1 = (isQos ? 0x08 : 0) | (o.dir === 'ul' ? 0x01 : 0x02) | (o.retry ? 0x08 : 0) | (o.order ? 0x80 : 0);
+  const isQos = o.order || o.protected || o.qosTid !== undefined; // A-MSDU/加密/带 TID 的帧均为 QoS 数据帧（subtype 8，头 24B + 2B seqctl）
+  // Frame Control 低字节：bits0-1 版本、bits2-3 类型(2=Data)、bits4-7 子类型(8=QoS Data)；高字节：bit0 toDS、bit1 fromDS、bit3 retry、bit7 order
+  const fc0 = isQos ? 0x88 : 0x08;
+  const fc1 = (o.dir === 'ul' ? 0x01 : 0x02) | (o.retry ? 0x08 : 0) | (o.order ? 0x80 : 0);
   const qosOff = isQos ? 2 : 0; // QoS 数据帧在地址区后多 2B seqctl，LLC/SNAP 整体后移
   const snapO = 24 + qosOff;
   if (o.rawFrame && o.wrapUdp) {
     // 原始 L4 载荷 + IPv4/UDP 封装（RADIUS 等应用层报文需要完整 L2/L3/L4 头）
     const total = 20 + 8 + pl.length;
     const d = new Uint8Array(24 + qosOff + 8 + 20 + 8 + pl.length);
-    d[0] = 0x08; d[1] = fc1;
+    d[0] = fc0; d[1] = fc1;
     d[2] = 0x3c; d[3] = 0x01;
     const a1u = o.dir === 'ul' ? o.ap : o.sta, a2u = o.dir === 'ul' ? o.sta : o.ap;
     macBytes(a1u).forEach((b, i) => (d[4 + i] = b));
@@ -115,9 +119,10 @@ export function buildFrame(o: DemoFrameInput): Uint8Array {
   const l4len = o.icmpPayload || isRawL3 ? 0 : (o.udp || o.dnsName ? 8 : 20);
   const total = 20 + l4len + ipBody.length;
   const d = new Uint8Array(24 + qosOff + 8 + (isRawL3 ? pl.length : 20 + l4len + ipBody.length));
-  d[0] = 0x08; d[1] = fc1;
+  d[0] = fc0; d[1] = fc1;
   d[2] = 0x3c; d[3] = 0x01;
-  if (qosOff) { d[24] = 0; d[25] = 0; } // QoS Sequence Control 占位
+  // QoS Control：低 4 位 TID，bit5-6 Ack Policy（0=Normal Ack），bit7 A-MSDU，高 8 位 TXOP
+  if (qosOff) { d[24] = (o.qosTid ?? 0) & 0x0f; d[25] = 0; }
   const a1 = o.dir === 'ul' ? o.ap : o.sta, a2 = o.dir === 'ul' ? o.sta : o.ap;
   macBytes(a1).forEach((b, i) => (d[4 + i] = b));
   macBytes(a2).forEach((b, i) => (d[10 + i] = b));
@@ -327,7 +332,7 @@ export function normalTraffic(n: number, base: number, dt = 0.2): FSeq {
 const f6 = (ch: number) => 5950 + ch * 5;
 
 /** 按频点/带宽写 radiotap 头：邻区场景要精确控制各 AP 的占频区间，不能只给信道号 */
-function rtWrapAt(freq: number, widthMHz: number, sigDbm: number, body: Uint8Array, fcsBad = false): Uint8Array {
+function rtWrapAt(freq: number, widthMHz: number, sigDbm: number, body: Uint8Array, fcsBad = false, ampdu = false): Uint8Array {
   const it = new Uint8Array(16);
   const iv = new DataView(it.buffer);
   iv.setUint8(0, 0);
@@ -335,7 +340,8 @@ function rtWrapAt(freq: number, widthMHz: number, sigDbm: number, body: Uint8Arr
   // present 位序（IEEE 802.11 规范固定）：flags(bit1) + rate(bit2) + channel(bit3) + signal(bit5)
   iv.setUint32(4, (1 << 1) | (1 << 2) | (1 << 3) | (1 << 5), true);
   // 对齐：flags(1)@8 → rate(2)@9 → channel(3, align2)@10(4 字节：freq u16+flags u16) → signal(5)@14
-  iv.setUint8(8, fcsBad ? 0x04 : 0); // Flags bit2 = FailFCS
+  // Flags：bit0 = F_AGGREGATE（该帧属于 A-MPDU 聚合），bit2 = FailFCS
+  iv.setUint8(8, (ampdu ? 0x01 : 0) | (fcsBad ? 0x04 : 0));
   // 补 Rate 字段（500kbps 单位）：没有它，空口利用率精算只能走回退模型，
   // 演示场景就看不到「低速小包吃空口」的真实占比。管理帧按 6.5Mbps，数据帧按帧长给 24/65/144Mbps。
   const ftype = body.length >= 2 ? (body[0] >> 2) & 0x3 : 2;
@@ -391,6 +397,8 @@ export interface FSeqAt {
   width?: number;
   sig?: number;
   fcsBad?: boolean;
+  /** Radiotap flags bit0：标记该帧属于 A-MPDU 聚合（聚合率统计依据） */
+  ampdu?: boolean;
 }
 
 /**
@@ -400,9 +408,9 @@ export interface FSeqAt {
 export function assembleRadiotap(frames: FSeqAt[], base: { freq: number; width?: number; sig?: number }): ArrayBuffer {
   const parts: Uint8Array[] = [];
   let t = Date.now() / 1000 - 90;
-  for (const { f, dt, freq, width, sig, fcsBad } of frames) {
+  for (const { f, dt, freq, width, sig, fcsBad, ampdu } of frames) {
     t += dt;
-    const data = rtWrapAt(freq ?? base.freq, width ?? base.width ?? 20, sig ?? base.sig ?? -48, buildFrame(f), fcsBad);
+    const data = rtWrapAt(freq ?? base.freq, width ?? base.width ?? 20, sig ?? base.sig ?? -48, buildFrame(f), fcsBad, ampdu);
     const h = new Uint8Array(16);
     const hv = new DataView(h.buffer);
     hv.setUint32(0, Math.floor(t), true);
