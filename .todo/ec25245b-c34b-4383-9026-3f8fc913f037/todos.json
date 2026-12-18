@@ -1,0 +1,32 @@
+[
+  {
+    "id": "1",
+    "status": "completed",
+    "content": "QoS Control 字段解析（TID/Ack Policy/A-MSDU/TXOP）写入 PcapFrame 与协议树",
+    "skills": []
+  },
+  {
+    "id": "2",
+    "status": "completed",
+    "content": "A-MPDU 聚合统计：Radiotap flags 聚合位 + 每流聚合率",
+    "skills": []
+  },
+  {
+    "id": "3",
+    "status": "completed",
+    "content": "RTP 识别与音频流质量分析（丢包/乱序/抖动分位）",
+    "skills": []
+  },
+  {
+    "id": "4",
+    "status": "completed",
+    "content": "新增异常类型接入 SEV/CONCLUSION/STATUS_GROUPS 与批量导出",
+    "skills": []
+  },
+  {
+    "id": "5",
+    "status": "completed",
+    "content": "补单测并跑 build 验证",
+    "skills": []
+  }
+]

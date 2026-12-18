@@ -1,7 +1,7 @@
 // ============ pcap 分析工作台首页装配 ============
 import { useEffect, useState } from 'react';
 import { createFileRoute } from '@tanstack/react-router';
-import { Activity, GaugeCircle, GitBranch, GitCommitHorizontal, KeyRound, RadioTower, ShieldAlert, UploadCloud, Waves } from 'lucide-react';
+import { Activity, FileDiff, GaugeCircle, GitBranch, GitCommitHorizontal, KeyRound, RadioTower, ShieldAlert, UploadCloud, Waves } from 'lucide-react';
 import { AnalysisProvider, useAnalysis, loadDemo, loadDemoScenario, loadGiantVirtual, loadFolder } from '@/lib/analysis-store';
 import { buildSamplePcap } from '@/lib/sample-data';
 import { DropZone } from '@/components/DropZone';
@@ -22,6 +22,7 @@ import { StreamPatternPanel } from '@/components/StreamPatternPanel';
 import { SourceFilesPanel } from '@/components/SourceFilesPanel';
 import { EventTimeline } from '@/components/EventTimeline';
 import { ResizablePane } from '@/components/ResizablePane';
+import { ComparePanel } from '@/components/ComparePanel';
 
 const autoDemo = typeof window!=='undefined' && new URLSearchParams(window.location.search).get('autoDemo')==='1' || new URLSearchParams(window.location.search).get('demo')!==null;
 
@@ -49,7 +50,7 @@ function StatChip({ Icon, label, value, tone }: { Icon: typeof Activity; label: 
   );
 }
 
-type CenterView = 'anomaly' | 'events' | 'utilization' | 'decrypted' | 'sequence';
+type CenterView = 'anomaly' | 'events' | 'utilization' | 'decrypted' | 'sequence' | 'compare';
 
 /**
  * 视觉审计用：合成 3 个时间上首尾相接的 pcap，模拟「用户传入文件夹」的多文件会话。
@@ -76,7 +77,7 @@ function WorkbenchInner() {
   const { state, dispatch } = useAnalysis();
   const [view, setView] = useState<CenterView>(() => {
     const v = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('view') : null;
-    return v === 'utilization' || v === 'decrypted' || v === 'sequence' || v === 'events' ? v : 'anomaly';
+    return v === 'utilization' || v === 'decrypted' || v === 'sequence' || v === 'events' || v === 'compare' ? v : 'anomaly';
   });
   const s = state.summary;
   const dec = state.decryption;
@@ -215,6 +216,7 @@ function WorkbenchInner() {
                     ['sequence', '时序分布', GitCommitHorizontal],
                     ['utilization', 'AP 资源利用率', GaugeCircle],
                     ['decrypted', '解密明文', KeyRound],
+                    ['compare', '双抓包对比', FileDiff],
                   ] as const).map(([k, label, Icon]) => (
                   <button
                     key={k}
@@ -238,6 +240,8 @@ function WorkbenchInner() {
                 <TimeSequenceView />
               ) : view === 'utilization' ? (
                 <ApUtilizationPanel />
+              ) : view === 'compare' ? (
+                <ComparePanel />
               ) : (
                 <DecryptedViewer />
               )}
