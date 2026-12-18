@@ -96,8 +96,12 @@ export async function verifyRemotePcap(url: string, signal?: AbortSignal): Promi
   const head = await readRange(url, 0, 3, signal);
   if (head.length < 4) throw new Error('远端文件内容为空或读取失败');
   const magic = (head[0] | (head[1] << 8) | (head[2] << 16) | (head[3] << 24)) >>> 0;
-  // 经典 pcap：0xa1b2c3d4 / 0xd4c3b2a1；pcapng：0x0a0d0d0a
-  const ok = magic === 0xa1b2c3d4 || magic === 0xd4c3b2a1 || magic === 0x0a0d0d0a;
+  // 经典 pcap 四种魔数（微秒/纳秒 × 小端/大端）：0xa1b2c3d4 / 0xd4c3b2a1 / 0xa1b23c4d / 0x4d3cb2a1；
+  // pcapng：0x0a0d0d0a。纳秒精度是 tcpdump/Wireshark 的常规可选项，漏判会让合法抓包被拒收。
+  const ok =
+    magic === 0xa1b2c3d4 || magic === 0xd4c3b2a1 ||
+    magic === 0xa1b23c4d || magic === 0x4d3cb2a1 ||
+    magic === 0x0a0d0d0a;
   if (!ok) throw new Error('远端文件不是 pcap / pcapng 格式');
   return meta.size;
 }

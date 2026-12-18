@@ -10,38 +10,37 @@ export function buildSubPcapFromSegments(
   linktype: number,
   frames: PcapFrame[],
   base = 0,
+  withHeader = true,
 ): Blob {
-  const src = new DataView(source);
   const u8 = new Uint8Array(source);
   // 估算总大小
-  let total = 24;
+  let total = withHeader ? 24 : 0;
   for (const f of frames) total += 16 + f.capturedLen;
   const out = new Uint8Array(total);
   const dv = new DataView(out.buffer);
-  // global header (little endian, usec)
-  dv.setUint32(0, 0xa1b2c3d4, true);
-  dv.setUint16(4, 2, true); dv.setUint16(6, 4, true);
-  dv.setInt32(8, 0, true); dv.setUint32(12, 0, true);
-  dv.setUint32(16, 65535, true); dv.setUint32(20, linktype, true);
-  let p = 24;
-  for (const f of frames) {
-    const isNg = (f as unknown as { _ngDataOff?: number })._ngDataOff !== undefined;
-    if (isNg) {
-      // pcapng EPB：直接拷贝原块（含块尾）；段内偏移 = 绝对偏移 − base
-      const blkLen = (f as unknown as { _ngBlockLen: number })._ngBlockLen;
-      out.set(u8.subarray(f.offset - base, f.offset - base + blkLen), p);
-      p += blkLen;
-    } else {
-      const sec = Math.floor(f.tsMs / 1000);
-      const usec = (f.tsMs % 1000) * 1000;
-      dv.setUint32(p, sec, true); dv.setUint32(p + 4, usec, true);
-      dv.setUint32(p + 8, f.capturedLen, true); dv.setUint32(p + 12, f.originalLen, true);
-      p += 16;
-      const rel = f.offset - base + 16;
-      out.set(u8.subarray(rel, rel + f.capturedLen), p);
-      p += f.capturedLen;
-    }
+  if (withHeader) {
+    // global header 恒为小端 + 微秒：导出文件自带自己的字节序，绝不沿用源文件
+    // （大端源 / 纳秒源若直接拷贝记录头，时间戳会整体错乱）
+    dv.setUint32(0, 0xa1b2c3d4, true);
+    dv.setUint16(4, 2, true); dv.setUint16(6, 4, true);
+    dv.setInt32(8, 0, true); dv.setUint32(12, 0, true);
+    dv.setUint32(16, 65535, true); dv.setUint32(20, linktype, true);
   }
+  let p = withHeader ? 24 : 0;
+  for (const f of frames) {
+    // 记录头一律按导出侧口径（小端 + 微秒）重写，帧体按数据区绝对偏移取原始字节。
+    // pcapng 源此前是整块拷贝 EPB（块类型/长度/字节序都是 pcapng 的），
+    // 塞进经典 pcap 容器后文件结构非法，Wireshark 打不开。
+    const sec = Math.floor(f.tsMs / 1000);
+    const usec = (f.tsMs % 1000) * 1000;
+    dv.setUint32(p, sec, true); dv.setUint32(p + 4, usec, true);
+    dv.setUint32(p + 8, f.capturedLen, true); dv.setUint32(p + 12, f.originalLen, true);
+    const ngOff = (f as unknown as { _ngDataOff?: number })._ngDataOff;
+    const rel = ngOff !== undefined ? ngOff - base : f.offset - base + 16;
+    out.set(u8.subarray(rel, rel + f.capturedLen), p + 16);
+    p += 16 + f.capturedLen;
+  }
+  if (import.meta.env.DEV) console.log('[pcap-export] 写出经典 pcap：linktype=' + linktype + ' 帧数=' + frames.length + ' 字节=' + p + '（LE + 微秒）');
   return new Blob([out.subarray(0, p)], { type: 'application/vnd.tcpdump.pcap' });
 }
 

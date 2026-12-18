@@ -60,7 +60,9 @@ describe('解密明文 pcap 导出（白盒闭环）', () => {
     clearTkCache();
     const { buf, frames, linktype, installed } = await buildSession();
     expect(installed.length).toBeGreaterThan(0); // 真实 MIC 校验必须通过（非绕过）
-    const encrypted = frames.filter((f) => f.encrypted);
+    // 只统计数据帧：四次握手的 EAPOL 帧虽置 Protected 位，但载荷是明文 SNAP，
+    // 按 ccmp-run 的约定不参与数据解密（isCandidate 直接排除）
+    const encrypted = frames.filter((f) => f.encrypted && !f.eapol);
     expect(encrypted.length).toBeGreaterThan(0);
     // 分片泵直到无新增（等价 DECRYPT_CONTINUE 循环）
     let added = Infinity;
