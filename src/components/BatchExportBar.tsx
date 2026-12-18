@@ -7,12 +7,13 @@ import { ZipBuilder } from '@/lib/pcap-export';
 import { outputArtifact } from '@/lib/output-store';
 import { buildAnomalyCsv } from '@/lib/report-export';
 import { buildMetrics, buildMetricsCsv, buildMetricsJson, metricsSummaryText } from '@/lib/metrics-export';
-import { STATUS_GROUPS, type AnomalyPoint, type FrameStatus, type PcapFrame } from '@/types/pcap';
+import { STATUS_LAYER_META, STATUS_LAYER_OF, type AnomalyPoint, type PcapFrame } from '@/types/pcap';
 
 type Phase = 'idle' | 'working' | 'done';
-type GroupKey = keyof typeof STATUS_GROUPS;
+type GroupKey = keyof typeof STATUS_LAYER_META;
 
-const GROUP_LABEL: Record<GroupKey, string> = { radio: '空口层', mgmt: '管理/认证', transport: '传输层', app: '应用层' };
+// 层名与形状统一取自契约 STATUS_LAYER_META：这里曾自己拼一份 GROUP_LABEL + GROUPS_OF，
+// 与 STATUS_GROUPS 是两份真相，漂移后分组会静默错位
 
 /** 每处理多少个异常点让出一次主线程（保持进度条与 UI 响应） */
 const YIELD_EVERY = 16;
@@ -42,7 +43,7 @@ export function BatchExportBar() {
 
   const anomalies = state.summary?.anomalies ?? [];
   const selected = useMemo(
-    () => anomalies.filter((a) => groups.has(GROUPS_OF[a.type] ?? 'transport')),
+    () => anomalies.filter((a) => groups.has(STATUS_LAYER_OF[a.type] ?? 'transport')),
     [anomalies, groups],
   );
   // 真实窗口统计：逐点 ±帧数取中位数，不再用 anomalies[0] 估算
@@ -169,7 +170,7 @@ export function BatchExportBar() {
       </div>
       {/* 按协议层分组过滤 */}
       <div className="flex shrink-0 items-center gap-1">
-        {(Object.keys(GROUP_LABEL) as GroupKey[]).map((g) => (
+        {(Object.keys(STATUS_LAYER_META) as GroupKey[]).map((g) => (
           <button
             key={g}
             onClick={() =>
@@ -179,13 +180,22 @@ export function BatchExportBar() {
                 return n.size ? n : prev;
               })
             }
-            className={`whitespace-nowrap rounded px-1.5 py-0.5 text-[10.5px] transition-colors duration-150 ${
+            className={`flex items-center gap-1 whitespace-nowrap rounded px-1.5 py-0.5 text-[10.5px] transition-colors duration-150 ${
               groups.has(g) ? 'bg-primary/15 text-primary ring-1 ring-primary/40' : 'text-muted-foreground hover:bg-secondary'
             }`}
             aria-pressed={groups.has(g)}
-            aria-label={`${groups.has(g) ? '取消导出' : '加入导出'}${GROUP_LABEL[g]}异常点`}
+            aria-label={`${groups.has(g) ? '取消导出' : '加入导出'}${STATUS_LAYER_META[g].label}异常点`}
+            title={`${STATUS_LAYER_META[g].label}异常点`}
           >
-            {GROUP_LABEL[g]}
+            {/* 形状与异常徽标里的层标记一致，用户能把这里的按钮和表格里的标记对上 */}
+            <span
+              aria-hidden="true"
+              className="text-[11px] font-bold leading-none"
+              style={{ color: STATUS_LAYER_META[g].glyphColor }}
+            >
+              {STATUS_LAYER_META[g].glyph}
+            </span>
+            {STATUS_LAYER_META[g].label}
           </button>
         ))}
       </div>
@@ -238,9 +248,4 @@ export function BatchExportBar() {
   );
 }
 
-/** 状态 → 所属分组（与 STATUS_GROUPS 保持一致的反向映射） */
-const GROUPS_OF: Partial<Record<FrameStatus, GroupKey>> = (() => {
-  const m: Partial<Record<FrameStatus, GroupKey>> = {};
-  (Object.keys(STATUS_GROUPS) as GroupKey[]).forEach((g) => STATUS_GROUPS[g].forEach((s) => (m[s] = g)));
-  return m;
-})();
+// 状态 → 层的反向映射已上提到契约（STATUS_LAYER_OF），此处不再维护第二份

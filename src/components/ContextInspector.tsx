@@ -8,6 +8,7 @@ import { ensureDissect } from '@/lib/dissect';
 import { FRAME_STATUS_META, type FrameStatus, type PcapFrame, type DissectInfo } from '@/types/pcap';
 import { basisOf } from '@/lib/protocol-basis';
 import { InspectorOverview } from './InspectorOverview';
+import { StatusBadge } from './StatusBadge';
 
 const SEV_META = {
   critical: { label: '严重', cls: 'bg-red-500/15 text-red-400 ring-red-500/40' },
@@ -272,15 +273,9 @@ export function ContextInspector() {
                   </td>
                   <td className="px-1.5 py-1">
                     <span className="flex flex-wrap gap-1">
-                      {f.status.slice(0, 2).map((st) => {
-                        const m = FRAME_STATUS_META[st];
-                        return (
-                          <span key={st} className="rounded px-1 py-px text-[9px] font-semibold"
-                            style={{ color: m.color, background: m.bg }}>
-                            {m.label}
-                          </span>
-                        );
-                      })}
+                      {f.status.slice(0, 2).map((st) => (
+                        <StatusBadge key={st} status={st} className="!px-1 !py-px !text-[9px]" />
+                      ))}
                     </span>
                   </td>
                 </tr>

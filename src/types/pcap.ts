@@ -193,6 +193,37 @@ export const STATUS_GROUPS: Record<'radio' | 'mgmt' | 'transport' | 'app', Frame
   app: ['tls-alert', 'tls-handshake-fail', 'http-error', 'dns-error', 'dhcp-nak', 'radius-reject', 'amsdu-anomaly', 'rtp-loss', 'rtp-jitter'],
 };
 
+/**
+ * 协议层视觉标识：37 类异常只有一条色阶（红/橙/黄/紫/粉/灰），
+ * 「TCP重传 #fbbf24」「空口重传 #facc15」「响应缓慢 #fb923c」「重复ACK #fb923c」同屏出现时
+ * 光看颜色和文字分不清属于哪一层。这里给每层一个独立几何形状 + 浅色，做成第二条编码通道，
+ * 不改动类型本身的配色语义（颜色仍表示类型，形状表示层）。
+ */
+export type StatusLayer = keyof typeof STATUS_GROUPS;
+
+export const STATUS_LAYER_META: Record<StatusLayer, { label: string; glyph: string; glyphColor: string }> = {
+  radio: { label: '空口层', glyph: '◉', glyphColor: '#7dd3fc' },
+  mgmt: { label: '管理/认证', glyph: '◆', glyphColor: '#c4b5fd' },
+  transport: { label: '传输层', glyph: '■', glyphColor: '#6ee7b7' },
+  app: { label: '应用层', glyph: '▲', glyphColor: '#fda4af' },
+};
+
+/**
+ * 状态 → 所属层。由 STATUS_GROUPS 反查生成，不再维护第二份映射
+ * （BatchExportBar 里曾自己拼过一份 GROUPS_OF，两份真相一旦漂移就会分组错乱）。
+ */
+export const STATUS_LAYER_OF: Record<FrameStatus, StatusLayer> = (() => {
+  const m = {} as Record<FrameStatus, StatusLayer>;
+  (Object.keys(STATUS_GROUPS) as StatusLayer[]).forEach((g) => STATUS_GROUPS[g].forEach((s) => (m[s] = g)));
+  return m;
+})();
+
+/** 取状态所属层；未登记的状态按传输层兜底，保证徽标永远有形状可渲染 */
+export function statusLayer(s: FrameStatus | string): StatusLayer {
+  return STATUS_LAYER_OF[s as FrameStatus] ?? 'transport';
+}
+
+
 /** STA-AP 聚合流 */
 export interface StaApFlow {
   id: string;

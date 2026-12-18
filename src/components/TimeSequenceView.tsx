@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { GitCommitHorizontal, Radio } from 'lucide-react';
 import { useAnalysis } from '@/lib/analysis-store';
 import { FRAME_STATUS_META, type AnomalyPoint } from '@/types/pcap';
+import { StatusBadge } from './StatusBadge';
 
 const SEV_COLOR = { critical: '#ef4444', warning: '#fbbf24', info: '#94a3b8' } as const;
 
@@ -314,8 +315,9 @@ export function TimeSequenceView() {
               className="pointer-events-none absolute z-20 max-w-64 rounded-md border border-border/70 bg-popover/95 px-2.5 py-1.5 shadow-xl backdrop-blur-sm"
               style={{ left: Math.min(hover.x + 10, (wrapRef.current?.clientWidth ?? 300) - 260), top: hover.y + 12 }}
             >
-              <p className="font-hex text-[10.5px] font-semibold text-foreground">
-                {hover.a.id} · {FRAME_STATUS_META[hover.a.type]?.label ?? hover.a.type}
+              <p className="flex items-center gap-1.5">
+                <span className="font-hex text-[10.5px] font-semibold text-foreground">{hover.a.id}</span>
+                <StatusBadge status={hover.a.type} className="!px-1 !py-px !text-[9.5px]" />
               </p>
               <p className="mt-0.5 line-clamp-2 text-[10.5px] leading-snug text-muted-foreground">{hover.a.title}</p>
               <p className="mt-0.5 font-hex text-[9.5px] text-muted-foreground/80">{fmtClock(hover.a.tsMs)} · 帧 #{hover.a.frameIndex}</p>
