@@ -31,7 +31,7 @@ export function KeyPanel() {
     restored.current = true;
     const stored = loadStoredKeys();
     if (stored.length) {
-      console.info('[key-panel] 恢复持久化密钥', stored.length, '条');
+      if (import.meta.env.DEV) console.info('[key-panel] 恢复持久化密钥', stored.length, '条');
       for (const k of stored) dispatch({ type: 'ADD_KEY', key: { kind: k.kind, ssid: k.ssid, value: k.value } });
     }
   }, [dispatch]);
@@ -61,7 +61,7 @@ export function KeyPanel() {
   useEffect(() => {
     if (!open) return;
     // 排查日志：确认面板展开时确实挂载在顶栏层叠上下文内（z-40），不被主体内容遮挡
-    console.info('[key-panel] 面板展开', { zIndex: getComputedStyle(rootRef.current?.parentElement ?? document.body).zIndex });
+    if (import.meta.env.DEV) console.info('[key-panel] 面板展开', { zIndex: getComputedStyle(rootRef.current?.parentElement ?? document.body).zIndex });
     const onDown = (e: MouseEvent) => {
       if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
     };
@@ -193,7 +193,15 @@ export function KeyPanel() {
               {dec.keys.map((k, i) => (
                 <li key={i} className="flex items-center gap-1.5 rounded border border-border/40 bg-secondary/40 px-2 py-1 text-[11px]">
                   <FileKey2 size={11} className="shrink-0 text-muted-foreground" />
-                  <span className="truncate">
+                  {/* SSID 常被 truncate 截断，补 title 便于悬停确认，并允许拖选复制 */}
+                  <span
+                    className="select-text truncate"
+                    title={
+                      k.kind === 'passphrase'
+                        ? `${k.ssid ?? '?'} / ${masked ? '*'.repeat(Math.min(k.value.length, 12)) : k.value}`
+                        : `PMK ${masked ? `${k.value.slice(0, 10)}…` : k.value}`
+                    }
+                  >
                     {k.kind === 'passphrase'
                       ? `${k.ssid ?? '?'} / ${masked ? '*'.repeat(Math.min(k.value.length, 12)) : k.value}`
                       : masked ? `PMK ${k.value.slice(0, 10)}…` : `PMK ${k.value}`}

@@ -44,7 +44,7 @@ export function StreamPatternPanel() {
   useEffect(() => {
     if (!selId) return;
     if (patterns.some((p) => p.id === selId)) return;
-    console.log('[stream-pattern] 选中模式已不在当前 AP 列表，清空选中：', selId);
+    if (import.meta.env.DEV) console.log('[stream-pattern] 选中模式已不在当前 AP 列表，清空选中：', selId);
     setSelId(null);
   }, [patterns, selId]);
 

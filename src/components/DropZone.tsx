@@ -35,7 +35,7 @@ export function DropZone() {
 
   /** 文件夹入口：把目录下所有 pcap 按时间线拼接成一个会话 */
   const handleFolder = (files: FileList | null) => {
-    console.log('[DropZone] handleFolder 收到文件数=', files?.length ?? 0, '首个=', files?.[0]?.name, 'webkitRelativePath=', (files?.[0] as File & { webkitRelativePath?: string })?.webkitRelativePath);
+    if (import.meta.env.DEV) console.log('[DropZone] handleFolder 收到文件数=', files?.length ?? 0, '首个=', files?.[0]?.name, 'webkitRelativePath=', (files?.[0] as File & { webkitRelativePath?: string })?.webkitRelativePath);
     if (!files?.length) return;
     const ac = new AbortController();
     abortRef.current = ac;
@@ -143,7 +143,7 @@ export function DropZone() {
                 el.setAttribute('webkitdirectory', '');
                 el.setAttribute('directory', '');
                 el.multiple = true;
-                console.log('[DropZone] 文件夹选择 input 已挂载，webkitdirectory=', el.hasAttribute('webkitdirectory'), 'multiple=', el.multiple);
+                if (import.meta.env.DEV) console.log('[DropZone] 文件夹选择 input 已挂载，webkitdirectory=', el.hasAttribute('webkitdirectory'), 'multiple=', el.multiple);
               }
             }}
             type="file"

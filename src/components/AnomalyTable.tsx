@@ -192,7 +192,7 @@ export function AnomalyTable() {
   useEffect(() => {
     if (!state.selectedAnomalyId) return;
     if (list.some((a) => a.id === state.selectedAnomalyId)) return;
-    console.log('[anomaly-table] 选中项已被筛选排除，清空选中：', state.selectedAnomalyId);
+    if (import.meta.env.DEV) console.log('[anomaly-table] 选中项已被筛选排除，清空选中：', state.selectedAnomalyId);
     dispatch({ type: 'SELECT_ANOMALY', id: null });
   }, [list, state.selectedAnomalyId, dispatch]);
 
