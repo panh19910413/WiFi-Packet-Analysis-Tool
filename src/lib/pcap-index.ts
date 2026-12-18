@@ -5,7 +5,11 @@
 //    查看协议树 / 解密 / 导出时再按 offset 区间回磁盘取原始字节。
 // 3) chunk 尾部出现半截帧（record header 或 data 不完整）时停止在本块推进，
 //    把残余字节 carry-over 到下一块头部继续解析，保证跨块帧不丢。
-// 4) 支持 AbortSignal 取消；超过 MAX_INDEX_FRAMES 时停止索引并在 warnings 标注，
+//    **carry 与其绝对偏移必须成对推进**：下一块从 carryStart + carry.length 续读。
+//    若只把读盘位置推进到残帧起点，下一轮又把整块连同残字节读一遍，残字节被重复解析。
+// 4) pcapng 的块类型与块长度都跟随节字节序（SHB 的 byte-order magic = 0x1A2B3C4D 判定），
+//    未识别的块（NRB/ISB/自定义）按块长整块跳过，绝不因此中断整份扫描。
+// 5) 支持 AbortSignal 取消；超过 MAX_INDEX_FRAMES 时停止索引并在 warnings 标注，
 //    避免上亿帧场景下元数据数组本身 OOM（诚实截断而非假装无限）。
 import type { PcapFrame } from '@/types/pcap';
 import { decodeFrame, type FrameExt } from './pcap-parser';
@@ -16,6 +20,13 @@ export const CHUNK_SIZE = 32 * 1024 * 1024;
 export const MAX_INDEX_FRAMES = 30_000_000;
 /** 进入流式模式的文件大小阈值：≤512MB 仍走整内存旧链路（体验不变、demo 不受影响） */
 export const STREAM_THRESHOLD = 512 * 1024 * 1024;
+
+/** pcapng 块类型：SHB / IDB / EPB（其余类型按块长跳过） */
+const NG_SHB = 0x0a0d0d0a;
+const NG_IDB = 0x00000001;
+const NG_EPB = 0x00000006;
+/** SHB 的 byte-order magic（按小端读出的规范值，说明本节是小端） */
+const NG_BOM_LE = 0x1a2b3c4d;
 
 /** File System Access API 最小类型面（避免依赖完整 TS DOM 库版本差异） */
 export interface FsaFileHandle {
@@ -90,14 +101,15 @@ export async function readRawRange(handle: FsaFileHandle, start: number, end: nu
  * 主入口：分块扫描 pcap/pcapng，产出帧索引。
  * 复用 pcap-parser 的 decodeFrame 做单帧头字段解析（Radiotap/802.11/L3-L4 全量提取），
  * 因此 flows/anomalies/utilization 等下游检测逻辑无需感知流式模式。
+ * chunkSize 仅供测试注入小分块以覆盖跨块 carry 分支，正常调用保持默认 32MB。
  */
 export async function scanPcapIndex(
   handle: FsaFileHandle,
   onProgress?: (p: ScanProgress) => void,
   signal?: AbortSignal,
   maxFrames: number = MAX_INDEX_FRAMES,
+  chunkSize: number = CHUNK_SIZE,
 ): Promise<ScanResult> {
-  const t0 = performance.now();
   const file = await handle.getFile();
   const size = file.size;
   const warnings: string[] = [];
@@ -119,7 +131,7 @@ export async function scanPcapIndex(
     le = magic === 0xa1b2c3d4;
     linktype = headDv.getUint16(20, le);
     pos = 24;
-  } else if (magic === 0x0a0d0d0a) {
+  } else if (magic === NG_SHB) {
     mode = 'pcapng';
     pos = 0; // pcapng 从第一个块开始扫
   } else {
@@ -128,18 +140,24 @@ export async function scanPcapIndex(
 
   // ---- 分块扫描 ----
   let idx = 1;
-  let byteOrder = true; // pcapng SHB 可翻转块内字节序
+  let byteOrder = true; // true = 小端；pcapng 由 SHB 的 byte-order magic 决定
   let ifTsRes = 1e-6;
   let truncated = false;
-  let carry = new Uint8Array(0);
+  const unknownBlocks = new Set<number>();
 
-  outer: while (pos < size) {
+  let carry = new Uint8Array(0); // 上块尾部的半截帧/块字节
+  let carryStart = 0;            // carry 首字节的绝对文件偏移
+  let readFrom = pos;            // 下一次读盘的绝对起点
+
+  outer: while (readFrom < size) {
     if (signal?.aborted) throw new DOMException('扫描已取消', 'AbortError');
-    const chunk = new Uint8Array(await file.slice(pos, pos + CHUNK_SIZE).arrayBuffer());
-    if (chunk.length === 0) break;
+    const chunk = new Uint8Array(await file.slice(readFrom, readFrom + chunkSize).arrayBuffer());
+    if (chunk.length === 0 && carry.length === 0) break;
     const buf = carry.length ? concatU8(carry, chunk) : chunk;
-    const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+    /** buf[0] 的绝对文件偏移（carry 存在时不是本次读盘起点） */
+    const bufStart = carry.length ? carryStart : readFrom;
     carry = new Uint8Array(0);
+    const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
     let p = 0;
 
     if (mode === 'pcap') {
@@ -151,8 +169,9 @@ export async function scanPcapIndex(
           break outer;
         }
         if (p + 16 + capLen > buf.length) {
-          // 帧体跨块：残余整体 carry 到下一块（本块只推进到 p，pos += p 后重读该帧）
-          if (pos + p + 16 >= size) break outer; // 连 record header 都不完整 = 文件尾残缺
+          // 帧体跨块：残余 carry 到下一块，续读起点 = 残帧绝对偏移 + 残字节数
+          if (bufStart + p + 16 + capLen > size) break outer; // 文件尾本就残缺
+          carryStart = bufStart + p;
           carry = buf.subarray(p).slice(); // slice 拷贝脱离 chunk 引用
           break;
         }
@@ -160,48 +179,57 @@ export async function scanPcapIndex(
         const tsUsec = dv.getUint32(p + 4, le);
         const data = buf.subarray(p + 16, p + 16 + capLen);
         const f = decodeFrame(data, origLen, idx, tsSec + tsUsec / 1e6, linktype, capLen < origLen);
-        f.offset = pos + p; // 绝对文件偏移（record header 起点）
+        f.offset = bufStart + p; // 绝对文件偏移（record header 起点）
         frames.push(f);
         idx++;
         p += 16 + capLen;
         if (frames.length >= maxFrames) { truncated = true; break outer; }
       }
-      pos += p;
+      readFrom = carry.length ? carryStart + carry.length : bufStart + buf.length;
     } else {
-      // ---- pcapng：SHB/IDB/EPB 按块扫，块可跨 chunk ----
+      // ---- pcapng：块类型/长度都跟随节字节序，块可跨 chunk ----
       while (p + 12 <= buf.length) {
-        const bt = dv.getUint32(p, true);
-        if (bt !== 0x1a0d0d0a && bt !== 0x00000001 && bt !== 0x00000006) {
-          warnings.push('遇到未知 pcapng 块类型，停止扫描');
-          break outer;
-        }
+        // 首个 SHB 的块长度也要按本节字节序读：先由 BOM 定字节序，再读长度
+        const bt = dv.getUint32(p, byteOrder);
+        if (bt === NG_SHB) byteOrder = dv.getUint32(p + 8, true) === NG_BOM_LE;
         const total = dv.getUint32(p + 4, byteOrder);
         if (total < 12) { warnings.push('pcapng 块长度非法，停止扫描'); break outer; }
         if (p + total > buf.length) {
-          // 块跨 chunk：本块只推进到 p，pos += p 后下一轮 carry-over 重读该块
-          if (pos + p + total > size) break outer; // 文件尾本就残缺
-          if (total > CHUNK_SIZE) {
+          // 块跨 chunk：残余 carry 到下一块续扫
+          if (bufStart + p + total > size) break outer; // 文件尾本就残缺
+          if (total > chunkSize) {
             // 巨型块（超 chunk）：单独整块读入处理，随后跳过该块
-            const abs = pos + p;
-            const one = new Uint8Array(await file.slice(abs, abs + total).arrayBuffer());
+            const abs = bufStart + p;
+            const one = new Uint8Array(await file.slice(abs, Math.min(abs + total, size)).arrayBuffer());
+            if (one.length < total) break outer;
             handleNgBlock(one, 0, total, () => idx++, linktype, ifTsRes, byteOrder, frames, abs);
-            pos = abs + total;
+            readFrom = abs + total;
             continue outer;
           }
+          carryStart = bufStart + p;
           carry = buf.subarray(p).slice();
           break;
         }
-        const consumed = handleNgBlock(buf, p, total, () => idx++, linktype, ifTsRes, byteOrder, frames, pos + p);
+        // 未识别的块（NRB/ISB/DSB/自定义）：按块长整块跳过，不中断整份扫描
+        if (bt !== NG_SHB && bt !== NG_IDB && bt !== NG_EPB) {
+          if (!unknownBlocks.has(bt)) {
+            unknownBlocks.add(bt);
+            warnings.push(`跳过 pcapng 未识别块类型 0x${bt.toString(16)}（按块长跳过，不影响后续解析）`);
+          }
+          p += total;
+          continue;
+        }
+        const consumed = handleNgBlock(buf, p, total, () => idx++, linktype, ifTsRes, byteOrder, frames, bufStart + p);
         if (consumed.linktype !== undefined) linktype = consumed.linktype;
         if (consumed.ifTsRes !== undefined) ifTsRes = consumed.ifTsRes;
         if (consumed.byteOrder !== undefined) byteOrder = consumed.byteOrder;
         p += total;
         if (frames.length >= maxFrames) { truncated = true; break outer; }
       }
-      pos += p;
+      readFrom = carry.length ? carryStart + carry.length : bufStart + buf.length;
     }
 
-    onProgress?.({ bytesRead: Math.min(pos, size), totalBytes: size, frames: frames.length });
+    onProgress?.({ bytesRead: Math.min(readFrom, size), totalBytes: size, frames: frames.length });
     // 让出主线程，保持进度条与取消响应
     await new Promise((r) => setTimeout(r, 0));
   }
@@ -224,27 +252,30 @@ function handleNgBlock(
   absBlockStart: number,
 ): { linktype?: number; ifTsRes?: number; byteOrder?: boolean } {
   const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
-  const bt = dv.getUint32(p, true);
-  if (bt === 0x1a0d0d0a) {
-    // SHB：byte-order magic 恒按 LE 读（规范如此）
-    return { byteOrder: dv.getUint32(p + 8, true) === 0x4d3c2b1a };
+  const bt = dv.getUint32(p, byteOrder);
+  if (bt === NG_SHB) {
+    // SHB：byte-order magic 恒按小端读，读到 0x1A2B3C4D 才是小端节
+    return { byteOrder: dv.getUint32(p + 8, true) === NG_BOM_LE };
   }
-  if (bt === 0x00000001) {
-    // IDB：接口链路层类型 + option 遍历找 if_tsresol
+  if (bt === NG_IDB) {
+    // IDB：块头(8) + linktype(2) + 保留(2) + snaplen(4) → option 从 p+16 起
     const lt = dv.getUint16(p + 8, byteOrder);
-    let q = p + 20;
+    let q = p + 16;
     const end = p + total - 4;
     let tsRes: number | undefined;
     while (q + 4 <= end) {
       const code = dv.getUint16(q, byteOrder);
       const len = dv.getUint16(q + 2, byteOrder);
-      if (code === 9 && len === 1) tsRes = Math.pow(10, -(buf[q + 4] & 0x7f));
+      if (code === 9 && len === 1) {
+        const v = buf[q + 4] & 0x7f;
+        tsRes = Math.pow(10, -v);
+      }
       if (code === 0) break;
       q += 4 + len + ((4 - (len % 4)) % 4);
     }
     return { linktype: lt, ifTsRes: tsRes };
   }
-  if (bt === 0x00000006) {
+  if (bt === NG_EPB) {
     // EPB：interface_id(4) ts_hi(4) ts_lo(4) cap_len(4) orig_len(4) data...
     const tsHi = dv.getUint32(p + 12, byteOrder);
     const tsLo = dv.getUint32(p + 16, byteOrder);
