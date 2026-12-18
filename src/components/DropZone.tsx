@@ -35,6 +35,7 @@ export function DropZone() {
 
   /** 文件夹入口：把目录下所有 pcap 按时间线拼接成一个会话 */
   const handleFolder = (files: FileList | null) => {
+    console.log('[DropZone] handleFolder 收到文件数=', files?.length ?? 0, '首个=', files?.[0]?.name, 'webkitRelativePath=', (files?.[0] as File & { webkitRelativePath?: string })?.webkitRelativePath);
     if (!files?.length) return;
     const ac = new AbortController();
     abortRef.current = ac;
@@ -132,14 +133,22 @@ export function DropZone() {
             className="hidden"
             onChange={(e) => handleFiles(e.target.files)}
           />
-          {/* 文件夹入口：webkitdirectory 让用户直接选目录，目录下所有 pcap 按时间线拼接 */}
+          {/* 文件夹入口：webkitdirectory 让用户直接选目录，目录下所有 pcap 按时间线拼接。
+              必须用 ref 在挂载后设置 DOM 属性——React 对 webkitdirectory 空字符串展开不可靠，
+              会导致 input 退化成普通多选文件框（用户选不中文件夹）。 */}
           <input
-            ref={dirRef}
+            ref={(el) => {
+              dirRef.current = el;
+              if (el) {
+                el.setAttribute('webkitdirectory', '');
+                el.setAttribute('directory', '');
+                el.multiple = true;
+                console.log('[DropZone] 文件夹选择 input 已挂载，webkitdirectory=', el.hasAttribute('webkitdirectory'), 'multiple=', el.multiple);
+              }
+            }}
             type="file"
-            multiple
             className="hidden"
             onChange={(e) => handleFolder(e.target.files)}
-            {...({ webkitdirectory: '', directory: '' } as Record<string, string>)}
           />
           <div className="grid size-14 place-items-center rounded-md bg-primary/15 ring-1 ring-primary/40 transition-transform duration-200 group-hover:-translate-y-0.5">
             {busy ? (
