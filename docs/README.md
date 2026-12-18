@@ -20,7 +20,7 @@
 | [数据契约.md](./数据契约.md) | 共享类型契约、AppState 三态、派生管线、改契约检查清单 |
 | [pcap-parsing.md](./pcap-parsing.md) | pcap/pcapng 二进制格式、Radiotap 逐 bit 解码、802.11 帧解析 |
 | [dissection.md](./dissection.md) | 协议树解码器：LLC/SNAP → IP → TCP/UDP → 应用层 |
-| [diagnostics.md](./diagnostics.md) | 34 类异常检测规则、严重度分级、结论生成 |
+| [diagnostics.md](./diagnostics.md) | 37 类异常检测规则、严重度分级、结论生成 |
 | [wpa2-decryption.md](./wpa2-decryption.md) | WPA2 四次握手、PMK/PTK 推导、MIC 校验、CCMP 解密 |
 | [large-file-streaming.md](./large-file-streaming.md) | 数十 GB 文件的流式索引与按需读盘 |
 | [多文件拼接设计.md](./多文件拼接设计.md) | 文件夹多 pcap 按时间线拼接：排序口径、字节路由、能力降级 |

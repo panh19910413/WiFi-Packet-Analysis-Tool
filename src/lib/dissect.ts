@@ -1,5 +1,6 @@
 // ============ 逐帧协议树解码器（对齐 Wireshark dissect 思路，纯 TS）============
 import type { PcapFrame, DissectInfo } from '@/types/pcap';
+import { parseRtp, rtpPayloadName, type RtpHeader } from './rtp';
 
 const SNAP_HDRS = [24, 26, 30];
 
@@ -83,8 +84,18 @@ function dissect80211(f: PcapFrame, d: Uint8Array, o: number, layers: string[], 
     fields.push({ name: type === 0 && st === 1 ? 'Auth Status' : 'Reason Code', value: `${f.statusReason} (${REASON[f.statusReason] ?? '未知'})` });
   }
   if (f.actionCategory !== undefined) fields.push({ name: 'Action Category', value: ACTION_CAT[f.actionCategory] ?? String(f.actionCategory) });
+  if (f.qosTid !== undefined) {
+    fields.push({ name: 'QoS TID', value: `${f.qosTid}${f.qosTid === 6 ? '（语音 AC_VO）' : f.qosTid === 5 ? '（视频 AC_VI）' : ''}` });
+    fields.push({ name: 'Ack Policy', value: ACK_POLICY[f.qosAckPolicy ?? 0] ?? String(f.qosAckPolicy) });
+    if (f.qosAmsdu) fields.push({ name: 'A-MSDU', value: 'Present（本帧携带聚合子帧）' });
+    if (f.qosTxopLimit) fields.push({ name: 'TXOP Limit', value: `${f.qosTxopLimit * 32} µs` });
+    if (f.qosEosp) fields.push({ name: 'EOSP', value: '置位（服务期结束）' });
+  }
+  if (f.ampdu) fields.push({ name: 'A-MPDU', value: '聚合帧（Radiotap F_AGGREGATE）' });
   if (f.encrypted) fields.push({ name: 'CCMP IV/PN', value: `keyIdx ${f.keyId ?? 0} · 需密钥解密` });
 }
+
+const ACK_POLICY: Record<number, string> = { 0: 'Normal Ack', 1: 'No Ack', 2: 'No Explicit Ack', 3: 'Block Ack' };
 
 const REASON: Record<number, string> = {
   1: '未指定原因', 2: '前认证失效', 3: 'Deauth 因 STA 离开', 4: 'DISASSOC 因 STA 离开',
@@ -170,6 +181,21 @@ function dissectApp(_f: PcapFrame, p: Uint8Array, dp: number, sp: number, layers
   if (dp === 1883 || dp === 8883) return dissectMqtt(p, layers, fields);
   if (dp === 80 || dp === 8080 || /^(GET|POST|PUT|HEAD|DELETE|HTTP\/)/.test(STR(p, 0, 8))) return dissectHttp(p, layers, fields);
   if ((p[0] === 0x16 || p[0] === 0x17 || p[0] === 0x15) && p[1] === 0x03) return dissectTls(p, layers, fields);
+  // RTP：放在最后，避免抢占已知端口的解析；version=2 且头部结构自洽才认
+  const rtp = parseRtp(p);
+  if (rtp) return dissectRtp(rtp, p, layers, fields);
+}
+
+function dissectRtp(r: RtpHeader, p: Uint8Array, layers: string[], fields: Fields) {
+  layers.push(`RTP · ${rtpPayloadName(r.payloadType)}`);
+  fields.push({ name: 'SSRC', value: `0x${r.ssrc.toString(16).padStart(8, '0')}` });
+  fields.push({ name: '序列号', value: String(r.seq) });
+  fields.push({ name: '时间戳', value: String(r.timestamp) });
+  fields.push({ name: '载荷类型', value: `${r.payloadType}（${rtpPayloadName(r.payloadType)}）` });
+  if (r.marker) fields.push({ name: 'Marker', value: '置位（帧边界/会话起始）' });
+  if (r.csrcCount) fields.push({ name: 'CSRC', value: `${r.csrcCount} 个` });
+  if (r.extension) fields.push({ name: '扩展头', value: '存在' });
+  fields.push({ name: '载荷长度', value: `${Math.max(0, p.length - r.headerLen)} B` });
 }
 
 function dissectDns(p: Uint8Array, layers: string[], fields: Fields) {
