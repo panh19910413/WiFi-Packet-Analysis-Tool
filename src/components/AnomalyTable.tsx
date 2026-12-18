@@ -87,6 +87,9 @@ export function AnomalyTable() {
   const colsVar = {
     '--anomaly-cols': gridCols,
     '--anomaly-cols-narrow': gridColsNarrow,
+    // 列宽拖拽手柄要贴合当前证据列右缘：宽屏/窄屏两套模板的固定列宽度不同，
+    // 手柄偏移统一走这个变量，避免窄屏下按宽屏数值算而飘到列边界右侧
+    '--anomaly-ev-w': `${evCol > 0 ? Math.round(evCol) : 0}px`,
   } as React.CSSProperties;
   // 窄屏下证据摘要列有最小宽度，整表可能超出容器，故外层允许横向滚动
   const colsClass = 'max-xl:[grid-template-columns:var(--anomaly-cols-narrow)]';
@@ -183,6 +186,16 @@ export function AnomalyTable() {
     if (el) el.scrollIntoView({ block: 'nearest' });
   }, [state.selectedAnomalyId]);
 
+  // 选中项被当前筛选排除后必须清空：右栏检查器是按全量 anomalies 查选中项的，
+  // 不清空会继续展示一条中栏已看不到、也不在当前 AP/严重度/过滤范围内的陈旧异常点，
+  // 用户会误以为它仍属于当前筛选结果
+  useEffect(() => {
+    if (!state.selectedAnomalyId) return;
+    if (list.some((a) => a.id === state.selectedAnomalyId)) return;
+    console.log('[anomaly-table] 选中项已被筛选排除，清空选中：', state.selectedAnomalyId);
+    dispatch({ type: 'SELECT_ANOMALY', id: null });
+  }, [list, state.selectedAnomalyId, dispatch]);
+
   if (!s) return null;
 
   return (
@@ -273,26 +286,36 @@ export function AnomalyTable() {
         <span className="whitespace-nowrap font-hex normal-case">时间戳</span>
         <span className="whitespace-nowrap">证据摘要（问题帧映射）</span>
         <span className="whitespace-nowrap text-right">上下文帧</span>
-        <div
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="拖拽调整证据摘要列宽度，双击复位"
-          title="拖拽调整列宽 · 双击复位"
-          onMouseDown={(e) => {
-            e.preventDefault();
-            colStart.current = { x: e.clientX, w: evCol > 0 ? evCol : (e.currentTarget.parentElement?.querySelector('[data-evidence]')?.clientWidth ?? 320) };
-            setColDrag(true);
-          }}
-          onDoubleClick={() => setEvCol(EVIDENCE_COL_DEFAULT)}
-          className="group/col absolute inset-y-0 z-10 w-2 cursor-col-resize"
-          style={{ left: `calc(8px + 72px + 110px + 120px + ${evCol > 0 ? Math.round(evCol) : 0}px + 3rem)` }}
-        >
-          <span
-            className={`absolute inset-y-0 left-1/2 w-px -translate-x-1/2 transition-colors duration-150 ${
-              colDrag ? 'bg-primary' : 'bg-transparent group-hover/col:bg-primary/60'
-            }`}
-          />
-        </div>
+        {/* 列宽拖拽手柄：宽屏/窄屏两套列模板的固定列宽度不同（72/110/120/88 与 56/92/104/76），
+            原先只按宽屏数值定位，窄屏下会飘到实际列边界右侧；这里按断点各放一个 */}
+        {[
+          { key: 'wide', cls: 'max-xl:hidden', left: 'calc(8px + 72px + 110px + 120px + var(--anomaly-ev-w) + 3rem)' },
+          { key: 'narrow', cls: 'xl:hidden', left: 'calc(8px + 56px + 92px + 104px + var(--anomaly-ev-w) + 3rem)' },
+        ].map((g) => (
+          <div
+            key={g.key}
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="拖拽调整证据摘要列宽度，双击复位"
+            title="拖拽调整列宽 · 双击复位"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              // evCol 为 0（自适应）时按当前实际列宽起步，否则面板宽度与起始值对不上会跳变
+              const hostW = e.currentTarget.parentElement?.clientWidth ?? 0;
+              colStart.current = { x: e.clientX, w: evCol > 0 ? evCol : Math.max(200, Math.round(hostW * 0.4)) };
+              setColDrag(true);
+            }}
+            onDoubleClick={() => setEvCol(EVIDENCE_COL_DEFAULT)}
+            className={`group/col absolute inset-y-0 z-10 w-2 cursor-col-resize ${g.cls}`}
+            style={{ left: g.left }}
+          >
+            <span
+              className={`absolute inset-y-0 left-1/2 w-px -translate-x-1/2 transition-colors duration-150 ${
+                colDrag ? 'bg-primary' : 'bg-transparent group-hover/col:bg-primary/60'
+              }`}
+            />
+          </div>
+        ))}
       </div>
 
       {/* 列表（定高虚拟滚动，万级异常点仅渲染可视窗口行；↑↓ 键移动选中） */}

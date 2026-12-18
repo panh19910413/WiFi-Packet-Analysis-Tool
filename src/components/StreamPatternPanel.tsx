@@ -1,6 +1,6 @@
 // ============ P0-2/3 周期流与 Δt 指标面板：模式 A/B 识别 + 双口径套包分级 ============
 // 多 STA 场景：按 activeGroupId（目标 AP）过滤周期流，只展示当前 AP 下的节奏异常。
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Activity, ArrowLeftRight, Radio, Waves } from 'lucide-react';
 import { useAnalysis } from '@/lib/analysis-store';
 import { computeDeltaMetrics, gradeDelta } from '@/lib/metrics';
@@ -38,6 +38,15 @@ export function StreamPatternPanel() {
     if (!apFlowIds) return state.patterns;
     return state.patterns.filter((p) => apFlowIds.has(p.flowId));
   }, [state.patterns, apFlowIds]);
+
+  // 切换目标 AP 后旧选中项可能已不在当前列表：必须清掉。
+  // 否则高亮会落在「首条兜底」上而 selId 仍指向他 AP 的模式，再点同一条会被误判成取消选择
+  useEffect(() => {
+    if (!selId) return;
+    if (patterns.some((p) => p.id === selId)) return;
+    console.log('[stream-pattern] 选中模式已不在当前 AP 列表，清空选中：', selId);
+    setSelId(null);
+  }, [patterns, selId]);
 
   // 选中流的 Δt 指标（按 flowId 取帧，剔除 retry/重复帧后计算）
   const metrics = useMemo(() => {

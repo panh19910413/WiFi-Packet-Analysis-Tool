@@ -1,6 +1,7 @@
 // ============ 批量导出：全部异常点上下文 → 小 pcap 打包 ZIP（流式分片，兼容内存/磁盘两种会话）============
 import { useMemo, useRef, useState } from 'react';
 import { Archive, CheckCircle2, FileSpreadsheet, Loader2, PackageOpen } from 'lucide-react';
+import { toast } from 'sonner';
 import { useAnalysis, buildContextPcap } from '@/lib/analysis-store';
 import { ZipBuilder } from '@/lib/pcap-export';
 import { outputArtifact } from '@/lib/output-store';
@@ -70,7 +71,12 @@ export function BatchExportBar() {
       let i = 0;
       for (const a of selected) {
         if (cancelRef.current) {
+          // 取消后必须一并清掉上一轮的产物信息，否则再进来会混用旧的「已写入 X 个窗口」
+          console.log('[batch-export] 用户取消，已处理', i, '个窗口');
           setPhase('idle');
+          setSavedTo(null);
+          setBackupCount(0);
+          setProgress({ done: 0, total: 0 });
           return;
         }
         const list = contextFrames(state.frames, a);
@@ -98,8 +104,11 @@ export function BatchExportBar() {
       setBackupCount(i);
       setPhase('done');
     } catch (e) {
+      // 失败必须让用户看到：原先只 console.error + 回 idle，进度条静默消失，用户以为导出成功
       console.error('[batch-export] failed', e);
+      toast.error('批量导出失败', { description: e instanceof Error ? e.message : String(e) });
       setPhase('idle');
+      setProgress({ done: 0, total: 0 });
     }
   }
 
@@ -107,7 +116,12 @@ export function BatchExportBar() {
     if (!state.summary) return;
     const base = state.summary.fileName.replace(/\.(pcap|pcapng|cap)$/i, '');
     const csv = buildAnomalyCsv(state.summary, selected);
-    await outputArtifact(csv, `${base}_diagnosis_report.csv`, 'report-csv');
+    try {
+      await outputArtifact(csv, `${base}_diagnosis_report.csv`, 'report-csv');
+    } catch (e) {
+      console.error('[batch-export] csv failed', e);
+      toast.error('诊断报告导出失败', { description: e instanceof Error ? e.message : String(e) });
+    }
   }
 
   return (

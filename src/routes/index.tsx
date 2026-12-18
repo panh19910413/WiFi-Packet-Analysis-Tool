@@ -14,6 +14,7 @@ import { KeyPanel } from '@/components/KeyPanel';
 import { ApUtilizationPanel } from '@/components/ApUtilizationPanel';
 import { DecryptedViewer } from '@/components/DecryptedViewer';
 import { ParseDiagnostics } from '@/components/ParseDiagnostics';
+import { ParseErrorBanner } from '@/components/ParseErrorBanner';
 import { TimeSequenceView } from '@/components/TimeSequenceView';
 import { ApOverviewPanel } from '@/components/ApOverviewPanel';
 import { TargetGroupPanel } from '@/components/TargetGroupPanel';
@@ -155,6 +156,9 @@ function WorkbenchInner() {
           <BackupSettings />
         </div>
       </header>
+
+      {/* 解析失败横幅：常驻工作台层，已有会话时拖入损坏文件也能看到失败原因 */}
+      <ParseErrorBanner />
 
       {/* 解析诊断（仅当存在跳过帧/错误聚合/警告时出现） */}
       <ParseDiagnostics />

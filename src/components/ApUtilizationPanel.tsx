@@ -211,11 +211,10 @@ export function ApUtilizationPanel() {
   // 按目标组（activeGroupId = tg_<bssid 去冒号>）收敛 AP 列表：选中某台 AP 后只看它
   const focusedAp = state.activeGroupId ? state.activeGroupId.replace(/^tg_/, '') : null;
   const list = useMemo(() => {
-    const all = state.utilization;
-    if (!focusedAp) return all;
-    const hit = all.filter((u) => u.apMac.replace(/:/g, '') === focusedAp);
-    // 聚焦 AP 在利用率结果中缺失时回退全量，避免面板空白
-    return hit.length ? hit : all;
+    if (!focusedAp) return state.utilization;
+    // 只按聚焦 AP 收敛，不再回退全量：回退会让用户误以为列表仍是该 AP 的数据，
+    // 实际混进了全网其它 BSS；聚焦 AP 无利用率数据时改走下面的专用空态
+    return state.utilization.filter((u) => u.apMac.replace(/:/g, '') === focusedAp);
   }, [state.utilization, focusedAp]);
   const [sel, setSel] = useState<string | null>(null);
 
@@ -223,6 +222,21 @@ export function ApUtilizationPanel() {
   const worst = sorted[0];
 
   if (!sorted.length) {
+    // 聚焦了某台 AP 却没有利用率数据：明确说明原因与退出路径，不静默显示全网列表
+    if (focusedAp) {
+      return (
+        <div className="grid flex-1 place-items-center p-6 text-center">
+          <div>
+            <GaugeCircle size={26} className="mx-auto mb-2 text-muted-foreground/60" />
+            <p className="text-[12.5px] text-muted-foreground">当前选中的 AP 未产生可评估的空口帧</p>
+            <p className="mt-1 font-hex text-[11px] text-muted-foreground/70">{state.activeGroupId?.replace(/^tg_/, '')}</p>
+            <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground/70">
+              该 AP 可能只发 Beacon 而无数据流；在左侧「目标组」取消选中即可查看全部 AP。
+            </p>
+          </div>
+        </div>
+      );
+    }
     return (
       <div className="grid flex-1 place-items-center p-6 text-center">
         <div>
