@@ -172,6 +172,7 @@ export function decodeFrame(data: Uint8Array, origLen: number, index: number, ts
       let p = 8;
       const ext = !!((present & (1 << 31))); // Ext 位：present 链继续
       const align = (a: number) => { while (p % a) p++; };
+      const toI8 = (v: number) => (v > 127 ? v - 256 : v); // radiotap 的 dBm 字段是有符号 i8
       const rd8 = () => (p < data.length ? data[p++] : 0);
       const rd16 = () => { align(2); const v = data[p] | (data[p + 1] << 8); p += 2; return v; };
       const rd32 = () => { align(4); const v = data[p] | (data[p + 1] << 8) | (data[p + 2] << 16) | (data[p + 3] << 24); p += 4; return v; };
@@ -181,16 +182,27 @@ export function decodeFrame(data: Uint8Array, origLen: number, index: number, ts
           case 0: p += 4; break;                 // TSFT(u64)
           case 1: f.flags = rd8(); if (f.flags & 0x04) f.fcsError = true; break; // Flags（bit2 = FCS bad）
           case 2: f.rateKbps = rd8() / 2; break; // Rate(500kbps 单位)
-          case 3: rd16(); break;                 // Channel
+          case 3: {
+            // Channel 字段是 u16 频点 + u16 flags（共 4 字节）：只读 2 字节会让后续字段整体错位
+            const freq = rd16();
+            const cf = rd16();
+            f.channel = freq;
+            // flags 低 4 位是带宽编码：0/2=20MHz 1=40 3=80 4=160 5=80+80
+            const bw = cf & 0x0f;
+            f.chanWidthMHz = bw === 1 ? 40 : bw === 3 ? 80 : bw === 4 ? 160 : bw === 5 ? 80 : 20;
+            break;
+          }
           case 4: rd8(); break;                  // FHSS
-          case 5: f.signalDbmHint = rd8(); break;// dBMAntSignal(i8)
-          case 6: f.noiseDbm = rd8(); break;     // AntNoise(i8)
+          case 5: f.signalDbmHint = toI8(rd8()); break;// dBMAntSignal(i8)
+          case 6: f.noiseDbm = toI8(rd8()); break;     // AntNoise(i8)
           case 7: f.ssiQuality = rd16(); break;  // LockQuality
           case 8: f.ssiLevel = rd16(); break;    // RSSI
-          case 9: f.fcsError = (rd8() & 0x40) !== 0; break; // TX/RX Flags(bit6=FCS bad)
-          case 11: f.channel = rd16(); break;    // Channel freq+flags
+          case 9: f.fcsError = (rd8() & 0x40) !== 0; break; // TX flags(bit6=FCS bad)
+          case 11: rd8(); break;                 // Antenna
           case 12: f.preamble = rd8(); break;    // Preamble
-          case 21: f.mcsKnown = true; f.mcsIndex = rd8(); break; // MCS
+          case 14: f.fcsError = (rd16() & 0x40) !== 0; break; // RX flags(u16, bit6=FCS bad)
+          case 19: f.mcsKnown = true; f.mcsIndex = rd8(); break; // MCS（规范 bit19）
+          case 21: rd16(); break;                // VHT(u16)
         }
       }
       void ext;

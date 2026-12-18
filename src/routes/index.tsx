@@ -102,11 +102,16 @@ function WorkbenchInner() {
     if (typeof window === 'undefined') return;
     const q = new URLSearchParams(window.location.search);
     q.set('view', view);
-    if (state.selectedAnomalyId) q.set('sel', state.selectedAnomalyId); else q.delete('sel');
+    // 解析完成前不改写 sel：自动载入（?demo=…&sel=A3）靠地址栏参数在 runAnalyze 完成、
+    // SELECT_ANOMALY 派发之后才生效；此前按 selectedAnomalyId=null 删除，参数会在
+    // 页面刚打开时就被抹掉，自动选中永远选不中
+    if (state.summary) {
+      if (state.selectedAnomalyId) q.set('sel', state.selectedAnomalyId); else q.delete('sel');
+    }
     const f = q.get('filter');
     if (!f) q.delete('filter');
     window.history.replaceState(null, '', `${window.location.pathname}?${q.toString()}`);
-  }, [view, state.selectedAnomalyId]);
+  }, [view, state.selectedAnomalyId, state.summary]);
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-background text-foreground">

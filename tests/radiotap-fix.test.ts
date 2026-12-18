@@ -3,7 +3,8 @@ import { parsePcap } from '../src/lib/pcap-parser';
 
 /** 构造带 Radiotap 的 802.11 QoS 数据帧，验证字段偏移与有符号解析 */
 function buildRadiotapPcap(): ArrayBuffer {
-  const present = (1 << 2) | (1 << 3) | (1 << 5) | (1 << 6) | (1 << 11);
+  // bit14 = RX flags：FCS 错误标记实际由这里解析，原构造漏了该位，FCS 用例永远不成立
+  const present = (1 << 2) | (1 << 3) | (1 << 5) | (1 << 6) | (1 << 11) | (1 << 14);
   const rt: number[] = [0, 0, 0, 0, present & 0xff, (present >> 8) & 0xff, (present >> 16) & 0xff, (present >> 24) & 0xff];
   rt.push(108); // bit2 Rate: 108*0.5 = 54Mbps
   while (rt.length % 2) rt.push(0);
@@ -13,7 +14,7 @@ function buildRadiotapPcap(): ArrayBuffer {
   while (rt.length % 2) rt.push(0);
   rt.push(0); // bit11 Antenna(u8)
   while (rt.length % 2) rt.push(0);
-  rt.push(0x40, 0x00); // bit11 RX flags(u16) bit6 = FCS bad
+  rt.push(0x40, 0x00); // bit14 RX flags(u16) bit6 = FCS bad
   const itLen = rt.length;
   rt[2] = itLen & 0xff; rt[3] = (itLen >> 8) & 0xff;
 

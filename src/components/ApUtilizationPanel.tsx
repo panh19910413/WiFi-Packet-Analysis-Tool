@@ -1,11 +1,20 @@
 // ============ AP 信道资源利用率分析面板 ============
 import { useMemo, useState } from 'react';
-import { GaugeCircle, RadioTower, SignalHigh, TriangleAlert, ChevronDown, Scale } from 'lucide-react';
+import { GaugeCircle, RadioTower, SignalHigh, TriangleAlert, ChevronDown, Scale, Clock } from 'lucide-react';
 import type { ApUtilization } from '@/types/pcap';
 import { useAnalysis } from '@/lib/analysis-store';
 import { GRADE_META } from '@/lib/ap-utilization';
+import { NeighborInterference } from './NeighborInterference';
 
 const MAC_SHORT = (m: string) => m.split(':').slice(-3).join(':');
+
+/** 空口时间四分解配色：有效数据 / 重传 / 管理帧 / 控制帧 */
+const BUDGET_META = [
+  { key: 'dataPct', label: '有效数据', color: '#38bdf8' },
+  { key: 'retryPct', label: '重传', color: '#f87171' },
+  { key: 'mgmtPct', label: '管理帧', color: '#a78bfa' },
+  { key: 'ctrlPct', label: '控制帧', color: '#fbbf24' },
+] as const;
 
 /** 迷你趋势图：500ms 桶 airtime 利用率折线 */
 function Sparkline({ data, color }: { data: Array<[number, number]>; color: string }) {
@@ -37,11 +46,47 @@ function Sparkline({ data, color }: { data: Array<[number, number]>; color: stri
   );
 }
 
-function Meter({ label, value, unit, tone, onExpand, expanded }: { label: string; value: number; unit: string; tone: string; onExpand?: () => void; expanded?: boolean }) {
+/**
+ * 空口时间预算条：把「满了」拆成「被什么吃掉」。
+ * 满 airtime 场景下这一条比单一百分比有用得多——重传占比高是链路问题，
+ * 控制帧占比高是小包/低速率放大的典型信号。
+ */
+function AirtimeBudget({ u }: { u: ApUtilization }) {
+  const b = u.airtimeBudget;
+  if (!b) return null;
+  const total = BUDGET_META.reduce((n, m) => n + Math.max(0, b[m.key]), 0);
+  if (total <= 0) return null;
+  return (
+    <div className="mt-2">
+      <div className="mb-1 flex items-center justify-between text-[10px] text-muted-foreground">
+        <span className="inline-flex items-center gap-1">
+          <Clock size={10} /> 空口时间预算 · 窗口 {(b.windowMs / 1000).toFixed(1)}s · 空闲 {b.idlePct}%
+        </span>
+        <span>四项合计 {Math.round(total)}%</span>
+      </div>
+      <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-secondary/70" title="按空口时间占比切分">
+        {BUDGET_META.map((m) => {
+          const v = Math.max(0, b[m.key]);
+          return v > 0 ? <div key={m.key} style={{ width: `${(v / Math.max(100, total)) * 100}%`, background: m.color }} /> : null;
+        })}
+      </div>
+      <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[9.5px] text-muted-foreground">
+        {BUDGET_META.map((m) => (
+          <span key={m.key} className="inline-flex items-center gap-1">
+            <i className="size-1.5 rounded-full" style={{ background: m.color }} />
+            {m.label} <b className="font-hex font-semibold text-foreground/80">{b[m.key]}%</b>
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function Meter({ label, title, value, unit, tone, onExpand, expanded }: { label: string; title?: string; value: number; unit: string; tone: string; onExpand?: () => void; expanded?: boolean }) {
   const pct = Math.min(100, Math.max(0, value));
   return (
     <div>
-      <div className="flex items-baseline justify-between text-[10.5px]">
+      <div className="flex items-baseline justify-between text-[10.5px]" title={title}>
         <span className="text-muted-foreground">{label}</span>
         <span className={`font-hex font-semibold ${tone}`}>
           {value.toFixed(1)}
@@ -65,19 +110,23 @@ function Meter({ label, value, unit, tone, onExpand, expanded }: { label: string
   );
 }
 
-/** 公平性指数结论依据：Jain 公式中间量 + 每 STA 帧数分布 */
+/**
+ * 公平性依据：Jain 公式中间量 + 每 STA 空口时间分配。
+ * 口径从「帧数」改为「空口时间」——多 STA 单 AP 下，帧数相同的两个终端占用可以差数倍。
+ */
 function FairnessBasis({ u }: { u: ApUtilization }) {
   const basis = u.fairnessBasis ?? [];
   const n = u.fairnessStaCount ?? 0;
-  const sum = u.fairnessFrameSum ?? 0;
-  const sqSum = u.fairnessFrameSqSum ?? 0;
+  const sum = u.fairnessBasisSum ?? 0;
+  const sqSum = u.fairnessBasisSqSum ?? 0;
   const verdict =
     u.fairnessIndex >= 0.75
-      ? { text: '各 STA 帧数分布均衡，空口机会分配公平', tone: 'text-emerald-400' }
+      ? { text: '各 STA 空口时间分配均衡，机会分配公平', tone: 'text-emerald-400' }
       : u.fairnessIndex >= 0.5
         ? { text: '存在轻度倾斜，个别 STA 占用明显偏多', tone: 'text-amber-400' }
-        : { text: '分配严重不均，少数 STA 挤占大部分空口机会', tone: 'text-red-400' };
-  const maxFrames = Math.max(1, ...basis.map((b) => b.frames));
+        : { text: '分配严重不均，少数 STA 挤占大部分空口时间', tone: 'text-red-400' };
+  const maxAir = Math.max(0.001, ...basis.map((b) => b.airtimeMs));
+  const top = basis[0];
 
   return (
     <div className="mt-2 rounded-md border border-border/60 bg-secondary/30 p-2.5 text-[10.5px]">
@@ -86,36 +135,47 @@ function FairnessBasis({ u }: { u: ApUtilization }) {
         公平性指数结论依据
       </div>
       <p className="mb-2 leading-relaxed text-muted-foreground">
-        采用 Jain's fairness index 衡量各 STA 的帧数分配均衡度：
+        采用 Jain's fairness index 衡量各 STA 的<b className="mx-0.5 text-foreground">空口时间</b>分配均衡度：
         <span className="mx-1 rounded bg-background/60 px-1 font-hex text-foreground">J = (Σxi)² / (n · Σxi²)</span>
-        取值 0~1，越接近 1 越公平。
+        xi 为该 STA 累计空口时长，取值 0~1，越接近 1 越公平。
       </p>
       <div className="mb-2 grid grid-cols-2 gap-x-3 gap-y-1 font-hex text-muted-foreground sm:grid-cols-4">
         <span>n（STA 数）<b className="ml-1 text-foreground">{n}</b></span>
-        <span>Σxi<b className="ml-1 text-foreground">{sum}</b></span>
+        <span>Σxi(ms)<b className="ml-1 text-foreground">{sum}</b></span>
         <span>Σxi²<b className="ml-1 text-foreground">{sqSum}</b></span>
         <span>J<b className="ml-1 text-foreground">{u.fairnessIndex.toFixed(3)}</b></span>
       </div>
       <p className={`mb-2 leading-relaxed ${verdict.tone}`}>结论：{verdict.text}</p>
+      {top && (
+        <p className="mb-2 leading-relaxed text-muted-foreground">
+          占用最高 <span className="font-hex text-foreground select-text">{top.staMac}</span>
+          ：{top.airtimeMs}ms / 占 {top.sharePct}%，单帧平均 {top.avgFrameUs}µs
+          {top.avgFrameUs > 900 ? '（小包 + 低速率，单帧就很贵）' : ''}
+          {top.retryPct > 15 ? `，重传 ${top.retryPct}%` : ''}。
+        </p>
+      )}
       {basis.length ? (
         <div className="space-y-1">
           <div className="text-[10px] text-muted-foreground">
-            各 STA 帧数分布{basis.length < n ? `（仅列前 ${basis.length} 个，共 ${n} 个）` : ''}
+            各 STA 空口时间分配{basis.length < n ? `（仅列前 ${basis.length} 个，共 ${n} 个）` : ''}
           </div>
           {basis.map((b) => (
             <div key={b.staMac} className="flex items-center gap-2">
-              <span className="w-[92px] shrink-0 font-hex text-[10px] text-foreground/80 select-text">{b.staMac}</span>
-              <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-background/70">
-                <div className="h-full rounded-full bg-primary/70" style={{ width: `${(b.frames / maxFrames) * 100}%` }} />
+              <span className="w-[92px] shrink-0 font-hex text-[10px] text-foreground/80 select-text" title={`${b.staMac} · ${b.frames} 帧 · 单帧 ${b.avgFrameUs}µs`}>
+                {b.staMac}
+              </span>
+              <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-background/70" title={`${b.airtimeMs}ms / ${b.sharePct}%`}>
+                <div className="h-full rounded-full bg-primary/70" style={{ width: `${(b.airtimeMs / maxAir) * 100}%` }} />
               </div>
-              <span className="w-[74px] shrink-0 text-right font-hex text-[10px] text-muted-foreground">
-                {b.frames} 帧 · {b.sharePct}%
+              <span className="w-[112px] shrink-0 text-right font-hex text-[10px] text-muted-foreground">
+                {b.airtimeMs}ms · {b.sharePct}%
+                {b.retryPct > 0 && <span className={b.retryPct > 15 ? ' text-red-400' : ' text-amber-400/90'}> ↻{b.retryPct}%</span>}
               </span>
             </div>
           ))}
         </div>
       ) : (
-        <p className="text-[10px] text-muted-foreground">该 AP 下未识别到关联 STA 的帧，公平性按单终端处理（J=1）。</p>
+        <p className="text-[10px] text-muted-foreground">该 AP 下未识别到关联 STA 的数据帧，公平性按单终端处理（J=1）。</p>
       )}
     </div>
   );
@@ -148,11 +208,18 @@ function UtilCard({ u, active, onClick }: { u: ApUtilization; active: boolean; o
         </span>
       </div>
       <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-2">
-        <Meter label="信道占用 Airtime" value={u.airtimeUtilPct} unit="%" tone={u.airtimeUtilPct > 70 ? 'text-red-400' : u.airtimeUtilPct > 40 ? 'text-amber-400' : 'text-emerald-400'} />
-        <Meter label="重传占比 Retry" value={u.retryPct} unit="%" tone={u.retryPct > 25 ? 'text-red-400' : u.retryPct > 12 ? 'text-amber-400' : 'text-sky-400'} />
-        <Meter label="管理帧开销" value={u.mgmtOverheadPct} unit="%" tone="text-sky-400" />
+        <Meter
+          label="信道占用 Airtime"
+          title="含数据、管理、控制帧与重传的实际发送时长（按实测速率折算）"
+          value={u.airtimeUtilPct}
+          unit="%"
+          tone={u.airtimeUtilPct > 70 ? 'text-red-400' : u.airtimeUtilPct > 40 ? 'text-amber-400' : 'text-emerald-400'}
+        />
+        <Meter label="重传占比 Retry" title="retry 位置位帧 / 总帧" value={u.retryPct} unit="%" tone={u.retryPct > 25 ? 'text-red-400' : u.retryPct > 12 ? 'text-amber-400' : 'text-sky-400'} />
+        <Meter label="管理帧开销" title="管理帧占用的空口时间比例（按时间口径，不是帧数）" value={u.mgmtOverheadPct} unit="%" tone="text-sky-400" />
         <Meter
           label="公平性指数 Jain"
+          title="按每 STA 空口时间计算，不是按帧数"
           value={u.fairnessIndex * 100}
           unit=""
           tone={u.fairnessIndex < 0.5 ? 'text-red-400' : u.fairnessIndex < 0.75 ? 'text-amber-400' : 'text-emerald-400'}
@@ -160,6 +227,8 @@ function UtilCard({ u, active, onClick }: { u: ApUtilization; active: boolean; o
           expanded={showFairness}
         />
       </div>
+      <AirtimeBudget u={u} />
+      <NeighborInterference u={u} />
       {showFairness && <FairnessBasis u={u} />}
       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10.5px] text-muted-foreground">
         <span className="font-hex">信道 {u.channel ?? '?'}</span>
@@ -252,7 +321,7 @@ export function ApUtilizationPanel() {
     <div className="thin-scroll min-h-0 flex-1 overflow-y-auto p-3">
       <div className="mb-2.5 flex items-center gap-2 rounded-md border border-border/60 bg-card/40 px-3 py-2 text-[11px] text-muted-foreground">
         <GaugeCircle size={13} className="text-primary" />
-        基于帧空口时长模型估算：共监测 <span className="font-hex text-foreground">{sorted.length}</span> 个 BSS
+        按实测速率折算帧时长（含管理/控制帧与重传）：共监测 <span className="font-hex text-foreground">{sorted.length}</span> 个 BSS
         {worst && (
           <>
             ，压力最大 <span className="font-hex text-foreground">{MAC_SHORT(worst.apMac)}</span>

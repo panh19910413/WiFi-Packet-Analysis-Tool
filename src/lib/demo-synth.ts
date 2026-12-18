@@ -325,21 +325,35 @@ export function normalTraffic(n: number, base: number, dt = 0.2): FSeq {
 
 // ---------- 6GHz 辅助 ----------
 const f6 = (ch: number) => 5950 + ch * 5;
-function rtWrap(ch: number, sigDbm: number, body: Uint8Array, fcsBad = false): Uint8Array {
-  const it = new Uint8Array(14);
+
+/** 按频点/带宽写 radiotap 头：邻区场景要精确控制各 AP 的占频区间，不能只给信道号 */
+function rtWrapAt(freq: number, widthMHz: number, sigDbm: number, body: Uint8Array, fcsBad = false): Uint8Array {
+  const it = new Uint8Array(16);
   const iv = new DataView(it.buffer);
   iv.setUint8(0, 0);
-  iv.setUint16(2, 14, true);
-  iv.setUint32(4, (1 << 1) | (1 << 5) | (1 << 11), true); // flags + dbmsignal + channel
-  // present 字段按位序对齐遍历：flags(bit1,align1)→it[8]，signal(bit5,align1)→it[9]，channel(bit11,align2)→it[10]
+  iv.setUint16(2, 16, true);
+  // present 位序（IEEE 802.11 规范固定）：flags(bit1) + rate(bit2) + channel(bit3) + signal(bit5)
+  iv.setUint32(4, (1 << 1) | (1 << 2) | (1 << 3) | (1 << 5), true);
+  // 对齐：flags(1)@8 → rate(2)@9 → channel(3, align2)@10(4 字节：freq u16+flags u16) → signal(5)@14
   iv.setUint8(8, fcsBad ? 0x04 : 0); // Flags bit2 = FailFCS
-  
-  iv.setInt8(9, sigDbm);
-  iv.setUint16(10, f6(ch) & 0xffff, true);
-  iv.setUint16(12, 0x140, true);
+  // 补 Rate 字段（500kbps 单位）：没有它，空口利用率精算只能走回退模型，
+  // 演示场景就看不到「低速小包吃空口」的真实占比。管理帧按 6.5Mbps，数据帧按帧长给 24/65/144Mbps。
+  const ftype = body.length >= 2 ? (body[0] >> 2) & 0x3 : 2;
+  const rateMbps = ftype === 0 ? 6.5 : body.length < 220 ? 24 : body.length < 700 ? 65 : 144;
+  iv.setUint8(9, Math.round(rateMbps * 2));
+  iv.setUint16(10, freq & 0xffff, true);
+  // flags 低 4 位是带宽编码：0=20MHz 1=40 3=80 4=160（解析侧据此推算占频半宽）
+  const bwCode = widthMHz >= 160 ? 4 : widthMHz >= 80 ? 3 : widthMHz >= 40 ? 1 : 0;
+  iv.setUint16(12, bwCode, true);
+  iv.setInt8(14, sigDbm);
   const out = new Uint8Array(it.length + body.length);
   out.set(it, 0); out.set(body, it.length);
   return out;
+}
+
+/** 6GHz 单帧包装（存量调用方契约不变） */
+function rtWrap(ch: number, sigDbm: number, body: Uint8Array, fcsBad = false): Uint8Array {
+  return rtWrapAt(f6(ch), 20, sigDbm, body, fcsBad);
 }
 export const AP6 = 'F4:CE:22:6B:01:E7', STA6A = '88:A4:C2:5F:11:D3', STA6B = '3C:5A:B7:9D:44:E1';
 export function frame6(o: DemoFrameInput, ch: number, sig = -48, fcsBad = false): Uint8Array {
@@ -351,6 +365,44 @@ export function assemble6(frames: FSeq, ch: number, sig = -48, fcsBad = false): 
   for (const { f, dt } of frames) {
     t += dt;
     const data = frame6(f, ch, sig, fcsBad);
+    const h = new Uint8Array(16);
+    const hv = new DataView(h.buffer);
+    hv.setUint32(0, Math.floor(t), true);
+    hv.setUint32(4, Math.floor((t % 1) * 1e6), true);
+    hv.setUint32(8, data.length, true);
+    hv.setUint32(12, data.length, true);
+    parts.push(h, data);
+  }
+  const buf = new Uint8Array(24 + parts.reduce((s, p) => s + p.length, 0));
+  const dv = new DataView(buf.buffer);
+  dv.setUint32(0, 0xa1b2c3d4, true);
+  dv.setUint16(4, 2, true); dv.setUint16(6, 4, true);
+  dv.setUint32(16, 262144, true); dv.setUint32(20, 127, true);
+  let o = 24;
+  for (const p of parts) { buf.set(p, o); o += p.length; }
+  return buf.buffer;
+}
+
+export interface FSeqAt {
+  f: DemoFrameInput;
+  dt: number;
+  /** 该帧 radiotap 频点（MHz）：同一次抓包里不同 BSS 各在自己的信道上 */
+  freq?: number;
+  width?: number;
+  sig?: number;
+  fcsBad?: boolean;
+}
+
+/**
+ * 按帧指定频点/带宽组装 pcap（linktype 127）。
+ * 邻区场景必须这样做：主 AP 与邻区 AP 的信道不同，而 assemble() 只能全篇同一信道。
+ */
+export function assembleRadiotap(frames: FSeqAt[], base: { freq: number; width?: number; sig?: number }): ArrayBuffer {
+  const parts: Uint8Array[] = [];
+  let t = Date.now() / 1000 - 90;
+  for (const { f, dt, freq, width, sig, fcsBad } of frames) {
+    t += dt;
+    const data = rtWrapAt(freq ?? base.freq, width ?? base.width ?? 20, sig ?? base.sig ?? -48, buildFrame(f), fcsBad);
     const h = new Uint8Array(16);
     const hv = new DataView(h.buffer);
     hv.setUint32(0, Math.floor(t), true);
