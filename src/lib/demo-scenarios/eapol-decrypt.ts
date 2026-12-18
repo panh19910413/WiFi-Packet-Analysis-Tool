@@ -1,7 +1,7 @@
 // WPA2 四次握手 + CCMP 加密数据帧场景组（端到端解密回归用）
 // 口令 'testpass123'，SSID 'DemoWiFi'；ANonce/SNonce 固定，便于测试侧独立推导 TK 并构造密文。
 import { assemble, STA1, AP, GW, type ScenarioBuilders, type FSeq } from '../demo-synth';
-import { derivePmk, derivePtk, hexToBytes, macToBytes, ccmpEncrypt, computeEapolMic } from '../wpa-crypto';
+import { derivePmk, derivePtk, hexToBytes, macToBytes, ccmpEncrypt, computeEapolMic, type CcmpHeader } from '../wpa-crypto';
 
 export const WPA_PASSPHRASE = 'testpass123';
 export const WPA_SSID = 'DemoWiFi';
@@ -22,26 +22,54 @@ function demoMsg2Mic(): Uint8Array {
   return ptk.subarray(0, 16); // KCK
 }
 
-/** 构造一个 CCMP 加密的 QoS 数据帧：明文 = LLC/SNAP(0x0800)+IPv4+TCP(HTTP GET) */
+/**
+ * 构造一个 CCMP 加密的 QoS 数据帧：明文 = LLC/SNAP(0x0800)+IPv4+TCP(HTTP GET)
+ *
+ * CCMP 的 nonce 与 AAD 都取自 802.11 头本身（nonce = TID|A2|PN，AAD = FC|A1|A2|SC），
+ * 因此必须先把头字段按上行方向（toDS：addr1=BSSID、addr2=SA）摆好，再交给 ccmpEncrypt，
+ * 加密与解密两侧才能用同一组头字段算出相同的 nonce/AAD。旧签名只传 a2，缺 A1 与 SC，
+ * 与真实空口帧的认证数据不一致。
+ */
 function encryptedDataFrame(tk: Uint8Array, pn6: number[], prio: number, plainL3: Uint8Array): Uint8Array {
   const snap = new Uint8Array([0xaa, 0xaa, 0x03, 0, 0, 0, 0x08, 0x00]);
   const plain = new Uint8Array(snap.length + plainL3.length);
   plain.set(snap); plain.set(plainL3, snap.length);
-  const a2 = macToBytes(STA1);
-  const body = ccmpEncrypt(tk, prio, new Uint8Array(pn6), a2, plain);
-  // QoS 数据帧（subtype 8）+ Protected 位：头 24B + 2B seqctl，CCMP header 从 offset 26 起
+
+  const a1 = macToBytes(AP);     // 上行帧 addr1 = BSSID
+  const a2 = macToBytes(STA1);   // 上行帧 addr2 = SA
+  const da = macToBytes(AP);     // addr3 = DA（本场景 AP 即目的网关侧）
+  const sc = new Uint8Array([0x3c, 0x01]); // Sequence Control：seq=0x13c, frag=0x0c
+
+  // 802.11 QoS 数据帧头（24B 基础 + 2B QoS Control = 26B）
   const hdr = new Uint8Array(26);
-  hdr[0] = 0x08; hdr[1] = 0x01 | 0x08 | 0x40; // toDS + QoS subtype8 + Protected(bit14)
-  hdr[2] = 0x3c; hdr[3] = 0x01;
-  macBytesOf(AP).forEach((b, i) => (hdr[4 + i] = b));
-  macBytesOf(STA1).forEach((b, i) => (hdr[10 + i] = b));
-  macBytesOf(AP).forEach((b, i) => (hdr[16 + i] = b));
-  hdr[22] = 0; hdr[23] = 0; // QoS Sequence Control
+  hdr[0] = 0x08;
+  hdr[1] = 0x01 | 0x08 | 0x40; // toDS + QoS data(subtype 8) + Protected(bit14)
+  hdr[2] = 0x3c; hdr[3] = 0x01; // Duration
+  hdr.set(a1, 4);
+  hdr.set(a2, 10);
+  hdr.set(da, 16);
+  hdr[22] = sc[0]; hdr[23] = sc[1];
+  hdr[24] = prio & 0x0f; // QoS Control：低 4 位 = TID，CCMP nonce 的 Priority 即取此值
+  hdr[25] = 0;
+
+  const ccmpHeader: CcmpHeader = {
+    fc: new Uint8Array([hdr[0], hdr[1]]),
+    a1,
+    a2,
+    sc,
+    tid: prio,
+  };
+  const body = ccmpEncrypt(tk, ccmpHeader, new Uint8Array(pn6), plain);
+
+  // CCMP 头 8B：PN0 PN1 | KeyID(0)/ExtIV(1) | PN2 PN3 | PN4 PN5
   const ccmpHdr = new Uint8Array(8);
-  ccmpHdr[0] = pn6[0]; ccmpHdr[1] = pn6[1]; ccmpHdr[2] = (prio << 1) & 0xff; ccmpHdr[3] = 0;
-  ccmpHdr[4] = pn6[2]; ccmpHdr[5] = pn6[3]; ccmpHdr[6] = pn6[4]; ccmpHdr[7] = pn6[5];
+  ccmpHdr[0] = pn6[0]; ccmpHdr[1] = pn6[1];
+  ccmpHdr[2] = 0x20; ccmpHdr[3] = 0; // KeyID=0，ExtIV=1
+  ccmpHdr[4] = pn6[2]; ccmpHdr[5] = pn6[3];
+  ccmpHdr[6] = pn6[4]; ccmpHdr[7] = pn6[5];
+
   const out = new Uint8Array(hdr.length + ccmpHdr.length + body.length);
-  out.set(hdr); out.set(ccmpHdr, 26); out.set(body, 34);
+  out.set(hdr); out.set(ccmpHdr, hdr.length); out.set(body, hdr.length + ccmpHdr.length);
   return out;
 }
 
@@ -72,7 +100,7 @@ export const builders: ScenarioBuilders = {
     fr.push({ dt: 0.03, f: { dir: 'ul', sta: STA1, ap: AP, eapolMsg: 2, eapolSnonce: SNONCE_HEX, eapolMicFn: (body) => computeEapolMic(demoMsg2Mic(), body), protected: true } });
     fr.push({ dt: 0.03, f: { dir: 'dl', sta: STA1, ap: AP, eapolMsg: 3, eapolAnonce: ANONCE_HEX, eapolMic: MIC_PLACEHOLDER, protected: true } });
     fr.push({ dt: 0.02, f: { dir: 'ul', sta: STA1, ap: AP, eapolMsg: 4, eapolMic: MIC_PLACEHOLDER, protected: true } });
-    // 握手完成后的加密业务流量（两条 CCMP 密文帧）
+    // 握手完成后的加密业务流量（六条 CCMP 密文帧）
     const tk = demoTemporalKey();
     for (let i = 0; i < 6; i++) {
       const pn = [0x10 + i * 2, 0x20, 0x30, 0x40, 0x00, 0x00];

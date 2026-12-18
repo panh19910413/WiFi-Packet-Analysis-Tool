@@ -53,8 +53,17 @@ describe('WPA2 四次握手提取 + CCMP 端到端解密', () => {
     const ptk = derivePtk(pmk, macToBytes(full.apMac), macToBytes(full.staMac), hexToBytes(full.anonce!), hexToBytes(full.snonce!));
     const tk = ptk.subarray(32, 48);
     const b = getFrameBytes(buf!, dec)!;
+    // CCMP 的 nonce/AAD 依赖真实 802.11 头（FC/A1/A2/SC/QoS TID），不再用「prio + 单个 MAC」的旧签名：
+    // 旧签名无法表达 A1 与 Sequence Control，任何真实抓包都会因 AAD 不完整而 MIC 校验失败。
+    // 帧是 QoS 数据帧（subtype 8）：头 24B + QoS 2B = 26B，CCMP header 紧随其后，body 从 34 起。
     const pn = new Uint8Array([b[26], b[27], b[30], b[31], b[32], b[33]]);
-    const pt = ccmpDecrypt(tk, 0, pn, macToBytes(full.staMac), b.subarray(34))!;
+    const pt = ccmpDecrypt(tk, {
+      fc: b.subarray(0, 2),
+      a1: b.subarray(4, 10),
+      a2: b.subarray(10, 16),
+      sc: b.subarray(22, 24),
+      tid: b[24] & 0x0f,
+    }, pn, b.subarray(34))!;
     console.log('[decrypt-regress] manual pt[0..8] =', Array.from(pt.subarray(0, 8), (x) => x.toString(16).padStart(2, '0')).join(' '), 'len =', pt.length);
     expect(dec.decSummary).toContain('HTTP');
     expect(dec.decAscii).toContain('GET /secret/api0.json');

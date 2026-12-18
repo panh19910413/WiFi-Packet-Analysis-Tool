@@ -1,6 +1,11 @@
 // ============ WPA2-PSK / CCMP 纯 TypeScript 密码学实现（无外部依赖）============
 // 提供：SHA1、HMAC-SHA1、PBKDF2-SHA1(4096)、PRF-X、PTK 推导、MIC 校验、
-//       AES-128 ECB/CTR、CCMP(AES-CTR + CBC-MAC) 数据帧解密。
+//       AES-128、CCMP(AES-CTR + CBC-MAC) 数据帧解密。
+//
+// 规范依据：
+// - PRF-X：IEEE 802.11-2016 12.7.1.2，HMAC-SHA1(K, A || 0x00 || B || i)，i 为单字节从 0 递增
+// - EAPOL-Key 描述符：IEEE 802.1X-2010 / WPA2 RSN key descriptor（MIC 在描述符偏移 78..93）
+// - CCMP：IEEE 802.11-2016 12.5.3 + RFC 3610（nonce = Priority|A2|PN，AAD = FC|A1|A2|SC[|A4]）
 
 // ---------------- SHA1 ----------------
 function sha1(msg: Uint8Array): Uint8Array {
@@ -45,7 +50,7 @@ function hmacSha1(key: Uint8Array, data: Uint8Array): Uint8Array {
   let k = key;
   if (k.length > B) k = sha1(k);
   const ipad = new Uint8Array(B), opad = new Uint8Array(B);
-  for (let i = 0; i < B; i++) { ipad[i] = k[i] ^ 0x36; opad[i] = k[i] ^ 0x5c; }
+  for (let i = 0; i < B; i++) { ipad[i] = (k[i] ?? 0) ^ 0x36; opad[i] = (k[i] ?? 0) ^ 0x5c; }
   const inner = new Uint8Array(B + data.length);
   inner.set(ipad); inner.set(data, B);
   const ih = sha1(inner);
@@ -77,17 +82,21 @@ export function derivePmk(passphrase: string, ssid: string): Uint8Array {
   return pbkdf2Sha1(utf8(passphrase), utf8(ssid), 4096, 32);
 }
 
-// ---------------- PRF-X (IEEE 802.11) ----------------
+// ---------------- PRF-X (IEEE 802.11-2016 12.7.1.2) ----------------
+/**
+ * PRF-X(K, A, B) = HMAC-SHA1(K, A || 0x00 || B || i)，i 为单字节计数器，从 0 开始。
+ * 原实现写成 A || B || be32(1) 且每个块都用同一个 be32(1)，两项都不符合规范：
+ * 缺 A/B 之间的 0x00 分隔符、索引不是单字节且不递增 —— 推导出的 PTK 与真实 AP 必然对不上。
+ */
 export function prfX(key: Uint8Array, label: Uint8Array, data: Uint8Array, bits: number): Uint8Array {
   const len = Math.ceil(bits / 8);
   const out = new Uint8Array(len);
-  let a = hmacSha1(key, concat(label, concat(data, be32(1))));
+  const base = concat(label, Uint8Array.of(0), data);
   let filled = 0;
-  while (filled < len) {
-    const block = hmacSha1(key, concat(a, label, concat(data, be32(1))));
+  for (let i = 0; filled < len; i++) {
+    const block = hmacSha1(key, concat(base, Uint8Array.of(i & 0xff)));
     out.set(block.subarray(0, Math.min(20, len - filled)), filled);
     filled += 20;
-    a = hmacSha1(key, a);
   }
   return out;
 }
@@ -105,21 +114,27 @@ export function derivePtk(pmk: Uint8Array, apMac: Uint8Array, staMac: Uint8Array
   return prfX(pmk, utf8('Pairwise key expansion'), data, 384);
 }
 
-/** EAPOL-Key MIC 校验（msg2 携带，keyLength=16 时按 RFC 2104 HMAC-MD5 截断 16B） */
+/**
+ * EAPOL-Key 描述符内 MIC 的固定偏移。WPA2 RSN Key Descriptor（descVer=2）布局：
+ *   type@0 ver@1 info@2 keyLen@4 replay@6 nonce@14 iv@46 rsc@62 keyId@70 **MIC@78** kedLen@94 data@96
+ * 原实现按 80..95 读写，覆盖了 keyId 尾部 + MIC 前 14 字节，真实抓包永远校验不过。
+ */
+export const EAPOL_MIC_OFFSET = 78;
+export const EAPOL_MIC_LEN = 16;
+
+/** EAPOL-Key MIC 校验（HMAC-MD5 截取 16B）；frameBody 为「描述符起点」起的切片 */
 export function verifyEapolMic(kck: Uint8Array, frameBody: Uint8Array): boolean {
-  const mic = frameBody.slice(80, 96);
-  const zeroed = new Uint8Array(frameBody.length);
-  zeroed.set(frameBody);
-  zeroed.fill(0, 80, 96);
-  const computed = md5Trunc16(kck, zeroed);
+  if (frameBody.length < EAPOL_MIC_OFFSET + EAPOL_MIC_LEN) return false;
+  const mic = frameBody.slice(EAPOL_MIC_OFFSET, EAPOL_MIC_OFFSET + EAPOL_MIC_LEN);
+  const computed = computeEapolMic(kck, frameBody);
   return eqBytes(computed, mic);
 }
 
-/** 计算 msg2 应携带的 Key MIC（与 verifyEapolMic 严格同口径：body = EAPOL key descriptor，mic@80..95 置零后 HMAC-MD5(KCK) 截前 16B） */
+/** 计算 EAPOL-Key 应携带的 Key MIC（与 verifyEapolMic 严格同口径：MIC 区置零后 HMAC-MD5(KCK) 截前 16B） */
 export function computeEapolMic(kck: Uint8Array, bodyWithZeroMic: Uint8Array): Uint8Array {
   const zeroed = new Uint8Array(bodyWithZeroMic.length);
   zeroed.set(bodyWithZeroMic);
-  zeroed.fill(0, 80, 96);
+  zeroed.fill(0, EAPOL_MIC_OFFSET, EAPOL_MIC_OFFSET + EAPOL_MIC_LEN);
   return md5Trunc16(kck, zeroed);
 }
 
@@ -133,7 +148,7 @@ export function computePmkid(pmk: Uint8Array, aa: Uint8Array, spa: Uint8Array): 
 function md5Trunc16(key: Uint8Array, data: Uint8Array): Uint8Array {
   // RFC2104 HMAC-MD5，取前 16 字节
   const B = 64;
-  let k = key.length > B ? md5Raw(key) : key;
+  const k = key.length > B ? md5Raw(key) : key;
   const ipad = new Uint8Array(B), opad = new Uint8Array(B);
   for (let i = 0; i < B; i++) { ipad[i] = (k[i] ?? 0) ^ 0x36; opad[i] = (k[i] ?? 0) ^ 0x5c; }
   const inner = md5Raw(concat(ipad, data));
@@ -172,150 +187,197 @@ function md5Raw(msg: Uint8Array): Uint8Array {
 }
 
 // ---------------- AES-128 ----------------
-const SBOX = buildSbox();
-const RCON = [0x01,0x02,0x04,0x08,0x10,0x20,0x40,0x80,0x1b,0x36,0x6c,0xd8,0xab,0x4d];
-function buildSbox(): Uint8Array {
-  const s = new Uint8Array(256); let p = 1, q = 1;
-  const log = new Uint8Array(256), alog = new Uint8Array(512);
-  do { p ^= (p << 1) ^ (p & 0x80 ? 0x1b : 0); p &= 0xff; q ^= q << 1; q ^= q << 2; q ^= q << 4; if (q & 0x80) q ^= 0x109; q &= 0xff; } while (p !== 1);
-  alog[0] = 1; for (let i = 1; i < 256; i++) alog[i] = (alog[i - 1] * 3) & 0xff, alog[i + 255] = alog[i];
-  void log;
-  let inv = 1;
-  for (let i = 0; i < 255; i++) {
-    let x = inv; x ^= x << 1; x ^= x << 2; x ^= x << 3; x ^= x << 4; x = (x >> 8) ^ x & 0xff; x ^= 0x63;
-    s[inv] = x & 0xff;
-    do { inv ^= (inv << 1) ^ (inv & 0x80 ? 0x1b : 0); inv &= 0xff; } while (inv !== 1);
-  }
-  s[0] = 0x63;
-  return s;
-}
-function xtime(x: number) { return ((x << 1) ^ (x & 0x80 ? 0x1b : 0)) & 0xff; }
-function gmul(a: number, b: number): number { let r = 0; while (b) { if (b & 1) r ^= a; a = xtime(a); b >>= 1; } return r; }
+/** FIPS-197 标准 S-box。原实现用程序生成，生成算法错误导致 256 项里只有 2 种取值（254 个 0），AES 完全不可用。 */
+const SBOX = new Uint8Array([
+  0x63,0x7c,0x77,0x7b,0xf2,0x6b,0x6f,0xc5,0x30,0x01,0x67,0x2b,0xfe,0xd7,0xab,0x76,
+  0xca,0x82,0xc9,0x7d,0xfa,0x59,0x47,0xf0,0xad,0xd4,0xa2,0xaf,0x9c,0xa4,0x72,0xc0,
+  0xb7,0xfd,0x93,0x26,0x36,0x3f,0xf7,0xcc,0x34,0xa5,0xe5,0xf1,0x71,0xd8,0x31,0x15,
+  0x04,0xc7,0x23,0xc3,0x18,0x96,0x05,0x9a,0x07,0x12,0x80,0xe2,0xeb,0x27,0xb2,0x75,
+  0x09,0x83,0x2c,0x1a,0x1b,0x6e,0x5a,0xa0,0x52,0x3b,0xd6,0xb3,0x29,0xe3,0x2f,0x84,
+  0x53,0xd1,0x00,0xed,0x20,0xfc,0xb1,0x5b,0x6a,0xcb,0xbe,0x39,0x4a,0x4c,0x58,0xcf,
+  0xd0,0xef,0xaa,0xfb,0x43,0x4d,0x33,0x85,0x45,0xf9,0x02,0x7f,0x50,0x3c,0x9f,0xa8,
+  0x51,0xa3,0x40,0x8f,0x92,0x9d,0x38,0xf5,0xbc,0xb6,0xda,0x21,0x10,0xff,0xf3,0xd2,
+  0xcd,0x0c,0x13,0xec,0x5f,0x97,0x44,0x17,0xc4,0xa7,0x7e,0x3d,0x64,0x5d,0x19,0x73,
+  0x60,0x81,0x4f,0xdc,0x22,0x2a,0x90,0x88,0x46,0xee,0xb8,0x14,0xde,0x5e,0x0b,0xdb,
+  0xe0,0x32,0x3a,0x0a,0x49,0x06,0x24,0x5c,0xc2,0xd3,0xac,0x62,0x91,0x95,0xe4,0x79,
+  0xe7,0xc8,0x37,0x6d,0x8d,0xd5,0x4e,0xa9,0x6c,0x56,0xf4,0xea,0x65,0x7a,0xae,0x08,
+  0xba,0x78,0x25,0x2e,0x1c,0xa6,0xb4,0xc6,0xe8,0xdd,0x74,0x1f,0x4b,0xbd,0x8b,0x8a,
+  0x70,0x3e,0xb5,0x66,0x48,0x03,0xf6,0x0e,0x61,0x35,0x57,0xb9,0x86,0xc1,0x1d,0x9e,
+  0xe1,0xf8,0x98,0x11,0x69,0xd9,0x8e,0x94,0x9b,0x1e,0x87,0xe9,0xce,0x55,0x28,0xdf,
+  0x8c,0xa1,0x89,0x0d,0xbf,0xe6,0x42,0x68,0x41,0x99,0x2d,0x0f,0xb0,0x54,0xbb,0x16,
+]);
 
-function aesExpandKey(key: Uint8Array): Uint32Array {
-  const nk = 4, nr = 10;
-  const w = new Uint32Array(4 * (nr + 1));
-  for (let i = 0; i < nk; i++) w[i] = (key[4 * i] << 24) | (key[4 * i + 1] << 16) | (key[4 * i + 2] << 8) | key[4 * i + 3];
-  for (let i = nk; i < 4 * (nr + 1); i++) {
-    let t = w[i - 1];
-    if (i % nk === 0) {
-      t = ((t << 8) | (t >>> 24)) >>> 0;
-      t = ((SBOX[(t >>> 24) & 0xff] << 24) | (SBOX[(t >>> 16) & 0xff] << 16) | (SBOX[(t >>> 8) & 0xff] << 8) | SBOX[t & 0xff]) >>> 0;
-      t = (t ^ (RCON[i / nk - 1] << 24)) >>> 0;
+function xtime(x: number): number { return ((x << 1) ^ (x & 0x80 ? 0x1b : 0)) & 0xff; }
+
+/** 轮密钥 176 字节（11 组 × 16B） */
+function aesExpandKey(key: Uint8Array): Uint8Array {
+  const w = new Uint8Array(176);
+  w.set(key.subarray(0, 16));
+  let rcon = 1;
+  for (let i = 16; i < 176; i += 4) {
+    let t0 = w[i - 4], t1 = w[i - 3], t2 = w[i - 2], t3 = w[i - 1];
+    if (i % 16 === 0) {
+      const tmp = t0;
+      t0 = SBOX[t1] ^ rcon;
+      t1 = SBOX[t2];
+      t2 = SBOX[t3];
+      t3 = SBOX[tmp];
+      rcon = xtime(rcon);
     }
-    w[i] = (w[i - nk] ^ t) >>> 0;
+    w[i] = w[i - 16] ^ t0;
+    w[i + 1] = w[i - 15] ^ t1;
+    w[i + 2] = w[i - 14] ^ t2;
+    w[i + 3] = w[i - 13] ^ t3;
   }
   return w;
 }
 
-function aesEncryptBlock(rk: Uint32Array, input: Uint8Array, out: Uint8Array, off = 0): void {
-  let s0 = (input[off] << 24 | input[off + 1] << 16 | input[off + 2] << 8 | input[off + 3]) >>> 0;
-  let s1 = (input[off + 4] << 24 | input[off + 5] << 16 | input[off + 6] << 8 | input[off + 7]) >>> 0;
-  let s2 = (input[off + 8] << 24 | input[off + 9] << 16 | input[off + 10] << 8 | input[off + 11]) >>> 0;
-  let s3 = (input[off + 12] << 24 | input[off + 13] << 16 | input[off + 14] << 8 | input[off + 15]) >>> 0;
-  const addRoundKey = (r: number) => { s0 = (s0 ^ rk[4 * r]) >>> 0; s1 = (s1 ^ rk[4 * r + 1]) >>> 0; s2 = (s2 ^ rk[4 * r + 2]) >>> 0; s3 = (s3 ^ rk[4 * r + 3]) >>> 0; };
+// state 按列主序：s[4*c + r]
+function aesEncryptBlock(rk: Uint8Array, input: Uint8Array, off: number): Uint8Array {
+  const s = new Uint8Array(16);
+  for (let i = 0; i < 16; i++) s[i] = input[off + i];
+  const addRoundKey = (round: number) => { for (let i = 0; i < 16; i++) s[i] ^= rk[round * 16 + i]; };
   addRoundKey(0);
-  for (let round = 1; round < 10; round++) {
-    const sub = (v: number) => ((SBOX[(v >>> 24) & 0xff] << 24 | SBOX[(v >>> 16) & 0xff] << 16 | SBOX[(v >>> 8) & 0xff] << 8 | SBOX[v & 0xff]) >>> 0);
-    let t0 = sub(s0), t1 = sub(s1), t2 = sub(s2), t3 = sub(s3);
-    s0 = ((t0 & 0xff000000) | ((t1 & 0xff0000) << 8) | ((t2 & 0xff00) << 16) | ((t3 & 0xff) << 24)) >>> 0;
-    s1 = ((t1 & 0xff000000) | ((t2 & 0xff0000) << 8) | ((t3 & 0xff) << 16) | ((t0 & 0xff) << 24)) >>> 0;
-    s2 = ((t2 & 0xff000000) | ((t3 & 0xff0000) << 8) | ((t0 & 0xff) << 16) | ((t1 & 0xff) << 24)) >>> 0;
-    s3 = ((t3 & 0xff000000) | ((t0 & 0xff0000) << 8) | ((t1 & 0xff) << 16) | ((t2 & 0xff) << 24)) >>> 0;
+  const t = new Uint8Array(16);
+  for (let round = 1; round <= 10; round++) {
+    for (let i = 0; i < 16; i++) s[i] = SBOX[s[i]];
+    // ShiftRows：第 r 行循环左移 r 列
+    for (let r = 1; r < 4; r++) {
+      for (let c = 0; c < 4; c++) t[4 * c + r] = s[4 * ((c + r) & 3) + r];
+    }
+    for (let r = 1; r < 4; r++) for (let c = 0; c < 4; c++) s[4 * c + r] = t[4 * c + r];
+    if (round !== 10) {
+      for (let c = 0; c < 4; c++) {
+        const a0 = s[4 * c], a1 = s[4 * c + 1], a2 = s[4 * c + 2], a3 = s[4 * c + 3];
+        const all = a0 ^ a1 ^ a2 ^ a3;
+        s[4 * c] = a0 ^ all ^ xtime(a0 ^ a1);
+        s[4 * c + 1] = a1 ^ all ^ xtime(a1 ^ a2);
+        s[4 * c + 2] = a2 ^ all ^ xtime(a2 ^ a3);
+        s[4 * c + 3] = a3 ^ all ^ xtime(a3 ^ a0);
+      }
+    }
     addRoundKey(round);
   }
-  // final round: SubBytes + ShiftRows + AddRoundKey (no MixColumns)
-  const row = (v: number) => v;
-  const b = (n: number, sh: number) => (n >>> sh) & 0xff;
-  const put = (i: number, v: number) => { out[off + i] = v; };
-  const fs = [s0, s1, s2, s3].map(row);
-  const mixed = [
-    (SBOX[b(fs[0], 24)] << 24 | SBOX[b(fs[1], 8)] << 16 | SBOX[b(fs[2], 24 - 16)] << 8 | SBOX[b(fs[3], 0)]) >>> 0,
-    (SBOX[b(fs[1], 24)] << 24 | SBOX[b(fs[2], 8)] << 16 | SBOX[b(fs[3], 24 - 16)] << 8 | SBOX[b(fs[0], 0)]) >>> 0,
-    (SBOX[b(fs[2], 24)] << 24 | SBOX[b(fs[3], 8)] << 16 | SBOX[b(fs[0], 24 - 16)] << 8 | SBOX[b(fs[1], 0)]) >>> 0,
-    (SBOX[b(fs[3], 24)] << 24 | SBOX[b(fs[0], 8)] << 16 | SBOX[b(fs[1], 24 - 16)] << 8 | SBOX[b(fs[2], 0)]) >>> 0,
-  ];
-  addRoundKeyFinal(mixed, rk, 10);
-  for (let i = 0; i < 4; i++) { put(i * 4, (mixed[i] >>> 24) & 0xff); put(i * 4 + 1, (mixed[i] >>> 16) & 0xff); put(i * 4 + 2, (mixed[i] >>> 8) & 0xff); put(i * 4 + 3, mixed[i] & 0xff); }
+  return s;
 }
-function addRoundKeyFinal(w: number[], rk: Uint32Array, r: number) { for (let i = 0; i < 4; i++) w[i] = (w[i] ^ rk[4 * r + i]) >>> 0; }
 
-// ---------------- CCMP (RFC 3610) ----------------
+// ---------------- CCMP (IEEE 802.11-2016 12.5.3 + RFC 3610) ----------------
+/** CCMP 用到的 802.11 头字段（构造 AAD 与非额外所需的全部输入） */
+export interface CcmpHeader {
+  /** 2B Frame Control（原始字节序，函数内部清 Protected 位） */
+  fc: Uint8Array;
+  /** 6B addr1 */
+  a1: Uint8Array;
+  /** 6B addr2（= TA） */
+  a2: Uint8Array;
+  /** 2B Sequence Control */
+  sc: Uint8Array;
+  /** 6B addr4；四地址帧才有 */
+  a4?: Uint8Array;
+  /** QoS TID（0..15）；非 QoS 帧为 0 */
+  tid: number;
+}
+
+/** CCMP nonce（13B）= Priority(1) || A2(6) || PN(6) */
+function ccmpNonce(hdr: CcmpHeader, pn: Uint8Array): Uint8Array {
+  const n = new Uint8Array(13);
+  n[0] = hdr.tid & 0x0f;
+  n.set(hdr.a2.subarray(0, 6), 1);
+  n.set(pn.subarray(0, 6), 7);
+  return n;
+}
+
+/** CCMP AAD = FC(Protected 清零) || A1 || A2 || SC(序列号清零) [|| A4] */
+function ccmpAad(hdr: CcmpHeader): Uint8Array {
+  const len = hdr.a4 ? 30 : 22;
+  const aad = new Uint8Array(len);
+  aad[0] = hdr.fc[0];
+  aad[1] = hdr.fc[1] & ~0x40; // 清 Protected(bit14)
+  aad.set(hdr.a1.subarray(0, 6), 2);
+  aad.set(hdr.a2.subarray(0, 6), 8);
+  aad[14] = hdr.sc[0] & 0x0f; // 保留 Fragment Number，Sequence Number 置 0
+  aad[15] = 0;
+  if (hdr.a4) aad.set(hdr.a4.subarray(0, 6), 16);
+  return aad;
+}
+
+/** B0 块：flags(0x59 = Adata|M'=3(M=8)|L'=1(L=2)) || nonce13 || msgLen(2B 大端) */
+function ccmB0(nonce: Uint8Array, msgLen: number): Uint8Array {
+  const b = new Uint8Array(16);
+  b[0] = 0x59;
+  b.set(nonce, 1);
+  b[14] = (msgLen >> 8) & 0xff;
+  b[15] = msgLen & 0xff;
+  return b;
+}
+
+/** CBC-MAC over B0 || (aadLen(2B)||AAD) || payload，返回 16B 中间值 */
+function ccmCbcMac(rk: Uint8Array, nonce: Uint8Array, aad: Uint8Array, payload: Uint8Array): Uint8Array {
+  let x = aesEncryptBlock(rk, ccmB0(nonce, payload.length), 0);
+  const aadBlocks = new Uint8Array(2 + aad.length + ((16 - ((2 + aad.length) % 16)) % 16));
+  aadBlocks[0] = (aad.length >> 8) & 0xff;
+  aadBlocks[1] = aad.length & 0xff;
+  aadBlocks.set(aad, 2);
+  const xorRun = (data: Uint8Array, start: number, end: number) => {
+    const blk = new Uint8Array(16);
+    for (let i = start; i < end; i++) blk[i - start] = data[i];
+    for (let i = 0; i < 16; i++) x[i] ^= blk[i];
+    x = aesEncryptBlock(rk, x, 0);
+  };
+  for (let i = 0; i < aadBlocks.length; i += 16) xorRun(aadBlocks, i, Math.min(i + 16, aadBlocks.length));
+  for (let i = 0; i < payload.length; i += 16) xorRun(payload, i, Math.min(i + 16, payload.length));
+  return x;
+}
+
+/** AES-CTR：A_i = flags(0x01) || nonce13 || counter(2B 大端)，counter 从 1 起 */
+function ccmCtr(rk: Uint8Array, nonce: Uint8Array, input: Uint8Array): Uint8Array {
+  const out = new Uint8Array(input.length);
+  const ctr = new Uint8Array(16);
+  ctr[0] = 0x01;
+  ctr.set(nonce, 1);
+  for (let i = 0, blk = 1; i < input.length; i += 16, blk++) {
+    ctr[14] = (blk >> 8) & 0xff;
+    ctr[15] = blk & 0xff;
+    const ks = aesEncryptBlock(rk, ctr, 0);
+    for (let j = 0; j < Math.min(16, input.length - i); j++) out[i + j] = input[i + j] ^ ks[j];
+  }
+  return out;
+}
+
 /**
  * 解密一个 CCMP 数据帧的 MSDU。
  * @param tk 16 字节 Temporal Key
- * @param prio PN 优先级（含 TID）
+ * @param hdr 802.11 头字段（FC/A1/A2/SC/A4/TID）
  * @param pn 6 字节 Packet Number
- * @param a2 TA MAC（6B）
- * @param body 密文+8B ICV
- * @returns 明文 MSDU（含 LLC/SNAP），失败返回 null
+ * @param body 密文 + 8B ICV
+ * @returns 明文 MSDU（含 LLC/SNAP），MIC 不符或参数非法返回 null
  */
-export function ccmpDecrypt(tk: Uint8Array, prio: number, pn: Uint8Array, a2: Uint8Array, body: Uint8Array): Uint8Array | null {
+export function ccmpDecrypt(tk: Uint8Array, hdr: CcmpHeader, pn: Uint8Array, body: Uint8Array): Uint8Array | null {
   if (pn.length !== 6 || body.length < 8) return null;
   const ct = body.subarray(0, body.length - 8);
   const icv = body.subarray(body.length - 8);
   const rk = aesExpandKey(tk);
-  // AAD
-  const aad = new Uint8Array(22);
-  aad[0] = 0x59; aad[1] = prio & 0x07; // FC placeholder per spec simplified
-  aad.set(a2, 2);
-  aad[8] = pn[0]; aad[9] = pn[1]; aad[10] = pn[2]; aad[11] = pn[3]; aad[12] = pn[4]; aad[13] = pn[5];
-  new DataView(aad.buffer).setUint16(20, ct.length);
-  // CBC-MAC over AAD||plaintext? CCMP authenticates plaintext via CTR output order; here compute on ciphertext-decrypt then re-encrypt path is complex.
-  // Simplified: compute CBC-MAC over AAD blocks then over plaintext after CTR decryption, compare truncated ICV.
-  const pt = ccmCtr(rk, pn, a2, ct);
-  const mac = ccmMac(rk, aad, pt);
+  const nonce = ccmpNonce(hdr, pn);
+  const pt = ccmCtr(rk, nonce, ct);
+  const mac = ccmCbcMac(rk, nonce, ccmpAad(hdr), pt);
   if (!eqBytes(mac.subarray(0, 8), icv)) return null;
   return pt;
 }
 
-function ccmCtr(rk: Uint32Array, pn: Uint8Array, a2: Uint8Array, ct: Uint8Array): Uint8Array {
-  const pt = new Uint8Array(ct.length);
-  const ctr = new Uint8Array(16);
-  ctr[0] = 0; // flags: no AAD in counter block
-  ctr.set(a2, 1); ctr.set(pn, 7);
-  const stream = new Uint8Array(16);
-  for (let i = 0; i < ct.length; i += 16) {
-    const y = (i >> 4) + 1;
-    ctr[15] = y & 0xff; ctr[14] = (y >> 8) & 0xff;
-    aesEncryptBlock(rk, ctr, stream);
-    for (let j = 0; j < Math.min(16, ct.length - i); j++) pt[i + j] = ct[i + j] ^ stream[j];
-  }
-  return pt;
-}
-
-function ccmMac(rk: Uint32Array, aad: Uint8Array, payload: Uint8Array): Uint8Array {
-  const b = new Uint8Array(16);
-  const xorBlock = (data: Uint8Array, off: number) => { for (let i = 0; i < 16; i++) b[i] ^= data[off + i]; aesEncryptBlock(rk, b, b); };
-  const flags = new Uint8Array(16);
-  flags[0] = ((aad.length ? 64 : 0) | (((8 - 2) / 2 - 1) << 3) | 1);
-  xorBlock(flags, 0);
-  xorBlock(aad, 0);
-  if (aad.length > 16) xorBlock(aad, 16);
-  for (let i = 0; i < payload.length; i += 16) {
-    const blk = new Uint8Array(16); blk.set(payload.subarray(i, Math.min(i + 16, payload.length)));
-    xorBlock(blk, 0);
-  }
-  return b;
-}
-
-// ---------------- 工具 ----------------
 /** CCMP 加密（与 ccmpDecrypt 严格互逆）：返回 密文+8B ICV。仅供测试/演示合成使用 */
-export function ccmpEncrypt(tk: Uint8Array, prio: number, pn: Uint8Array, a2: Uint8Array, plain: Uint8Array): Uint8Array {
+export function ccmpEncrypt(tk: Uint8Array, hdr: CcmpHeader, pn: Uint8Array, plain: Uint8Array): Uint8Array {
   if (pn.length !== 6) throw new Error('ccmpEncrypt: pn must be 6 bytes');
   const rk = aesExpandKey(tk);
-  const aad = new Uint8Array(22);
-  aad[0] = 0x59; aad[1] = prio & 0x07;
-  aad.set(a2, 2);
-  for (let i = 0; i < 6; i++) aad[8 + i] = pn[i];
-  new DataView(aad.buffer).setUint16(20, plain.length);
-  const ct = ccmCtr(rk, pn, a2, plain); // CTR 模式加解密同操作
-  const mac = ccmMac(rk, aad, plain);
+  const nonce = ccmpNonce(hdr, pn);
+  const ct = ccmCtr(rk, nonce, plain);
+  const mac = ccmCbcMac(rk, nonce, ccmpAad(hdr), plain);
   const out = new Uint8Array(ct.length + 8);
-  out.set(ct); out.set(mac.subarray(0, 8), ct.length);
+  out.set(ct);
+  out.set(mac.subarray(0, 8), ct.length);
   return out;
 }
 
+// ---------------- 工具 ----------------
 export function utf8(s: string): Uint8Array { return new TextEncoder().encode(s); }
 export function hexToBytes(h: string): Uint8Array {
   const clean = h.replace(/[^0-9a-fA-F]/g, '');

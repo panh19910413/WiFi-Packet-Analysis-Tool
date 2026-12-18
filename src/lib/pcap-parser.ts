@@ -32,6 +32,19 @@ export function getFrameBytes(source: ArrayBuffer, f: PcapFrame): Uint8Array | n
   return u8.subarray(start, start + f.capturedLen);
 }
 
+/**
+ * 捕获数据内 802.11 头的起始偏移。
+ * linktype 127 的帧字节以 Radiotap 头开头，直接拿 d[0] 当 Frame Control 会把
+ * radiotap version / it_len 误读成 FC，EAPOL 定位与 CCMP 头偏移随之整体错位。
+ * 返回 -1 表示介质头长度非法（字节不够或 it_len 越界）。
+ */
+export function dot11Start(d: Uint8Array, linktype: number): number {
+  if (linktype !== 127) return 0;
+  if (d.length < 8) return -1;
+  const len = d[2] | (d[3] << 8);
+  return len >= 8 && len <= d.length ? len : -1;
+}
+
 const ip4 = (b: Uint8Array, o: number) => `${b[o]}.${b[o + 1]}.${b[o + 2]}.${b[o + 3]}`;
 
 /** 中心频点(MHz) → 工作频段：实现集中在 channel-overlap，解析/利用率/诊断共用同一套划分 */
@@ -107,6 +120,7 @@ function parsePcapNg(buf: ArrayBuffer, warnings: string[]): { frames: PcapFrame[
   let byteOrder = true; // true = 小端：由 SHB 的 byte-order magic（0x1A2B3C4D）决定
   let ifTsRes = 1e-6;
   const unknown = new Set<number>();
+  let spbSeen = false;
   while (off + 12 <= buf.byteLength) {
     // 块类型与块长度都跟随节字节序；大端文件的 IDB/EPB 按小端读会整体错位。
     // 首个 SHB 的块长度也必须按本节字节序读，所以先从 BOM 定字节序、再读长度。
@@ -146,6 +160,23 @@ function parsePcapNg(buf: ArrayBuffer, warnings: string[]): { frames: PcapFrame[
         f._ngDataOff = dataOff;
         frames.push(f);
         idx++;
+      }
+    } else if (bt === 0x00000003) { // SPB（Simple Packet Block）：无时间戳
+      // 块结构：type(4) totalLen(4) origLen(4) data(带 4B 对齐填充) totalLen(4)
+      const origLen = readU32(dv, off + 8, byteOrder);
+      const dataOff = off + 12;
+      const capLen = Math.min(origLen, total - 16);
+      if (capLen > 0 && dataOff + capLen <= buf.byteLength) {
+        const data = u8.subarray(dataOff, dataOff + capLen);
+        // SPB 规范上不带时间戳：沿用上一帧时间（首帧则 0），保证帧序与后续统计不错乱
+        const ts = frames.length ? frames[frames.length - 1].tsMs / 1000 : 0;
+        const f = decodeFrame(data, origLen, idx, ts, linktype, capLen < origLen);
+        f.offset = off;
+        f._ngBlockLen = total;
+        f._ngDataOff = dataOff;
+        frames.push(f);
+        idx++;
+        if (!spbSeen) { spbSeen = true; warnings.push('pcapng 含 SPB（Simple Packet Block）：该块不带时间戳，时间沿用上一帧'); }
       }
     } else if (!unknown.has(bt)) {
       // 未识别块（NRB/ISB/DSB/自定义）：按块长整块跳过，不中断整份扫描

@@ -1,8 +1,7 @@
 // ============ CCMP 批量解密执行器：把已安装 PTK 应用到加密数据帧（同步/流式双模式）============
-import type { PcapFrame } from '@/types/pcap';
-import { getFrameBytes } from './pcap-parser';
-import { derivePtk, hexToBytes, macToBytes, bytesToHex } from './wpa-crypto';
-import type { HandshakeRecord } from '@/types/pcap';
+import type { PcapFrame, HandshakeRecord } from '@/types/pcap';
+import { dot11Start, getFrameBytes } from './pcap-parser';
+import { ccmpDecrypt, derivePtk, hexToBytes, macToBytes, type CcmpHeader } from './wpa-crypto';
 
 interface InstalledPair { staMac: string; apMac: string; via: 'passphrase' | 'pmk' }
 
@@ -26,26 +25,70 @@ export function getCachedTk(staMac: string, apMac: string): Uint8Array | null {
   return tkCache.get(`${staMac}|${apMac}`) ?? null;
 }
 
+/** 单帧 CCMP 参数：802.11 头字段 + PN + CCMP 头偏移（解密与明文导出共用同一套解析口径） */
+export interface CcmpFrameParams {
+  hdr: CcmpHeader;
+  pn: Uint8Array;
+  /** CCMP 头（8B）在原始帧内的偏移，密文从 ccmpOff+8 起 */
+  ccmpOff: number;
+}
+
+/**
+ * 从原始 802.11 帧解析 CCMP 所需的全部字段。
+ * CCMP 的 AAD 需要 A1/A2/SC/A4，nonce 需要 TID 与 TA —— 只传一个 A2 无法构造出能通过
+ * MIC 校验的输入，所以统一在这里按规范解析，decrypted-export 复用同一份实现。
+ */
+export function ccmpParamsOf(bytes: Uint8Array, linktype = 0): CcmpFrameParams | null {
+  // linktype 127 的帧字节以 Radiotap 头开头：不先跳过，d[0] 会被当成 Frame Control，
+  // 读到的 A1/A2/SC 全是介质头字段，CCMP 的 nonce/AAD 整体错位，MIC 必然不过。
+  const base = dot11Start(bytes, linktype);
+  if (base < 0) return null;
+  if (base) bytes = bytes.subarray(base);
+  if (bytes.length < 24 + 8 + 8) return null;
+  // 802.11 FC 16 位小端：type@bit2-3、subtype@bit4-7 都在低字节；flags（toDS/fromDS/Order）在高字节
+  const ftype = (bytes[0] >> 2) & 3;
+  if (ftype !== 2) return null;
+  const subtype = (bytes[0] >> 4) & 0x0f;
+  const toDS = !!(bytes[1] & 0x01);
+  const fromDS = !!(bytes[1] & 0x02);
+  const order = !!(bytes[1] & 0x80);
+  // 兼容旧合成帧：曾把 QoS subtype 写进 FC 高字节低 4 位（规范位置是低字节高 4 位）。
+  // 不识别会让 CCMP 头少算 2 字节、整帧解密错位，因此这里按 QoS 兜底。
+  const legacyQos = subtype === 0 && (bytes[1] & 0x08) !== 0;
+  const qos = subtype >= 8 || legacyQos;
+  let ccmpOff = 24;
+  if (toDS && fromDS) ccmpOff += 6; // A4
+  const qosOff = ccmpOff;
+  if (qos) ccmpOff += 2; // QoS Control
+  if (qos && order) ccmpOff += 4; // HT Control
+  if (bytes.length < ccmpOff + 8 + 8) return null;
+  const tid = qos && bytes.length > qosOff + 1 ? bytes[qosOff] & 0x0f : 0;
+  const hdr: CcmpHeader = {
+    fc: Uint8Array.of(bytes[0], bytes[1]),
+    a1: bytes.slice(4, 10),
+    a2: bytes.slice(10, 16),
+    sc: bytes.slice(22, 24),
+    a4: toDS && fromDS ? bytes.slice(24, 30) : undefined,
+    tid,
+  };
+  // CCMP 头 8B：PN0 PN1 | KeyID(2) | PN2 PN3 PN4 PN5
+  const pn = Uint8Array.of(
+    bytes[ccmpOff], bytes[ccmpOff + 1],
+    bytes[ccmpOff + 4], bytes[ccmpOff + 5], bytes[ccmpOff + 6], bytes[ccmpOff + 7],
+  );
+  return { hdr, pn, ccmpOff: base + ccmpOff };
+}
+
 /** 单帧解密核心：给定帧原始字节与 TK，就地标注解密结果；返回是否成功（同步/异步路径共用） */
 function decryptOneFrame(f: PcapFrame, bytes: Uint8Array, pairs: InstalledPair[]): boolean {
   const tk = tkCache.get(`${f.staMac}|${f.apMac}`);
   if (!tk) return false;
   if (bytes.length < 32) return false;
-  const fc = bytes[0] | (bytes[1] << 8);
-  // 小端 wire：byte0=FC低字节(type+flags) byte1=FC高字节(subtype)，subtype 在 byte1 低 4 位
-  const ftype = (bytes[0] >> 2) & 3, fsub = bytes[1] & 0xf;
-  // CCMP header 偏移：四地址 30 > QoS(subtype≥8) 26 > 常规 24（与 parser/dissect SNAP_HDRS 口径一致）
-  const hdr = (fc & 0x0100) && (fc & 0x0200) ? 30 : ftype === 2 && fsub >= 8 ? 26 : 24;
-  // CCMP header 8 字节：PN0..PN3, keyID(2), PN4,PN5
-  const ccmpOff = hdr;
-  if (bytes.length < ccmpOff + 8 + 8) return false;
-  const pn = new Uint8Array([bytes[ccmpOff], bytes[ccmpOff + 1], bytes[ccmpOff + 4], bytes[ccmpOff + 5], bytes[ccmpOff + 6], bytes[ccmpOff + 7]]);
-  const prio = (bytes[ccmpOff + 2] & 0x0f) >> 1;
-  const body = bytes.subarray(ccmpOff + 8);
-  // 方向未知（dir 非 ul/dl）时无法确定 CCMP 的 A2 地址，跳过而非抛错中断整批
-  const taMac = f.dir === 'ul' ? f.staMac : f.dir === 'dl' ? f.apMac : undefined;
-  if (!taMac) return false;
-  const pt = ccmpDecryptSafe(tk, prio, pn, macToBytes(taMac), body);
+  const params = ccmpParamsOf(bytes, f.linktype);
+  if (!params) return false;
+  const body = bytes.subarray(params.ccmpOff + 8);
+  if (body.length < 8) return false;
+  const pt = ccmpDecryptSafe(tk, params.hdr, params.pn, body);
   if (!pt) return false;
   f.decrypted = true;
   // 必须拷贝：wpa-crypto 的 CTR 输出缓冲在后续帧解密时被复用，直接引用会被覆写
@@ -66,13 +109,37 @@ function isCandidate(f: PcapFrame, pairs: InstalledPair[]): boolean {
 /** 主入口（内存模式）：返回成功解密的帧数（limit>0 时本轮最多解密 limit 帧，供分片调度） */
 export function ccmpDecryptFrames(frames: PcapFrame[], source: ArrayBuffer, pairs: InstalledPair[], limit = 0): number {
   let n = 0;
+  let candidates = 0;
   for (const f of frames) {
     if (limit > 0 && n >= limit) break;
     if (!isCandidate(f, pairs)) continue;
+    candidates++;
     const bytes = getFrameBytes(source, f);
     if (!bytes) continue;
     if (decryptOneFrame(f, bytes, pairs)) n++;
   }
+  if (import.meta.env.DEV) {
+    console.log(`[ccmp-run] 内存模式：TK ${tkCache.size} 组，候选 ${candidates} 帧，解密成功 ${n} 帧`);
+  }
+  return n;
+}
+
+/** 多文件会话批量解密：帧字节按 sourceFileId 从各自源文件切出，与内存模式同一套判定/解密 */
+export function ccmpDecryptFramesViaReader(
+  frames: PcapFrame[],
+  readFrame: (f: PcapFrame) => Uint8Array | null,
+  pairs: InstalledPair[],
+  limit = 0,
+): number {
+  let n = 0;
+  for (const f of frames) {
+    if (limit > 0 && n >= limit) break;
+    if (!isCandidate(f, pairs)) continue;
+    const bytes = readFrame(f);
+    if (!bytes) continue;
+    if (decryptOneFrame(f, bytes, pairs)) n++;
+  }
+  if (import.meta.env.DEV) console.log(`[ccmp-run] 多文件模式：本轮解密 ${n} 帧`);
   return n;
 }
 
@@ -94,13 +161,15 @@ export async function ccmpDecryptFramesAsync(
     if (decryptOneFrame(f, bytes, pairs)) n++;
   }
   const done = frames.filter((f) => f.decrypted).length;
+  if (import.meta.env.DEV) {
+    console.log(`[ccmp-run] 流式模式：扫描 ${scanned} 帧，本轮解密 ${n} 帧，累计 ${done} 帧`);
+  }
   return { added: n, done };
 }
 
-// 复用 wpa-crypto 的 CCMP（内部 AES-CTR + CBC-MAC），失败时返回 null
-import { ccmpDecrypt } from './wpa-crypto';
-function ccmpDecryptSafe(tk: Uint8Array, prio: number, pn: Uint8Array, a2: Uint8Array, body: Uint8Array): Uint8Array | null {
-  try { return ccmpDecrypt(tk, prio, pn, a2, body); } catch { return null; }
+// 复用 wpa-crypto 的 CCMP（内部 AES-CTR + CBC-MAC），MIC 不符或参数非法时返回 null
+function ccmpDecryptSafe(tk: Uint8Array, hdr: CcmpHeader, pn: Uint8Array, body: Uint8Array): Uint8Array | null {
+  try { return ccmpDecrypt(tk, hdr, pn, body); } catch { return null; }
 }
 
 function summarizePlain(f: PcapFrame, pt: Uint8Array): void {

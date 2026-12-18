@@ -25,6 +25,7 @@ export const STREAM_THRESHOLD = 512 * 1024 * 1024;
 const NG_SHB = 0x0a0d0d0a;
 const NG_IDB = 0x00000001;
 const NG_EPB = 0x00000006;
+const NG_SPB = 0x00000003;
 /** SHB 的 byte-order magic（按小端读出的规范值，说明本节是小端） */
 const NG_BOM_LE = 0x1a2b3c4d;
 
@@ -223,7 +224,7 @@ export async function scanPcapIndex(
           break;
         }
         // 未识别的块（NRB/ISB/DSB/自定义）：按块长整块跳过，不中断整份扫描
-        if (bt !== NG_SHB && bt !== NG_IDB && bt !== NG_EPB) {
+        if (bt !== NG_SHB && bt !== NG_IDB && bt !== NG_EPB && bt !== NG_SPB) {
           if (!unknownBlocks.has(bt)) {
             unknownBlocks.add(bt);
             warnings.push(`跳过 pcapng 未识别块类型 0x${bt.toString(16)}（按块长跳过，不影响后续解析）`);
@@ -286,6 +287,22 @@ function handleNgBlock(
       q += 4 + len + ((4 - (len % 4)) % 4);
     }
     return { linktype: lt, ifTsRes: tsRes };
+  }
+  if (bt === NG_SPB) {
+    // SPB（Simple Packet Block）：块头(8) + orig_len(4) + data（4B 对齐填充）+ 尾部 total(4)
+    // 该块不带时间戳字段，沿用上一帧时间；不处理会让整个块被当作未识别类型跳过、丢帧
+    const origLen = dv.getUint32(p + 8, byteOrder);
+    const relData = 12;
+    const capLen = Math.min(origLen, total - 16);
+    if (capLen <= 0 || p + relData + capLen > buf.length) return {};
+    const ts = frames.length ? frames[frames.length - 1].tsMs / 1000 : 0;
+    const data = buf.subarray(p + relData, p + relData + capLen);
+    const f = decodeFrame(data, origLen, nextIdx(), ts, linktype, capLen < origLen);
+    f.offset = absBlockStart;
+    f._ngBlockLen = total;
+    f._ngDataOff = absBlockStart + relData;
+    frames.push(f);
+    return {};
   }
   if (bt === NG_EPB) {
     // EPB：interface_id(4) ts_hi(4) ts_lo(4) cap_len(4) orig_len(4) data...
