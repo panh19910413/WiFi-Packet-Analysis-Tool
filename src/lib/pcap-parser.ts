@@ -210,9 +210,16 @@ export function decodeFrame(data: Uint8Array, origLen: number, index: number, ts
         parse80211(f, payload);
   } else if (lt === 1) {
     parseEthernet(f, payload);
-  } else if (lt === 147) {
-    // Prism：跳 144 字节头
-    if (data.length > 144) { parse80211(f, data.subarray(144)); }
+  } else if (lt === 119 || lt === 147) {
+    // Prism：头长度以 msglen 字段（offset 4）为准，缺省 144。
+    // 真实抓包（如 Cisco/Aironet prism 嗅探）linktype 是 119（LINKTYPE_PRISM_HEADER），
+    // 147 为历史误用值，保留兼容以免旧会话解析退化。
+    let hl = 144;
+    if (data.length >= 8) {
+      const msglen = data[4] | (data[5] << 8) | (data[6] << 16) | (data[7] << 24);
+      if (msglen >= 16 && msglen < data.length) hl = msglen;
+    }
+    if (data.length > hl) { parse80211(f, data.subarray(hl)); }
   }
   return f;
 }
@@ -257,6 +264,26 @@ function parse80211(f: FrameExt, d: Uint8Array) {
   }
   else if (toDS && fromDS) { f.dir = 'ds'; f.addr4 = MAC(d, 24); hdr = 30; f.staMac = f.addr4; f.apMac = f.addr3; }
   else { f.dir = 'unknown'; f.staMac = f.addr2; f.apMac = f.addr1; }
+  // 管理帧的地址图与数据帧不同：Beacon/Probe Response 的 addr1 是 DA（常为广播），
+  // 发送方 AP 在 addr2、BSSID 在 addr3。若沿用 unknown 分支，广播地址会变成「AP」，
+  // 真实抓包里就会出现 FF:FF:FF:FF:FF:FF 为 BSSID 的伪 AP 与伪流。
+  if (type === 0 && subtype === 8) {
+    f.apMac = isGroupMac(f.addr3) ? (isGroupMac(f.addr2) ? undefined : f.addr2) : f.addr3;
+    f.staMac = undefined;
+    f.dir = 'unknown';
+  }
+  if (type === 0 && subtype === 5) {
+    // Probe Response：addr1=DA(STA) addr2=TA(AP) addr3=BSSID
+    f.apMac = isGroupMac(f.addr3) ? (isGroupMac(f.addr2) ? undefined : f.addr2) : f.addr3;
+    f.staMac = isGroupMac(f.addr1) ? undefined : f.addr1;
+    f.dir = 'unknown';
+  }
+  // 兜底：任何情况下组播/广播地址都不能充当 STA 或 BSSID（ARP 广播、mDNS、IBSS 广播数据帧）
+  if (f.staMac && isGroupMac(f.staMac)) f.staMac = undefined;
+  if (f.apMac && isGroupMac(f.apMac)) f.apMac = undefined;
+  // 自配对无意义：AP 自己发出的组播（如 STP BPDU 01:80:C2:00:00:00、SA=BSSID）
+  // 走下行分支时 addr3(SA) 就是 BSSID，会凭空生成「AP → 自己」的流与伪 STA。
+  if (f.staMac && f.apMac && f.staMac === f.apMac) f.staMac = undefined;
   if (type === 2 && subtype >= 8 && hdr !== 30) hdr = 26; // QoS：+2B seqctl（4地址帧保持 30）
   if (type === 2 && subtype >= 8) {
     // QoS Control 位于 802.11 头最后 2 字节：四地址帧在 24..25，其余在 22..23

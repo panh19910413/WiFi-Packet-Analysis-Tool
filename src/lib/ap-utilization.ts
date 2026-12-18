@@ -69,6 +69,8 @@ export function analyzeApUtilization(frames: PcapFrame[], apFilter?: Set<string>
   interface Acc {
     /** 累计空口时间（µs） */
     airtime: number; total: number; retry: number; mgmt: number; bytes: number;
+    /** 数据帧条数：评级里的重传率只对它有参考意义 */
+    dataFrames: number;
     byCat: { data: number; retry: number; mgmt: number; ctrl: number };
     stas: Map<string, StaAcc>;
     channels: Map<number, number>; ssids: Set<string>;
@@ -94,7 +96,7 @@ export function analyzeApUtilization(frames: PcapFrame[], apFilter?: Set<string>
     let a = map.get(ap);
     if (!a) {
       a = {
-        airtime: 0, total: 0, retry: 0, mgmt: 0, bytes: 0,
+        airtime: 0, total: 0, retry: 0, mgmt: 0, bytes: 0, dataFrames: 0,
         byCat: { data: 0, retry: 0, mgmt: 0, ctrl: 0 },
         stas: new Map(), channels: new Map(), ssids: new Set(), buckets: new Map(), bands: new Map(),
         widths: new Map(), signalSum: 0, signalCount: 0,
@@ -108,6 +110,7 @@ export function analyzeApUtilization(frames: PcapFrame[], apFilter?: Set<string>
     a.bytes += f.originalLen || f.capturedLen;
     a.byCat[isData ? (f.retry ? 'retry' : 'data') : isMgmt(f) ? 'mgmt' : 'ctrl'] += us;
     if (f.retry) a.retry++;
+    if (isData) a.dataFrames++;
     if (isMgmt(f)) a.mgmt++;
     if (isData && f.staMac) {
       const s = a.stas.get(f.staMac) ?? { frames: 0, air: 0, retry: 0 };
@@ -260,7 +263,9 @@ export function analyzeApUtilization(frames: PcapFrame[], apFilter?: Set<string>
       neighbors,
       interferencePct: Math.min(100, Math.round((foreignMs / spanMs) * 1000) / 10),
       selfSharePct: contentionMs > 0 ? Math.round((airtimeMs / contentionMs) * 1000) / 10 : 100,
-      grade: gradeOf(util, retryPct),
+      // 无数据帧的 BSS（只发 Beacon 的邻区 AP）重传率会算成 100%，
+      // 直接把 0.1% 占用的信道误判为「繁忙」；此时只按占用率评级
+      grade: gradeOf(util, a.dataFrames > 0 ? retryPct : 0),
       timeline,
     });
   }
