@@ -1,11 +1,12 @@
 // ============ 异常点上下文检查器：结论卡 + 帧窗口 + 协议树 + 小 pcap 导出（支持流式按需读盘）============
 import { useEffect, useMemo, useState } from 'react';
-import { ChevronDown, ChevronRight, Download, FileSearch, PackageOpen, TreeDeciduous, TriangleAlert } from 'lucide-react';
+import { BookMarked, ChevronDown, ChevronRight, Download, FileSearch, PackageOpen, TreeDeciduous, TriangleAlert } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAnalysis, anomalyById, frameReader, frameReaderMulti, frameReaderAsync, buildContextPcap } from '@/lib/analysis-store';
 import { outputArtifact } from '@/lib/output-store';
 import { ensureDissect } from '@/lib/dissect';
 import { FRAME_STATUS_META, type FrameStatus, type PcapFrame, type DissectInfo } from '@/types/pcap';
+import { basisOf } from '@/lib/protocol-basis';
 
 const SEV_META = {
   critical: { label: '严重', cls: 'bg-red-500/15 text-red-400 ring-red-500/40' },
@@ -114,6 +115,7 @@ export function ContextInspector() {
 
   const sev = SEV_META[anomaly.severity];
   const meta = FRAME_STATUS_META[anomaly.type as FrameStatus] ?? FRAME_STATUS_META['retransmit'];
+  const basis = basisOf(anomaly.type as FrameStatus);
 
   const handleExport = () => {
     if ((!state.source && !state.fileHandle && !state.sourceFiles.length) || !ctxFrames.length) return;
@@ -156,6 +158,21 @@ export function ContextInspector() {
         <p className="mt-1.5 text-[10.5px] leading-relaxed text-muted-foreground">
           <span className="font-semibold text-foreground/70">证据映射：</span>{anomaly.evidence}
         </p>
+        {basis && (
+          <div className="mt-2 rounded border border-border/60 bg-secondary/30 px-2.5 py-2">
+            <p className="mb-1 flex items-center gap-1 text-[10px] font-semibold tracking-wide text-muted-foreground">
+              <BookMarked size={11} className="text-primary" />
+              协议依据
+            </p>
+            <p className="font-hex text-[10.5px] leading-relaxed text-foreground/85">{basis.spec}</p>
+            <p className="mt-1 text-[10.5px] leading-relaxed text-muted-foreground">
+              <span className="text-foreground/60">机制：</span>{basis.mechanism}
+            </p>
+            <p className="mt-0.5 text-[10.5px] leading-relaxed text-muted-foreground">
+              <span className="text-foreground/60">判定口径：</span>{basis.criterion}
+            </p>
+          </div>
+        )}
         <button
           onClick={handleExport}
           disabled={exporting || !ctxFrames.length}
