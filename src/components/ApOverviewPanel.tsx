@@ -5,6 +5,7 @@ import { useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, Network, RadioTower, TriangleAlert } from 'lucide-react';
 import { useAnalysis } from '@/lib/analysis-store';
 import { buildApOverview, overviewTotals, type ApOverview } from '@/lib/ap-overview';
+import { CollapsibleSection } from './CollapsibleSection';
 
 const BAND_TONE: Record<string, string> = {
   '6G': 'text-violet-400 ring-violet-400/40 bg-violet-400/10',
@@ -104,15 +105,12 @@ export function ApOverviewPanel() {
   }
 
   return (
-    <div className="flex flex-col">
-      <div className="flex items-center justify-between px-3 py-1.5">
-        <span className="flex items-center gap-1.5 text-[11px] font-semibold text-foreground">
-          <Network size={12} className="text-primary" /> AP 网络总览
-        </span>
-        <span className="font-hex text-[10px] text-muted-foreground">
-          {totals.apCount} AP · {totals.staCount} STA
-        </span>
-      </div>
+    <CollapsibleSection
+      storageKey="ap-overview"
+      title="AP 网络总览"
+      icon={<Network size={12} className="shrink-0 text-primary" />}
+      meta={`${totals.apCount} AP · ${totals.staCount} STA`}
+    >
       <div className="thin-scroll max-h-[240px] overflow-y-auto px-2 pb-2">
         {list.map((ap) => {
           const active = state.activeGroupId === `tg_${ap.apMac.replace(/:/g, '')}`;
@@ -126,6 +124,6 @@ export function ApOverviewPanel() {
           );
         })}
       </div>
-    </div>
+    </CollapsibleSection>
   );
 }
