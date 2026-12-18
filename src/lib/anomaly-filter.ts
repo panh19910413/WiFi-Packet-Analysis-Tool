@@ -1,9 +1,10 @@
 // ============ 异常表过滤表达式：类 Wireshark display filter 的轻量实现 ============
 // 语法：field op value，多个条件用 and/or 连接（不支持括号，从左到右求值）
-//   field: sev|severity | type | id | flow | frame|frameIndex | time|ts | title|evidence|text
+//   field: sev|severity | type | id | flow | layer | frame|frameIndex | time|ts | title|evidence|text
 //   op:    = == ~ != !~ > < >= <= （无操作符时按 ~ 处理；time 支持 "12:03:45" 或秒数）
 //   value: 裸词 / '单引号' / "双引号"（含空格）
 import type { AnomalyPoint } from '@/types/pcap';
+import { FRAME_STATUS_META, STATUS_LAYER_META, statusLayer } from '@/types/pcap';
 
 export interface FilterResult { ok: boolean; error?: string; test?: (a: AnomalyPoint) => boolean }
 
@@ -26,14 +27,17 @@ function parseTimeVal(raw: string): number | null {
 function fieldValue(a: AnomalyPoint, field: string): string | number | undefined {
   switch (field) {
     case 'sev': case 'severity': return a.severity;
-    case 'type': return a.type;
+    // type 同时匹配内部键与中文标签：表格里显示的是「TCP重传」，用户照抄输 type=重传 才符合直觉
+    case 'type': return `${a.type} ${FRAME_STATUS_META[a.type]?.label ?? ''}`;
     case 'id': return a.id;
     case 'flow': return a.flowId;
+    // 按协议层筛选：layer=空口 能一次捞出整层，比逐个写 type 再 or 起来省事
+    case 'layer': return STATUS_LAYER_META[statusLayer(a.type)].label;
     case 'frame': case 'frameindex': return a.frameIndex;
     case 'time': case 'ts': return a.tsMs ? timeOf(a.tsMs) : undefined;
     case 'title': return a.title;
     case 'evidence': return a.evidence;
-    case 'text': return `${a.id} ${a.type} ${a.title} ${a.evidence}`.toLowerCase();
+    case 'text': return `${a.id} ${a.type} ${FRAME_STATUS_META[a.type]?.label ?? ''} ${a.title} ${a.evidence}`.toLowerCase();
     default: return undefined;
   }
 }
@@ -73,8 +77,8 @@ function compileCond(tokens: string[], start: number): { cond: Cond; next: numbe
   }
   const val = tokens[i];
   if (val === undefined || val === '__EMPTY__') return { error: `缺少 "${field}" 的比较值` };
-  const KNOWN = ['sev', 'severity', 'type', 'id', 'flow', 'frame', 'frameindex', 'time', 'ts', 'title', 'evidence', 'text'];
-  if (!KNOWN.includes(field)) return { error: `未知字段 "${field}"（支持 sev/type/id/flow/frame/time/title/text）` };
+  const KNOWN = ['sev', 'severity', 'type', 'id', 'flow', 'layer', 'frame', 'frameindex', 'time', 'ts', 'title', 'evidence', 'text'];
+  if (!KNOWN.includes(field)) return { error: `未知字段 "${field}"（支持 sev/type/id/flow/layer/frame/time/title/text）` };
   const isTime = field === 'time' || field === 'ts';
   const isNum = field === 'frame' || field === 'frameindex' || isTime;
   return { cond: { field, op, val, isTime, isNum }, next: i + 1 };
