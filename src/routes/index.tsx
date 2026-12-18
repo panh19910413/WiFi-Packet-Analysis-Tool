@@ -41,7 +41,9 @@ function StatChip({ Icon, label, value, tone }: { Icon: typeof Activity; label: 
     <div className="flex items-center gap-2 rounded border border-border/60 bg-card/60 px-3 py-1.5">
       <Icon size={14} className={tone ?? 'text-primary'} />
       <span className="text-[11px] text-muted-foreground">{label}</span>
-      <span className="font-hex text-[12px] font-semibold text-foreground">{value}</span>
+      <span className="font-hex max-w-[200px] truncate text-[12px] font-semibold text-foreground" title={value}>
+        {value}
+      </span>
     </div>
   );
 }
@@ -168,7 +170,9 @@ function WorkbenchInner() {
             <ResizablePane storageKey="packetscope-left-col" initial={300} min={220} max={560} className="flex-col bg-background xl:overflow-hidden">
               {/* 窄屏（<xl）下整列按内容自然高度展开并随外层滚动，避免固定 max-height 把流列表挤出可视区；
                   xl 及以上左列锁定视口高度，流列表吃掉剩余空间 */}
-              <section className="flex min-h-0 flex-col xl:flex-1">
+              {/* xl 下必须显式 h-full：父级 overflow-hidden 的包裹层是块级 div 不是 flex 容器，
+                  原先的 xl:flex-1 不生效，导致 section 只按内容收缩、流列表吃不到剩余高度 */}
+              <section className="flex min-h-0 flex-col xl:h-full">
                 {/* 上方四个区块统一走 CollapsibleSection：标题行常驻、内容默认收起（状态持久化），
                     多 STA 时不再把下方流列表挤出可视区；展开时各自限高内部滚动 */}
                 <div className="shrink-0 border-b border-border/60">
@@ -177,10 +181,12 @@ function WorkbenchInner() {
                 <div className="shrink-0 border-b border-border/60">
                   <TargetGroupPanel />
                 </div>
-                {/* 多文件会话才渲染：展示参与时间线拼接的源文件清单 */}
-                <div className="shrink-0 border-b border-border/60">
-                  <SourceFilesPanel />
-                </div>
+                {/* 多文件会话才渲染：组件在单文件会话下返回 null，包裹层若常驻会留下一条悬空分割线 */}
+                {(state.summary?.sources?.length ?? 0) > 0 && (
+                  <div className="shrink-0 border-b border-border/60">
+                    <SourceFilesPanel />
+                  </div>
+                )}
                 <div className="shrink-0 border-b border-border/60">
                   <StreamPatternPanel />
                 </div>

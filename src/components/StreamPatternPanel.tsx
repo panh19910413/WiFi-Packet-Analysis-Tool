@@ -49,12 +49,20 @@ export function StreamPatternPanel() {
   }, [selId, patterns, state.frames]);
 
   if (!patterns.length) {
+    // 空态也走折叠壳：保持左栏各区块标题行对齐、空态占位可收起
     return (
-      <div className="px-3 py-2 text-[11px] text-muted-foreground">
-        {activeAp
-          ? `该 AP 下未识别到周期流（需同一端点/方向至少 8 帧且节奏稳定）`
-          : '未识别到周期流（需同一端点/方向至少 8 帧且节奏稳定）'}
-      </div>
+      <CollapsibleSection
+        storageKey="stream-pattern"
+        title="周期流识别"
+        icon={<Waves size={12} className="shrink-0 text-primary" />}
+        meta="0 条"
+      >
+        <p className="px-3 pb-2 text-[11px] text-muted-foreground">
+          {activeAp
+            ? '该 AP 下未识别到周期流（需同一端点/方向至少 8 帧且节奏稳定）'
+            : '未识别到周期流（需同一端点/方向至少 8 帧且节奏稳定）'}
+        </p>
+      </CollapsibleSection>
     );
   }
 

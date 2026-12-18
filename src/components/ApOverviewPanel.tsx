@@ -97,10 +97,18 @@ export function ApOverviewPanel() {
   const totals = useMemo(() => overviewTotals(list), [list]);
 
   if (!list.length) {
+    // 空态也走折叠壳：否则左栏各区块标题行不齐，且空态占位无法收起
     return (
-      <div className="px-3 py-2 text-[11px] text-muted-foreground">
-        未识别到 AP（需至少一个 BSSID 下存在数据帧）
-      </div>
+      <CollapsibleSection
+        storageKey="ap-overview"
+        title="AP 网络总览"
+        icon={<Network size={12} className="shrink-0 text-primary" />}
+        meta="0 AP · 0 STA"
+      >
+        <p className="px-3 pb-2 text-[11px] text-muted-foreground">
+          未识别到 AP（需至少一个 BSSID 下存在数据帧）
+        </p>
+      </CollapsibleSection>
     );
   }
 

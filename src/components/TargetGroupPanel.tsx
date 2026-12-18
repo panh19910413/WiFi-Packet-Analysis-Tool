@@ -19,10 +19,18 @@ export function TargetGroupPanel() {
   }, [openId, groups, state.frames, state.decryption.handshakes, state.decryption.keys.length]);
 
   if (!groups.length) {
+    // 空态也走折叠壳：保持左栏各区块标题行对齐、空态占位可收起
     return (
-      <div className="px-3 py-2 text-[11px] text-muted-foreground">
-        未识别到目标组（需至少一个 BSSID 下存在数据帧）
-      </div>
+      <CollapsibleSection
+        storageKey="target-group"
+        title="目标组候选"
+        icon={<Crosshair size={12} className="shrink-0 text-primary" />}
+        meta="0 组"
+      >
+        <p className="px-3 pb-2 text-[11px] text-muted-foreground">
+          未识别到目标组（需至少一个 BSSID 下存在数据帧）
+        </p>
+      </CollapsibleSection>
     );
   }
 

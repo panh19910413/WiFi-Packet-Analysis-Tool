@@ -56,8 +56,13 @@ export function ResizablePane({ storageKey, initial, min, max, side = 'right', c
 
   const reset = useCallback(() => setWidth(initial), [initial]);
 
+  // 宽度只在 xl（≥1280px，三栏并排）生效：窄屏是单列堆叠布局，
+  // 若仍写死 width=300px，左栏只占 300px、右侧留出一大块空白。
   return (
-    <div className={`relative flex min-h-0 ${className ?? ''}`} style={{ width }}>
+    <div
+      className={`relative flex min-h-0 w-full xl:w-[var(--pane-w)] ${className ?? ''}`}
+      style={{ '--pane-w': `${width}px` } as React.CSSProperties}
+    >
       <div className="min-w-0 flex-1 overflow-hidden">{children}</div>
       <div
         role="separator"
@@ -70,7 +75,7 @@ export function ResizablePane({ storageKey, initial, min, max, side = 'right', c
           setDragging(true);
         }}
         onDoubleClick={reset}
-        className={`group absolute inset-y-0 z-10 w-1.5 cursor-col-resize ${side === 'right' ? '-right-0.5' : '-left-0.5'}`}
+        className={`group absolute inset-y-0 z-10 hidden w-1.5 cursor-col-resize xl:block ${side === 'right' ? '-right-0.5' : '-left-0.5'}`}
       >
         <span
           className={`absolute inset-y-0 left-1/2 w-px -translate-x-1/2 transition-colors duration-150 ${

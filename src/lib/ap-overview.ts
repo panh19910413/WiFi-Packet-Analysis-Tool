@@ -9,6 +9,8 @@ export interface ApOverview {
   ssid?: string;
   /** 该 AP 下的 STA 数 */
   staCount: number;
+  /** 该 AP 下的 STA MAC 列表（与 staCount 同源，供全网去重统计） */
+  staMacs: string[];
   /** 该 AP 下的流条数（STA↔AP 组合数） */
   flowCount: number;
   /** 帧总数 */
@@ -50,6 +52,7 @@ export function buildApOverview(
       a = {
         apMac,
         staCount: 0,
+        staMacs: [],
         flowCount: 0,
         frames: 0,
         bytes: 0,
@@ -86,7 +89,10 @@ export function buildApOverview(
   }
   for (const [ap, set] of staSets) {
     const a = map.get(ap);
-    if (a) a.staCount = set.size;
+    if (a) {
+      a.staCount = set.size;
+      a.staMacs = [...set];
+    }
   }
   for (const [ap, w] of weighted) {
     const a = map.get(ap);
@@ -132,7 +138,9 @@ export function buildApOverview(
 export function overviewTotals(list: ApOverview[]) {
   return {
     apCount: list.length,
-    staCount: list.reduce((n, a) => n + a.staCount, 0),
+    // 同一 STA 漫游到多台 AP 时会在每台 AP 下各计一次，全网合计必须按 MAC 去重，
+    // 否则标题行「X AP · Y STA」的 STA 总数会虚高
+    staCount: new Set(list.flatMap((a) => a.staMacs)).size,
     anomalyCount: list.reduce((n, a) => n + a.anomalyCount, 0),
     criticalCount: list.reduce((n, a) => n + a.criticalCount, 0),
   };
