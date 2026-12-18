@@ -206,7 +206,66 @@ const isArpRep = arpOp !== undefined && arpOp.startsWith('reply');
 
 **注意**：批量导出侧不受此上限约束——导出走的是 `STATUS_GROUPS` 四层过滤后的全量帧，不是 `anomalies` 数组。这个区分很重要，否则用户会以为导出也丢了数据。
 
-## 9. 新增异常类型的完整步骤
+## 9. RTP 抖动为什么算不出来：802.11 协议量级论证
+
+`rtp-jitter` 的判定线是 `RTP_JITTER_WARN_MS = 30`。白盒测试常问：小包场景明明重传率很高，为什么抖动只有 0.2ms？这不是检测缺陷，而是 802.11 时序与 RFC 3550 平滑算法的量级关系。
+
+### 9.1 单次重传的时间代价
+
+依据 IEEE 802.11-2020 §10.3.2（DCF/EDCA 信道接入）与 §10.22（重传）：
+
+| 参数 | 5GHz OFDM 取值 | 依据 |
+|---|---|---|
+| SIFS | 16 µs | 固定帧间隔 |
+| SlotTime | 9 µs | 5GHz OFDM 时隙 |
+| DIFS | SIFS + 2×SlotTime = 34 µs | 竞争窗口起点 |
+| ACK | 24 µs | 控制帧 |
+| CWmin | 15 | AC_VO/AC_VI 默认 |
+| CWmax | 1023 | 上限 |
+
+一次重传 = 原帧发送 + SIFS + ACK 超时 + DIFS + 随机退避（`[0, CW]` 个时隙）+ 重发。CW 每次翻倍：15 → 31 → 63 → 127 → 255 → 511 → 1023。
+
+### 9.2 实测量级
+
+`demo-synth.ts` 的 `retryPenaltyUs()` 按上述时序累加，实测结果：
+
+| 载荷 | 连续重传次数 | 累计惩罚 |
+|---|---|---|
+| 80 B（G.711 小包） | 5 | 2.88 ms |
+| 160 B | 5 | 3.01 ms |
+| 1400 B | 5 | 5.08 ms |
+
+即使 CW 翻到 CWmax=1023（退避窗口 9.2ms），连续 5~6 次重传也只有 3~5ms。
+
+### 9.3 RFC 3550 的 1/16 平滑
+
+```
+J += (|D| - J) / 16,  D = |dArr - dTsMs|
+```
+
+- 单帧 2.88ms 的偏移，经 1/16 平滑后只剩约 0.2ms；
+- 均匀拉长（相邻包间隔一致）时 `dArr ≈ dTs` → `D ≈ 0`，抖动完全不累积；
+- 只有**部分包被随机推迟**才累积抖动，且需要持续多帧才能把 J 推到 30ms。
+
+### 9.4 结论
+
+**单条 10ms 节奏的小包流，靠重传在协议上不可能产生 30ms 级 RFC 3550 抖动。** 真实 30ms+ 抖动来自：
+
+1. **队列积压**——小包排在 AC_BE 大包后面，EDCA 队列深度不足时被成段推迟；
+2. **信道被邻区长时间占用**——DIFS 等待 + 退避反复失败，单帧可被推迟数十毫秒；
+3. **AP 侧缓存溢出**——成段丢包后接收端重排，表现为到达间隔剧烈抖动。
+
+因此演示场景的分工是：
+
+| 场景 | 协议机制 | 主结论 |
+|---|---|---|
+| `audio-small-packet` | 固定开销（前导 20µs + SIFS 16µs + ACK 24µs）远大于 80B 有效载荷 | `retry-bit`、`ampdu-disabled` |
+| `multi-sta-audio-saturated` | 邻区抢占 + 介质饱和 → 队列积压 | `rtp-loss`、`rtp-jitter`、`medium-saturated`、`co-channel-contention` |
+| `audio-ampdu-off` | 关闭聚合 → 每帧独立竞争 → 长退避 | `rtp-jitter`、`ampdu-disabled` |
+
+`retryPenaltyUs()` 只负责让重传帧在时间轴上真实晚到（供 `retry-bit` 与空口时长统计使用），**不承诺单靠重传造出 30ms 抖动**——这是刻意的协议诚实，不是建模缺陷。
+
+## 10. 新增异常类型的完整步骤
 
 1. `src/types/pcap.ts`：`FrameStatus` 加类型
 2. `src/types/pcap.ts`：`FRAME_STATUS_META` 加标签和配色
