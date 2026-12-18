@@ -88,25 +88,31 @@ export function parsePcap(buf: ArrayBuffer): { frames: PcapFrame[]; linktype: nu
   return { frames, linktype, warnings };
 }
 
-/** pcapng 简化解析：只处理 SHB/IDB/EPB */
+/** pcapng 简化解析：只处理 SHB/IDB/EPB，其余块按块长跳过 */
 function parsePcapNg(buf: ArrayBuffer, warnings: string[]): { frames: PcapFrame[]; linktype: number; warnings: string[] } {
   const dv = new DataView(buf);
   const u8 = new Uint8Array(buf);
   const frames: PcapFrame[] = [];
-  let off = 0, idx = 1, linktype = 1, byteOrder = true;
+  let off = 0, idx = 1, linktype = 1;
+  let byteOrder = true; // true = 小端：由 SHB 的 byte-order magic（0x1A2B3C4D）决定
   let ifTsRes = 1e-6;
+  const unknown = new Set<number>();
   while (off + 12 <= buf.byteLength) {
-    const bt = readU32(dv, off, true);
-    if (bt !== 0x0a0d0d0a && bt !== 0x1a0d0d0a && bt !== 0x00000001 && bt !== 0x00000006) break;
+    // 块类型与块长度都跟随节字节序；大端文件的 IDB/EPB 按小端读会整体错位。
+    // 首个 SHB 的块长度也必须按本节字节序读，所以先从 BOM 定字节序、再读长度。
+    const bt = readU32(dv, off, byteOrder);
+    if (bt === 0x0a0d0d0a) {
+      // byte-order magic 恒按小端读：读到 0x1A2B3C4D 才是小端节
+      byteOrder = readU32(dv, off + 8, true) === 0x1a2b3c4d;
+    }
     const total = readU32(dv, off + 4, byteOrder);
     if (total < 12 || off + total > buf.byteLength) break;
-    if (bt === 0x1a0d0d0a) { // SHB
-      const bom = readU32(dv, off + 8, true);
-      byteOrder = bom === 0x4d3c2b1a;
+    if (bt === 0x0a0d0d0a) { // SHB：字节序已在上方按 BOM 定好
+      // 本节无其他需解析字段
     } else if (bt === 0x00000001) { // IDB
       linktype = readU16(dv, off + 8, byteOrder);
-      // 遍历 option 找 if_tsresol
-      let p = off + 20;
+      // 遍历 option 找 if_tsresol：块头 8 + linktype 2 + 保留 2 + snaplen 4 → 从 off+16 起
+      let p = off + 16;
       const end = off + total - 4;
       while (p + 4 <= end) {
         const code = readU16(dv, p, byteOrder);
@@ -131,6 +137,10 @@ function parsePcapNg(buf: ArrayBuffer, warnings: string[]): { frames: PcapFrame[
         frames.push(f);
         idx++;
       }
+    } else if (!unknown.has(bt)) {
+      // 未识别块（NRB/ISB/DSB/自定义）：按块长整块跳过，不中断整份扫描
+      unknown.add(bt);
+      warnings.push(`跳过 pcapng 未识别块类型 0x${bt.toString(16)}（按块长跳过，不影响后续解析）`);
     }
     off += total;
   }
