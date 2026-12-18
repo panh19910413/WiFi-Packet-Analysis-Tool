@@ -10,7 +10,7 @@ import { buildSamplePcap } from './sample-data';
 import { DEMO_SCENARIOS, buildDemoPcap } from './demo-library';
 import { extractHandshakes, extractHandshakesAsync, makeFrameReader } from './eapol-extract';
 import { derivePmk, derivePtk, verifyEapolMic, computePmkid, hexToBytes, bytesToHex, macToBytes } from './wpa-crypto';
-import { cacheTemporalKey, ccmpDecryptFrames, ccmpDecryptFramesAsync, clearTkCache } from './ccmp-run';
+import { cacheTemporalKey, ccmpDecryptFrames, ccmpDecryptFramesAsync, ccmpDecryptFramesViaReader, clearTkCache } from './ccmp-run';
 import { analyzeApUtilization } from './ap-utilization';
 import { scanPcapIndex, makeAsyncFrameReader, readRawRange, STREAM_THRESHOLD, type FsaFileHandle } from './pcap-index';
 import { loadBackupDir } from './backup-store';
@@ -156,12 +156,12 @@ function reducer(s: AppState, a: Action): AppState {
     // 无源数据时仅暂存口令（例如验收 URL ?ssid=&pass= 早于 pcap 载入），PARSE_DONE 的 withDerived→runKeys 会补跑
     case 'ADD_KEY': {
       const ns = { ...s, decryption: { ...s.decryption, keys: [...s.decryption.keys, a.key], lastError: undefined } };
-      return s.frames.length && (s.source || s.fileHandle) ? runKeys(ns) : ns;
+      return s.frames.length && (s.source || s.fileHandle || s.sourceFiles.length) ? runKeys(ns) : ns;
     }
     case 'DECRYPT_CONTINUE': {
       // 分片续跑：每拍最多解 1200 帧，直到无新增或全部完成
       if (!s.decryption.installed.length) return s;
-      if (!s.source && !s.fileHandle) return s;
+      if (!s.source && !s.fileHandle && !s.sourceFiles.length) return s;
       const pump = decryptPump;
       if (s.fileHandle) {
         // 流式模式：帧字节按需读盘，整批完成后合并进 state（reducer 保持纯函数）
@@ -177,6 +177,15 @@ function reducer(s: AppState, a: Action): AppState {
           })
           .catch((e) => { decryptRunning = false; console.error('[decrypt] streaming pass failed', e); });
         return s;
+      }
+      if (!s.source && s.sourceFiles.length) {
+        // 多文件会话：字节分散在各源文件里，走同步 reader 分片解密，收敛判据与内存模式一致
+        const addedMulti = ccmpDecryptFramesViaReader(s.frames, makeMultiFileReader(s.sourceFiles), s.decryption.installed, 1200);
+        const totalMulti = s.frames.filter((f) => f.decrypted).length;
+        if (s.summary) for (const fl of s.summary.flows) fl.decryptedFrames = fl.frames.filter((i) => s.byIdx.get(i)?.decrypted).length;
+        const nextMulti = { ...s, decryption: { ...s.decryption, decryptedCount: totalMulti } };
+        if (addedMulti > 0 && totalMulti < s.decryption.encryptedTotal && pump) queueMicrotask(() => pump({ type: 'DECRYPT_CONTINUE' }));
+        return nextMulti;
       }
       const added = ccmpDecryptFrames(s.frames, s.source as ArrayBuffer, s.decryption.installed, 1200);
       const total = s.frames.filter((f) => f.decrypted).length;
@@ -208,12 +217,21 @@ function mergeHs(base: HandshakeRecord[], extra: HandshakeRecord[]): HandshakeRe
   return [...m.values()];
 }
 
+/**
+ * 可解密帧总数：分片泵以它作为收敛判据，必须与 ccmp-run.isCandidate 同口径。
+ * EAPOL 握手帧虽置 Protected 位，载荷却是明文 SNAP，永远解不出来；
+ * 计入总数会让进度条停在「9/13」并让泵反复空转。
+ */
+function decryptableTotal(s: AppState): number {
+  return s.frames.filter((f) => f.encrypted && !f.eapol && f.fcType === 2 && f.staMac && f.apMac).length;
+}
+
 /** 握手列表变化后重新计算加密帧总数 */
 function withDerived(s: AppState): AppState {
   if (!s.summary || !s.source) return s;
   const reader = makeFrameReader(s.source);
   const hs = mergeHs(s.decryption.handshakes, extractHandshakes(s.frames, reader));
-  const encryptedTotal = s.frames.filter((f) => f.encrypted).length;
+  const encryptedTotal = decryptableTotal(s);
   const base = runKeys({ ...s, decryption: { ...s.decryption, handshakes: hs, encryptedTotal } });
   return withP0Derived(base);
 }
@@ -254,7 +272,7 @@ function withEvents(s: AppState, anomalies: AnomalyPoint[]): StreamEvent[] {
 /** 流式模式派生：握手提取需读盘 → 异步完成后经 MERGE_HANDSHAKES 回写并触发 runKeys */
 function withDerivedStream(s: AppState): AppState {
   if (!s.summary || !s.fileHandle) return s;
-  const encryptedTotal = s.frames.filter((f) => f.encrypted).length;
+  const encryptedTotal = decryptableTotal(s);
   const base: AppState = { ...s, decryption: { ...s.decryption, encryptedTotal } };
   const handle = s.fileHandle;
   void extractHandshakesAsync(s.frames, makeAsyncFrameReader(handle))
@@ -276,7 +294,7 @@ function withDerivedMulti(s: AppState): AppState {
   if (!s.summary || !s.sourceFiles.length) return s;
   const reader = makeMultiFileReader(s.sourceFiles);
   const hs = mergeHs(s.decryption.handshakes, extractHandshakes(s.frames, reader));
-  const encryptedTotal = s.frames.filter((f) => f.encrypted).length;
+  const encryptedTotal = decryptableTotal(s);
   const base = runKeys({ ...s, decryption: { ...s.decryption, handshakes: hs, encryptedTotal } });
   return withP0Derived(base);
 }

@@ -1,5 +1,6 @@
 // ============ EAPOL 四次握手提取 + PMKID 计算（纯 TS，无外部依赖）============
 import type { PcapFrame, HandshakeRecord } from '@/types/pcap';
+import { dot11Start } from './pcap-parser';
 
 /** 帧原始字节读取器：由调用方提供（source buffer + frame.offset/capturedLen） */
 export type FrameBytesReader = (frame: PcapFrame) => Uint8Array | null;
@@ -9,10 +10,25 @@ export type AsyncFrameBytesReader = (frame: PcapFrame) => Promise<Uint8Array | n
 
 const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('').toUpperCase();
 
-// ---------- HMAC-SHA1 / SHA1（用于 PMKID = HMAC-SHA1(PMK=48zero... 实际用 PMK 未知时以全零密钥无法算真值；
-// 标准做法：PMKID = HMAC-SHA1-128(PMK, "PMK Name" || AA || SPA)。此处 PMK 未知 → 输出基于 EAPOL 上下文的
-// handshake digest，供离线工具比对；若已装 PMK 则由 wpa-crypto 侧覆盖真实 PMKID。这里计算的是
-// RFC 规范结构的 HMAC-SHA1(key=PMK候选或零填充) 截断 16 字节。----------
+/**
+ * RSN Key Descriptor（descVer=2）内各字段的固定偏移，均相对「描述符起点」。
+ * 原实现的偏移整体错位（nonce@31、MIC@81、kedLen@79），与 IEEE 802.1X-2010 定义不符：
+ * 真实抓包读出的 nonce 和 MIC 都是帧内随机字节，握手解析出来的 anonce/snonce 无法用于派生 PTK。
+ *   type@0 ver@1 info@2-3 keyLen@4-5 replay@6-13 nonce@14-45 iv@46-61 rsc@62-69 keyId@70-77 MIC@78-93 kedLen@94-95 data@96
+ */
+const KD = {
+  replay: 6,
+  nonce: 14,
+  iv: 46,
+  rsc: 62,
+  keyId: 70,
+  mic: 78,
+  kedLen: 94,
+  data: 96,
+} as const;
+
+// ---------- HMAC-SHA1 / SHA1（用于 PMKID = HMAC-SHA1-128(PMK, "PMK Name" || AA || SPA)；
+// PMK 未知时用零填充密钥给出握手绑定摘要，已装 PMK 时由 wpa-crypto 重算真实 PMKID）----------
 function sha1(msg: Uint8Array): Uint8Array {
   const H = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0];
   const l = msg.length;
@@ -48,7 +64,7 @@ function sha1(msg: Uint8Array): Uint8Array {
 
 function hmacSha1(key: Uint8Array, data: Uint8Array): Uint8Array {
   const BLOCK = 64;
-  let k = key.length > BLOCK ? sha1(key) : key;
+  const k = key.length > BLOCK ? sha1(key) : key;
   const pad = new Uint8Array(BLOCK);
   pad.set(k);
   const oKey = new Uint8Array(BLOCK), iKey = new Uint8Array(BLOCK);
@@ -64,17 +80,22 @@ function hmacSha1(key: Uint8Array, data: Uint8Array): Uint8Array {
 /** 定位 802.11 数据帧 LLC/SNAP 后的 EAPOL 载荷偏移；非 EAPOL 返回 -1 */
 function findEapol(d: Uint8Array, linktype: number): number {
   if (linktype === 0 || linktype === 127 || linktype === 105) {
+    // linktype 127 的字节以 Radiotap 头开头，不能把 d[0] 当 Frame Control：
+    // 否则读到的 FC 其实是 radiotap version/it_len，EAPOL 定位整体失败（真实空口抓包基本都是 127）
+    const base = dot11Start(d, linktype);
+    if (base < 0) return -1;
+    if (base) d = d.subarray(base);
     if (d.length < 24) return -1;
     const fc = d[0] | (d[1] << 8);
     const toDS = !!(fc & 0x0100), fromDS = !!(fc & 0x0200);
     const type = (fc >> 2) & 3, subtype = (fc >> 4) & 15;
-    const protectedBit = !!(fc & 0x4000); // Protected Frames bit14
-    let hdr = toDS && fromDS ? 30 : 24;
-    // QoS 数据帧（subtype≥8）恒有 2B seqctl，与 Protected 位无关（与 parser L219 口径一致）
-    if (type === 2 && subtype >= 8 && !(toDS && fromDS)) hdr = 26;
+    let hdr = 24;
+    if (toDS && fromDS) hdr += 6; // 四地址
+    if (type === 2 && subtype >= 8) hdr += 2; // QoS Control
+    if (fc & 0x8000) hdr += 4; // HT Control
     if (d.length < hdr + 8) return -1;
     // LLC SNAP: aa aa 03 00 00 00 + ethertype 88-8e
-    if (d[hdr] === 0xaa && d[hdr + 1] === 0xaa && ((d[hdr + 6] << 8) | d[hdr + 7]) === 0x888e) return hdr + 8;
+    if (d[hdr] === 0xaa && d[hdr + 1] === 0xaa && ((d[hdr + 6] << 8) | d[hdr + 7]) === 0x888e) return base + hdr + 8;
     return -1;
   }
   if (linktype === 1) {
@@ -85,27 +106,33 @@ function findEapol(d: Uint8Array, linktype: number): number {
   return -1;
 }
 
-interface EapolInfo { descVer: number; keyInfo: number; replay: number; nonce: Uint8Array; mic: Uint8Array; keyData: Uint8Array; }
+interface EapolInfo {
+  descVer: number;
+  keyInfo: number;
+  /** 8 字节 replay counter（原实现只取 1 字节，字段长度按规范修正） */
+  replay: Uint8Array;
+  nonce: Uint8Array;
+  mic: Uint8Array;
+  keyData: Uint8Array;
+}
 
 function parseEapol(d: Uint8Array, off: number): EapolInfo | null {
-  // EAPOL header 4 + Key descriptor: ver1 len + info2 + delay2 + replay1 + iv16 + rid8 + nonce32 + ivp16 + ked2 + mic32
+  // EAPOL header 4B：PAE version(1) + type(1) + bodyLength(2)
   if (off + 4 > d.length) return null;
-  if (d[off] !== 0x03) return null; // PAE version
+  if (d[off] < 1 || d[off] > 3) return null; // PAE version：实测 1/2/3 都有（2 最常见），只认 3 会整批漏检
+  if (d[off + 1] !== 0x03) return null; // packet type 3 = EAPOL-Key（唯一带 Key MIC 的类型）
   const bodyLen = (d[off + 2] << 8) | d[off + 3];
   const p = off + 4;
-  if (p + 19 + 32 > d.length || bodyLen < 19) return null;
+  if (p + KD.data > d.length || bodyLen < KD.data - 1) return null;
   const descType = d[p];
-  if (descType !== 0x02 && descType !== 0x01) return null; // IEEE 802.1X key descriptor
+  if (descType !== 0x02 && descType !== 0x01) return null; // IEEE 802.1X key descriptor（RSN / WPA）
   const descVer = d[p + 1];
   const keyInfo = (d[p + 2] << 8) | d[p + 3];
-  const replay = d[p + 6];
-  // Key descriptor: ver@0 info@2-3 delay@4-5 replay@6 IV@7-22 RSC@23-30 **Nonce@31-62** EAPOL-KeyIV@63-78 KEDLen@79-80 MIC@81-112
-  const nonce = d.subarray(p + 31, p + 63);
-  const kedOff = p + 63 + 16;
-  if (kedOff + 2 > d.length) return null;
-  const kedLen = (d[kedOff] << 8) | d[kedOff + 1];
-  const mic = d.subarray(kedOff + 2, kedOff + 34);
-  const keyData = d.subarray(kedOff + 34, Math.min(d.length, kedOff + 34 + kedLen));
+  const replay = d.subarray(p + KD.replay, p + KD.replay + 8);
+  const nonce = d.subarray(p + KD.nonce, p + KD.nonce + 32);
+  const mic = d.subarray(p + KD.mic, p + KD.mic + 16);
+  const kedLen = (d[p + KD.kedLen] << 8) | d[p + KD.kedLen + 1];
+  const keyData = d.subarray(p + KD.data, Math.min(d.length, p + KD.data + kedLen));
   return { descVer, keyInfo, replay, nonce, mic, keyData };
 }
 
@@ -141,6 +168,10 @@ export function extractHandshakes(frames: PcapFrame[], readBytes: FrameBytesRead
   for (const r of list) {
     r.complete = !!(r.msg1Frame && r.msg2Frame);
     if (r.complete && r.anonce && r.snonce) r.pmkid = computePmkid(r);
+  }
+  if (import.meta.env.DEV) {
+    const full = list.filter((r) => r.complete).length;
+    console.log(`[eapol-extract] 握手 ${list.length} 组，完整(msg1+msg2) ${full} 组；描述符按 RSN 规范偏移解析（nonce@14 MIC@78）`);
   }
   return list.sort((a, b) => (a.msg1Frame ?? 0) - (b.msg1Frame ?? 0));
 }

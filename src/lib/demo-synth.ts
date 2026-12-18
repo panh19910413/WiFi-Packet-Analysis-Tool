@@ -169,37 +169,45 @@ function eapolFrame(o: DemoFrameInput): Uint8Array {
   const fromAp = m === 1 || m === 3;
   const keyInfo = (m === 2 || m === 4 ? 0x0002 : 0x0080) | (m === 3 ? 0x0040 : 0) | (m === 4 ? 0x0140 : 0) | 0x0008;
   const ked = o.eapolKed ?? (m === 3 ? 96 : 0);
-  // IEEE 802.11 Key Descriptor：descType(1)+ver(1)+info(2)+len(2)+replay(1)+iv(16)+rid(8)+nonce(32)+iea(16)+ked(2)+mic(32)+keydata
-  const bodyLen = 1 + 1 + 2 + 2 + 1 + 16 + 8 + 32 + 16 + 2 + 32 + ked;
+  // RSN Key Descriptor 规范布局（802.1X-2010 / WPA2，descVer=2）：
+  // type@0 ver@1 info@2 keyLen@4 replay@6(8B) nonce@14 iv@46 rsc@62 keyId@70 **MIC@78(16B)** kedLen@94 data@96
+  // 旧实现按 replay(1B)+iv+rsc+nonce+ivp 的简化顺序排布，MIC 落在 80 而非规范的 78，
+  // 合成的密文/握手与真实抓包口径不一致，校验侧按规范读必然错位。
+  const bodyLen = 96 + ked;
   const snap = 8;
   const eapol = new Uint8Array(snap + 4 + bodyLen);
   let p = 0;
   eapol[p++] = 0xaa; eapol[p++] = 0xaa; eapol[p++] = 0x03; eapol[p++] = 0; eapol[p++] = 0; eapol[p++] = 0;
   eapol[p++] = 0x88; eapol[p++] = 0x8e; // EtherType PAE
   const descStart = snap + 4; // key descriptor 起点 = 12（snap+4），EAPOL 头占 snap..snap+3
-  eapol[snap] = 0x03; eapol[snap + 1] = 0x00; eapol[snap + 2] = bodyLen >> 8; eapol[snap + 3] = bodyLen & 0xff; // EAPOL header (type=3, len)
+  // EAPOL header 4B：PAE version(1) + packet type(1) + bodyLength(2)
+  // 旧实现写成 version=3 / type=0，而 type=0 是 EAPOL-Packet（无 Key MIC），
+  // 真实抓包一律是 02 03（PAE v2 + EAPOL-Key），校验侧按规范读时会被整批拒掉。
+  eapol[snap] = 0x02; eapol[snap + 1] = 0x03;
+  eapol[snap + 2] = bodyLen >> 8; eapol[snap + 3] = bodyLen & 0xff;
   p = descStart; // 描述符从 snap+4 起写入
-  eapol[p++] = 0x02; // descriptor type RSN
-  eapol[p++] = 0x03; // descriptor version 2 = WPA2
-  eapol[p++] = keyInfo >> 8; eapol[p++] = keyInfo & 0xff;
-  eapol[p++] = 0; eapol[p++] = 0; // key length
-  eapol[p++] = m; // replay
-  eapol.set(new Uint8Array(16), p); p += 16; // IV
-  eapol.set(new Uint8Array(8), p); p += 8; // RSC
+  eapol[p++] = 0x02; // descriptor type RSN @0
+  eapol[p++] = 0x03; // descriptor version 2 = WPA2 @1
+  eapol[p++] = keyInfo >> 8; eapol[p++] = keyInfo & 0xff; // key information @2..3
+  eapol[p++] = 0; eapol[p++] = 0; // key length @4..5
+  eapol[p + 7] = m; p += 8; // replay counter @6..13（8B；末字节记 msg 号，便于对照握手）
   const an = hexToBytesLocal(o.eapolAnonce ?? ''); const sn = hexToBytesLocal(o.eapolSnonce ?? '');
-  eapol.set(fromAp ? an : sn, p); p += 32; // Nonce（msg1/3=ANonce，msg2/4=SNonce；msg4 全零）
-  eapol.set(new Uint8Array(16), p); p += 16; // IEA
-  eapol[p++] = ked >> 8; eapol[p++] = ked & 0xff;
+  eapol.set((fromAp ? an : sn).subarray(0, 32), p); p += 32; // key nonce @14..45（msg1/3=ANonce，msg2/4=SNonce；msg4 全零）
+  p += 16; // key IV @46..61（随构造保持全零）
+  p += 8; // key RSC @62..69
+  p += 8; // key ID @70..77
   if (o.eapolMicFn) {
-    // 真实 MIC：body = key descriptor（descStart 起）。管线 verifyEapolMic 的口径是 mic@80..95 置零后 HMAC-MD5(KCK)，因此必须先把占位区清零再计算，最后写回 desc[80..95]
-    eapol.fill(0, descStart + 80, descStart + 96);
+    // 真实 MIC：body = key descriptor（descStart 起）。先把 MIC 区 78..93 清零再计算，最后写回同一位置。
+    // 偏移 78 是 RSN Key Descriptor 的规范位置（旧实现按 80 写，等于把 keyId 尾部当作 MIC 前 2 字节）。
+    eapol.fill(0, descStart + 78, descStart + 94);
     const body = eapol.subarray(descStart);
     const mic = o.eapolMicFn(body);
-    eapol.set(mic, descStart + 80);
+    eapol.set(mic.subarray(0, 16), descStart + 78);
   } else {
-    eapol.set(hexToBytesLocal(o.eapolMic ?? '').subarray(0, 32), p);
+    eapol.set(hexToBytesLocal(o.eapolMic ?? '').subarray(0, 16), p);
   }
-  p += 32; // Key MIC
+  p += 16; // key MIC @78..93
+  eapol[p++] = ked >> 8; eapol[p++] = ked & 0xff; // key data length @94..95
   if (ked) {
     // GTK IE：id=254 len=... 简化填充
     for (let i = 0; i < ked; i++) eapol[p++] = (i * 7) & 0xff;

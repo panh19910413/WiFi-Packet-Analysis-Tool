@@ -1,11 +1,15 @@
 // ============ WPA2 密码学链路白盒回归：PBKDF2/PRF-X/PTK/PMKID/MIC ============
 // 标准向量（RFC 6070）+ Node crypto 独立参考实现交叉校验，
 // 针对 src/lib/wpa-crypto.ts 手写实现；断言失败即 PRF/HMAC 链缺陷。
+//
+// 注意（本轮修正）：旧版参考实现照抄了错误的「A||B||be32(1)」公式，属于自证自洽，
+// 所以 PRF-X 错了测试也全绿。现在参考侧严格按 IEEE 802.11-2016 12.7.1.2：
+//   PRF-X(K,A,B) = HMAC-SHA1(K, A || 0x00 || B || i)，i 为单字节计数器，从 0 递增。
 import { describe, expect, it } from 'vitest';
 import { createHmac } from 'crypto';
 import {
-  pbkdf2Sha1, derivePmk, prfX, derivePtk, computePmkid, verifyEapolMic,
-  utf8, hexToBytes, bytesToHex, macToBytes,
+  pbkdf2Sha1, derivePmk, prfX, derivePtk, computePmkid, computeEapolMic, verifyEapolMic,
+  utf8, hexToBytes, bytesToHex, macToBytes, EAPOL_MIC_OFFSET,
 } from '../src/lib/wpa-crypto';
 
 const H = (b: Uint8Array) => bytesToHex(b); // 大写 hex，便于与向量比对
@@ -13,6 +17,17 @@ const hmacSha1 = (k: Uint8Array, d: Uint8Array) => new Uint8Array(createHmac('sh
 // PBKDF2 参考值直接取 Node crypto（OpenSSL），避免手抄向量出错
 const refPbkdf2 = (p: string, s: string, c: number, dk: number) =>
   Buffer.from(require('crypto').pbkdf2Sync(p, s, c, dk, 'sha1')).toString('hex').toUpperCase();
+
+/** IEEE 802.11-2016 12.7.1.2 标准 PRF-X 参考实现（与项目实现互相独立） */
+const refPrfX = (key: Uint8Array, label: Uint8Array, data: Uint8Array, len: number): Uint8Array => {
+  const base = new Uint8Array([...label, 0x00, ...data]);
+  const out = new Uint8Array(len);
+  for (let i = 0, off = 0; off < len; i++, off += 20) {
+    const blk = hmacSha1(key, new Uint8Array([...base, i & 0xff]));
+    out.set(blk.subarray(0, Math.min(20, len - off)), off);
+  }
+  return out;
+};
 
 describe('PBKDF2-HMAC-SHA1 / PMK 派生', () => {
   it('c=1 与 RFC6070/Node 参考一致', () => {
@@ -54,26 +69,29 @@ describe('PRF-X (IEEE 802.11)', () => {
     expect(H(x)).toBe(H(prfX(key, utf8('L'), utf8('D1'), 128)));
     expect(H(x)).not.toBe(H(y));
   });
-  it('与 Node HMAC-SHA1 参考链一致（含 >20B 多块拼接）', () => {
+  it('与 IEEE 802.11 标准公式逐字节一致（A || 0x00 || B || i）', () => {
     const key = hexToBytes('11223344556677889900AABBCCDDEEFF');
     const label = utf8('Key expansion region');
     const data = utf8('abcdefghij');
-    const be32 = (n: number) => new Uint8Array([(n >>> 24) & 0xff, (n >>> 16) & 0xff, (n >>> 8) & 0xff, n & 0xff]);
-    let A = hmacSha1(key, new Uint8Array([...label, ...data, ...be32(1)]));
-    const out = new Uint8Array(50); let filled = 0;
-    while (filled < 50) {
-      const blk = hmacSha1(key, new Uint8Array([...A, ...label, ...data, ...be32(1)]));
-      out.set(blk.subarray(0, Math.min(20, 50 - filled)), filled); filled += 20;
-      A = hmacSha1(key, A);
-    }
-    expect(H(prfX(key, label, data, 400))).toBe(H(out));
+    const mine = prfX(key, label, data, 400);
+    console.log('[crypto-regress] PRF-X =', H(mine));
+    expect(H(mine)).toBe(H(refPrfX(key, label, data, 50)));
+  });
+  it('索引按单字节递增（第 2 块不能用同一个计数器）', () => {
+    const key = new Uint8Array(16).fill(0x11);
+    const out = prfX(key, utf8('L'), utf8('D'), 320); // 需要 2 个块
+    const blk0 = hmacSha1(key, new Uint8Array([...utf8('L'), 0x00, ...utf8('D'), 0x00]));
+    const blk1 = hmacSha1(key, new Uint8Array([...utf8('L'), 0x00, ...utf8('D'), 0x01]));
+    expect(H(out.subarray(0, 20))).toBe(H(blk0));
+    expect(H(out.subarray(20, 40))).toBe(H(blk1));
+    expect(H(out.subarray(0, 20))).not.toBe(H(out.subarray(20, 40)));
   });
 });
 
 describe('PTK 推导（WPA2 四次握手）', () => {
   const PMK = derivePmk('password', 'salt');
   const AP = '20CF3027A3FB', STA = '84C9B2E89C71';
-  const ANONCE = '9FB8323A6666DCBF7BB56FC4B9A2D1B5BA4D2359847D1A17D65A7A13ECEB1B2A';
+  const ANONCE = '9FB8323A6666DCBF7BB56FC4B9A2D1B5BA4D2359847D1A17D65A7A13EB1B2A';
   const SNONCE = '00E04C5354415354415354415354415354415354415354415354415354415354';
   it('PTK 48 字节且与规范参考实现逐字节一致', () => {
     const ptk = derivePtk(PMK, hexToBytes(AP), hexToBytes(STA), hexToBytes(ANONCE), hexToBytes(SNONCE));
@@ -87,15 +105,7 @@ describe('PTK 推导（WPA2 四次握手）', () => {
     const [mMin, mMax] = cmpB(apB, staB) < 0 ? [apB, staB] : [staB, apB];
     const [nMin, nMax] = cmpB(anB, snB) < 0 ? [anB, snB] : [snB, anB];
     const data = new Uint8Array([...mMin, ...mMax, ...nMin, ...nMax]);
-    const label = utf8('Pairwise key expansion');
-    const be32 = (n: number) => new Uint8Array([(n >>> 24) & 0xff, (n >>> 16) & 0xff, (n >>> 8) & 0xff, n & 0xff]);
-    let A = hmacSha1(PMK, new Uint8Array([...label, ...data, ...be32(1)]));
-    const ref = new Uint8Array(48); let filled = 0;
-    while (filled < 48) {
-      const blk = hmacSha1(PMK, new Uint8Array([...A, ...label, ...data, ...be32(1)]));
-      ref.set(blk.subarray(0, Math.min(20, 48 - filled)), filled); filled += 20;
-      A = hmacSha1(PMK, A);
-    }
+    const ref = refPrfX(PMK, utf8('Pairwise key expansion'), data, 48);
     console.log('[crypto-regress] KCK =', H(ptk.subarray(0, 16)));
     expect(H(ptk)).toBe(H(ref));
   });
@@ -118,25 +128,36 @@ describe('PMKID（HMAC-SHA1-128）', () => {
 function PMK_LOCAL(): Uint8Array { return derivePmk('password', 'salt'); }
 
 describe('EAPOL-Key MIC 校验（HMAC-MD5-128）', () => {
-  // 自洽性用例：以 KCK 对 body[80..96)=0 帧体计算 MIC 回填 → verifyEapolMic 必须通过；篡改必须失败。
+  // 自洽性用例：以 KCK 对 body[MIC 区]=0 的帧体计算 MIC 回填 → verifyEapolMic 必须通过；篡改必须失败。
+  // MIC 位于 Key Descriptor 偏移 78..93（规范布局），旧实现按 80..95 读写属错位。
   const kck = hexToBytes('5B9C1E2D3F405162738495A6B7C8D9E0');
   const mkBody = (): Uint8Array => {
     const body = new Uint8Array(121);
     for (let i = 0; i < body.length; i++) body[i] = (i * 7 + 3) & 0xff;
-    body.fill(0, 80, 96);
+    body.fill(0, EAPOL_MIC_OFFSET, EAPOL_MIC_OFFSET + 16);
     return body;
   };
+  it('MIC 偏移常量为规范值 78', () => {
+    expect(EAPOL_MIC_OFFSET).toBe(78);
+  });
   it('MIC 回填后校验通过，篡改帧体或 MIC 均拒绝', () => {
     const { createHmac: ch } = require('crypto') as typeof import('crypto');
     const body = mkBody();
     const mac = new Uint8Array(ch('md5', kck).update(body).digest().subarray(0, 16));
-    body.set(mac, 80);
+    body.set(mac, EAPOL_MIC_OFFSET);
     console.log('[crypto-regress] EAPOL MIC verify =', verifyEapolMic(kck, body));
     expect(verifyEapolMic(kck, body)).toBe(true);
     const tampered = new Uint8Array(body); tampered[10] ^= 0x01;
     expect(verifyEapolMic(kck, tampered)).toBe(false);
-    const micBad = new Uint8Array(body); micBad[80] ^= 0xff;
+    const micBad = new Uint8Array(body); micBad[EAPOL_MIC_OFFSET] ^= 0xff;
     expect(verifyEapolMic(kck, micBad)).toBe(false);
+  });
+  it('computeEapolMic 与 verifyEapolMic 同口径（MIC 区自清零）', () => {
+    const body = mkBody();
+    const mic = computeEapolMic(kck, body);
+    const filled = new Uint8Array(body);
+    filled.set(mic, EAPOL_MIC_OFFSET);
+    expect(verifyEapolMic(kck, filled)).toBe(true);
   });
 });
 

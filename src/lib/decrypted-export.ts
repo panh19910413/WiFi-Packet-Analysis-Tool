@@ -3,7 +3,7 @@
 // 无需携带密钥与空口头。仅处理 decrypted=true 且能重新解出明文的帧；流式会话按需读盘。
 import type { PcapFrame } from '@/types/pcap';
 import { getFrameBytes } from './pcap-parser';
-import { getCachedTk } from './ccmp-run';
+import { ccmpParamsOf, getCachedTk } from './ccmp-run';
 import { ccmpDecrypt, macToBytes } from './wpa-crypto';
 import type { AppState } from './analysis-store';
 
@@ -14,19 +14,14 @@ function plainOf(f: PcapFrame, bytes: Uint8Array | null): Uint8Array | null {
   if (!bytes || !f.staMac || !f.apMac) return null;
   const tk = getCachedTk(f.staMac, f.apMac);
   if (!tk) return null;
-  if (bytes.length < 32) return null;
-  const fc = bytes[0] | (bytes[1] << 8);
-  const ftype = (bytes[0] >> 2) & 3, fsub = bytes[1] & 0xf;
-  // CCMP header 偏移：四地址 30 > QoS(subtype≥8) 26 > 常规 24（与 ccmp-run/dissect 口径一致）
-  const hdr = (fc & 0x0100) && (fc & 0x0200) ? 30 : ftype === 2 && fsub >= 8 ? 26 : 24;
-  if (ftype !== 2 || bytes.length < hdr + 8 + 8) return null;
-  const pn = new Uint8Array([bytes[hdr], bytes[hdr + 1], bytes[hdr + 4], bytes[hdr + 5], bytes[hdr + 6], bytes[hdr + 7]]);
-  const prio = (bytes[hdr + 2] & 0x0f) >> 1;
-  const taMac = f.dir === 'ul' ? f.staMac : f.dir === 'dl' ? f.apMac : undefined;
-  if (!taMac) return null;
+  // 头解析统一走 ccmp-run.ccmpParamsOf：CCMP 的 AAD 需要 FC/A1/A2/SC/A4/TID 全套字段，
+  // 本文件不再自己算头长与 A2，避免「四地址 + QoS + HT Control」在导出侧与解密侧出现两套口径。
+  const params = ccmpParamsOf(bytes, f.linktype);
+  if (!params) return null;
   try {
-    return ccmpDecrypt(tk, prio, pn, macToBytes(taMac), bytes.subarray(hdr + 8));
-  } catch {
+    return ccmpDecrypt(tk, params.hdr, params.pn, bytes.subarray(params.ccmpOff + 8));
+  } catch (e) {
+    if (import.meta.env.DEV) console.warn('[decrypted-export] 帧解密抛错，跳过', f.index, e);
     return null;
   }
 }
@@ -90,6 +85,9 @@ export async function buildDecryptedPcap(state: AppState): Promise<DecryptedExpo
     dv.setUint32(q + 8, p.eth.length, true); dv.setUint32(q + 12, p.eth.length, true);
     out.set(p.eth, q + 16);
     q += 16 + p.eth.length;
+  }
+  if (import.meta.env.DEV) {
+    console.log(`[decrypted-export] 已解密帧 ${list.length}，可导出 ${parts.length} 帧（linktype=1）`);
   }
   return { blob: new Blob([out.slice().buffer as ArrayBuffer], { type: 'application/vnd.tcpdump.pcap' }), count: parts.length };
 }
