@@ -7,10 +7,12 @@ export interface VirtualListProps<T> {
   className?: string;          // 滚动容器样式
   overscan?: number;           // 视口外预渲染行数
   empty?: ReactNode;           // 空态内容（非虚拟，直接渲染）
+  /** 变化时把滚动位置重置到顶部（切换筛选范围/搜索词后不应停留在旧位置） */
+  resetKey?: string;
   renderItem: (item: T, index: number) => ReactNode;
 }
 
-export function VirtualList<T>({ items, itemHeight, className = '', overscan = 6, empty, renderItem }: VirtualListProps<T>) {
+export function VirtualList<T>({ items, itemHeight, className = '', overscan = 6, empty, resetKey = '', renderItem }: VirtualListProps<T>) {
   const ref = useRef<HTMLDivElement>(null);
   const [range, setRange] = useState({ top: 0, bottom: 40 });
 
@@ -40,8 +42,19 @@ export function VirtualList<T>({ items, itemHeight, className = '', overscan = 6
     return () => { el.removeEventListener('scroll', onScroll); ro.disconnect(); };
   }, [recompute]);
 
-  if (!items.length && empty) return <div className={className}>{empty}</div>;
+  // 切换筛选范围 / 搜索词后滚动位置必须归零：容器复用同一个 DOM 节点，
+  // 不重置会停在上一份列表的 scrollTop（甚至超出新列表总高度），用户看到的是空白。
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const prev = el.scrollTop;
+    if (prev <= 0) return;
+    el.scrollTop = 0;
+    console.log(`[VirtualList] resetKey 变化（${resetKey}）：滚动位置 ${prev}px → 0px`);
+    recompute();
+  }, [resetKey, recompute]);
 
+  if (!items.length && empty) return <div className={className}>{empty}</div>;
   const slice = items.slice(range.top, range.bottom);
   // 虚拟列表按绝对索引做 key：滚动时行内容复用、不重建 DOM，避免 React 报「缺少唯一 key」
   // 结构：滚动容器 → 撑高 spacer（撑出总滚动高度）→ 行层（translateY 定位到窗口起点）

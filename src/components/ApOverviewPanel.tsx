@@ -6,6 +6,7 @@ import { ChevronDown, ChevronRight, Network, RadioTower, TriangleAlert } from 'l
 import { useAnalysis } from '@/lib/analysis-store';
 import { buildApOverview, overviewTotals, type ApOverview } from '@/lib/ap-overview';
 import { CollapsibleSection } from './CollapsibleSection';
+import { onClickUnlessSelecting } from '@/lib/text-selection';
 
 const BAND_TONE: Record<string, string> = {
   '6G': 'text-violet-400 ring-violet-400/40 bg-violet-400/10',
@@ -36,7 +37,8 @@ function ApRow({ ap, active, onSelect }: { ap: ApOverview; active: boolean; onSe
         >
           {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
         </button>
-        <button onClick={onSelect} className="min-w-0 flex-1 text-left">
+        {/* MAC 允许拖选复制：拖选松手时浏览器仍会派发 click，需跳过该次点击 */}
+        <button onClick={onClickUnlessSelecting(onSelect)} className="min-w-0 flex-1 text-left">
           <div className="flex items-center gap-1.5">
             <RadioTower size={11} className={active ? 'shrink-0 text-primary' : 'shrink-0 text-muted-foreground'} />
             <span className="truncate text-[11.5px] font-semibold text-foreground">{ap.ssid || '未知 SSID'}</span>
