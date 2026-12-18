@@ -43,7 +43,7 @@ function StatChip({ Icon, label, value, tone }: { Icon: typeof Activity; label: 
     <div className="flex items-center gap-2 rounded border border-border/60 bg-card/60 px-3 py-1.5">
       <Icon size={14} className={tone ?? 'text-primary'} />
       <span className="text-[11px] text-muted-foreground">{label}</span>
-      <span className="font-hex max-w-[200px] truncate text-[12px] font-semibold text-foreground" title={value}>
+      <span className="font-hex max-w-[200px] truncate text-[12px] font-semibold text-foreground xl:max-w-[300px]" title={value}>
         {value}
       </span>
     </div>
