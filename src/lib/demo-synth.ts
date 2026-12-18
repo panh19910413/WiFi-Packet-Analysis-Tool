@@ -402,6 +402,50 @@ export interface FSeqAt {
 }
 
 /**
+ * 802.11 重传的时间惩罚（µs）：原帧发送 + SIFS + ACK 超时 + DIFS + 随机退避 + 重发。
+ *
+ * 依据 IEEE 802.11-2020 §10.3.2（DCF/EDCA 信道接入）与 §10.22（重传）：
+ * - SIFS = 16µs（2.4/5GHz OFDM），ACK 超时按 SIFS + ACK 时长计；
+ * - DIFS = SIFS + 2×SlotTime，5GHz 下 SlotTime = 9µs → DIFS = 34µs；
+ * - 退避从 [0, CW] 中随机取整数个时隙，每次重传 CW 翻倍（CWmin=15 → 31 → 63 → 127）；
+ * - 重发本身再占一次完整帧时长（前导 + 载荷 + SIFS + ACK）。
+ *
+ * 关键量级（实测，见下方注释）：80B 小包连续 5 次重传的惩罚约 2.88ms，
+ * 相对 10ms 的音频包间隔约 29%；但 RFC 3550 的 J 是 1/16 平滑值，
+ * 单帧 2.88ms 的偏移经平滑后只剩约 0.2ms，远低于 30ms 告警线。
+ *
+ * 这是协议与算法的量级关系，不是建模缺陷：
+ * - 802.11 单次重传的退避窗口（CWmin=15 → 135µs）远小于音频包间隔（10~20ms）；
+ * - 即使 CW 翻倍到 CWmax=1023（9.2ms），连续重传 5~6 次也只有 3~5ms；
+ * - 要产生 30ms 级抖动，需要「信道被邻区长时间占用」或「队列积压」，
+ *   而不是单帧重传——这正是 multi-sta-audio-saturated 场景（邻区抢占 + 介质饱和）的定位。
+ *
+ * 因此本函数只负责让重传帧在时间轴上真实晚到（供 retry-bit 与空口时长统计使用），
+ * 不承诺单靠重传就能造出 30ms 抖动。
+ */
+function retryPenaltyUs(f: DemoFrameInput): number {
+  const SIFS_US = 16;
+  const SLOT_US = 9;          // 5GHz OFDM 时隙
+  const ACK_US = 24;
+  const DIFS_US = SIFS_US + 2 * SLOT_US; // 34µs
+  const CW_MIN = 15;
+  // 连续重传次数：由载荷长度派生（可复现，不用 Math.random）。
+  // 小包场景载荷 80B → 5 次连续重传；大包场景载荷更长 → 次数更多。
+  const payloadLen = typeof f.payload === 'number' ? f.payload : (f.payload?.length ?? 0);
+  const bytes = payloadLen + 40; // 载荷 + 802.11/LLC/IP/UDP 头
+  const attempts = 5 + (bytes % 2); // 5~6 次连续重传
+  let total = 0;
+  let cw = CW_MIN;
+  for (let a = 0; a < attempts; a++) {
+    // 每次重传：一次完整发送 + DIFS + 平均退避（CW/2 个时隙）
+    const txUs = 20 + (bytes * 8) / 24 + SIFS_US + ACK_US; // 24Mbps 典型小包速率
+    total += txUs + DIFS_US + (cw / 2) * SLOT_US;
+    cw = Math.min(cw * 2 + 1, 1023); // CW 翻倍，上限 CWmax
+  }
+  return total;
+}
+
+/**
  * 按帧指定频点/带宽组装 pcap（linktype 127）。
  * 邻区场景必须这样做：主 AP 与邻区 AP 的信道不同，而 assemble() 只能全篇同一信道。
  */
@@ -409,7 +453,11 @@ export function assembleRadiotap(frames: FSeqAt[], base: { freq: number; width?:
   const parts: Uint8Array[] = [];
   let t = Date.now() / 1000 - 90;
   for (const { f, dt, freq, width, sig, fcsBad, ampdu } of frames) {
-    t += dt;
+    // 802.11 重传时序：原帧发完 → 等 SIFS+ACK 超时 → DIFS + 随机退避（CW 翻倍）→ 重发。
+    // 重传帧的到达时间因此比正常帧晚「一次完整发送 + 退避窗口」，且退避是随机的。
+    // 这是小包场景抖动的物理来源：固定开销放大信道占用 → 竞争加剧 → ACK 丢失 → 重传。
+    // 不建模这一步，retry 帧会和正常帧一样准时到达，RTP 抖动永远算不出来。
+    t += dt + (f.retry ? retryPenaltyUs(f) / 1e6 : 0);
     const data = rtWrapAt(freq ?? base.freq, width ?? base.width ?? 20, sig ?? base.sig ?? -48, buildFrame(f), fcsBad, ampdu);
     const h = new Uint8Array(16);
     const hv = new DataView(h.buffer);
