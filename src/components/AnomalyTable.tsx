@@ -4,6 +4,7 @@ import { Filter, ShieldAlert, ShieldCheck, X } from 'lucide-react';
 import { useAnalysis } from '@/lib/analysis-store';
 import type { AnomalyPoint } from '@/types/pcap';
 import { StatusBadge } from '@/components/StatusBadge';
+import { FilterCheatSheet } from '@/components/FilterCheatSheet';
 import { VirtualList } from '@/components/VirtualList';
 import { compileFilter } from '@/lib/anomaly-filter';
 import { onClickUnlessSelecting } from '@/lib/text-selection';
@@ -219,6 +220,10 @@ export function AnomalyTable() {
             className={`h-6 w-52 rounded border bg-card/70 px-2 font-hex text-[11px] text-foreground outline-none transition-colors placeholder:text-muted-foreground/60 focus:ring-1 ${
               filterSrc && !compiled.ok ? 'border-red-500/70 ring-red-500/40' : 'border-border/60 focus:border-primary/60 focus:ring-primary/40'
             }`}
+          />
+          {/* 字段速查：示例点击后按 and 追加，不覆盖已输入的条件 */}
+          <FilterCheatSheet
+            onPick={(expr) => setFilterSrc((v) => (v.trim() ? `${v.trim()} and ${expr}` : expr))}
           />
           {filterSrc && (
             <button onClick={() => setFilterSrc('')} aria-label="清除过滤" className="rounded p-0.5 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground">

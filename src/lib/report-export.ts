@@ -37,6 +37,30 @@ export function buildAnomalyCsv(summary: AnalysisSummary, anomalies: AnomalyPoin
       a.evidence,
     ].map(esc).join(',');
   });
-  const csv = [header.join(','), ...rows].join('\r\n') + '\r\n';
+  // 明细后追加按协议层汇总：拉完明细还得自己做透视表才能看层占比，这里先算好。
+  // 用空行隔开，Excel 打开时两块互不干扰；列数与明细表不同，但只用于阅读不用于机器解析。
+  const LAYERS = ['radio', 'mgmt', 'transport', 'app'] as const;
+  const summaryRows = LAYERS.map((g) => {
+    const items = anomalies.filter((a) => statusLayer(a.type) === g);
+    const c = { critical: 0, warning: 0, info: 0 };
+    for (const a of items) c[a.severity]++;
+    return [
+      `${STATUS_LAYER_META[g].glyph} ${STATUS_LAYER_META[g].label}`,
+      String(items.length),
+      String(c.critical),
+      String(c.warning),
+      String(c.info),
+    ].map(esc).join(',');
+  });
+  const layerSummary = [
+    '',
+    ['协议层汇总', '', '', '', ''].map(esc).join(','),
+    ['协议层', '异常点数', '严重', '警告', '提示'].map(esc).join(','),
+    ...summaryRows,
+    `合计,${anomalies.length},${['critical', 'warning', 'info']
+      .map((sv) => anomalies.filter((a) => a.severity === sv).length)
+      .join(',')}`,
+  ];
+  const csv = [header.join(','), ...rows, ...layerSummary].join('\r\n') + '\r\n';
   return new Blob([new Uint8Array([0xef, 0xbb, 0xbf]), csv], { type: 'text/csv;charset=utf-8' });
 }
