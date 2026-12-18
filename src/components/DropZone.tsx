@@ -4,6 +4,7 @@ import { AlertTriangle, BookOpenCheck, Download, FileSearch, FolderOpen, HardDri
 import { parseFile, loadDemo, downloadDemoPcap, loadDemoScenario, downloadDemoScenarioPcap, loadGiantVirtual, loadFolder, useAnalysis } from '@/lib/analysis-store';
 import { supportsStreaming, STREAM_THRESHOLD } from '@/lib/pcap-index';
 import { parseFileStreaming } from '@/lib/analysis-store';
+import { pickPcapFolder } from '@/lib/folder-picker';
 import { DemoLibraryPanel } from './DemoLibraryPanel';
 import { RemoteSourcePanel } from './RemoteSourcePanel';
 
@@ -31,17 +32,44 @@ export function DropZone() {
   const [scan, setScan] = useState<{ name: string; bytesRead: number; totalBytes: number; frames: number } | null>(null);
   // 文件夹拼接进度（已解析 done/total 个文件）
   const [folder, setFolder] = useState<{ done: number; total: number; name: string; frames: number } | null>(null);
+  // 系统目录选择框已弹出、等待用户决定
+  const [picking, setPicking] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
 
   /** 文件夹入口：把目录下所有 pcap 按时间线拼接成一个会话 */
-  const handleFolder = (files: FileList | null) => {
-    if (import.meta.env.DEV) console.log('[DropZone] handleFolder 收到文件数=', files?.length ?? 0, '首个=', files?.[0]?.name, 'webkitRelativePath=', (files?.[0] as File & { webkitRelativePath?: string })?.webkitRelativePath);
-    if (!files?.length) return;
+  const handleFolder = (files: FileList | File[] | null, folderName = '') => {
+    const list = files ? Array.from(files) : [];
+    if (import.meta.env.DEV) console.log('[DropZone] handleFolder 收到文件数=', list.length, '目录=', folderName, '首个=', list[0]?.name);
+    if (!list.length) return;
     const ac = new AbortController();
     abortRef.current = ac;
-    setFolder({ done: 0, total: files.length, name: '', frames: 0 });
-    void loadFolder(Array.from(files), dispatch, (p) => setFolder(p), ac.signal)
+    setFolder({ done: 0, total: list.length, name: folderName, frames: 0 });
+    void loadFolder(list, dispatch, (p) => setFolder({ ...p, name: folderName || p.name }), ac.signal)
       .finally(() => { abortRef.current = null; setFolder(null); });
+  };
+
+  /**
+   * 「选择文件夹」按钮：优先弹系统级目录选择框——选中目录即完成，不必进目录里逐个挑文件。
+   * 仅当浏览器不支持 showDirectoryPicker 时才回退到 webkitdirectory input。
+   */
+  const handlePickFolder = async () => {
+    setPicking(true);
+    try {
+      const r = await pickPcapFolder();
+      if (import.meta.env.DEV) console.log('[DropZone] 目录选择结果=', r.status, r.status === 'picked' ? `${r.name} / ${r.files.length} 个抓包` : '');
+      if (r.status === 'unsupported') {
+        dirRef.current?.click();
+        return;
+      }
+      if (r.status === 'cancelled') return;
+      if (!r.files.length) {
+        dispatch({ type: 'PARSE_ERROR', message: `文件夹「${r.name}」内没有 .pcap / .pcapng 抓包文件` });
+        return;
+      }
+      handleFolder(r.files, r.name);
+    } finally {
+      setPicking(false);
+    }
   };
 
   const handleFiles = (files: FileList | null) => {
@@ -94,7 +122,7 @@ export function DropZone() {
   const scanning = !!scan;
   const pct = scan && scan.totalBytes ? Math.min(100, Math.round((scan.bytesRead / scan.totalBytes) * 100)) : 0;
   const folderPct = folder && folder.total ? Math.round((folder.done / folder.total) * 100) : 0;
-  const busy = state.parsing || scanning || !!folder;
+  const busy = state.parsing || scanning || !!folder || picking;
 
   return (
     <div className="flex h-full min-h-0 flex-col items-center justify-center gap-6 bg-background px-6 py-10">
@@ -133,9 +161,9 @@ export function DropZone() {
             className="hidden"
             onChange={(e) => handleFiles(e.target.files)}
           />
-          {/* 文件夹入口：webkitdirectory 让用户直接选目录，目录下所有 pcap 按时间线拼接。
-              必须用 ref 在挂载后设置 DOM 属性——React 对 webkitdirectory 空字符串展开不可靠，
-              会导致 input 退化成普通多选文件框（用户选不中文件夹）。 */}
+          {/* 文件夹入口的降级通道：仅在浏览器没有 showDirectoryPicker 时启用。
+              webkitdirectory 属性必须挂载后手动设置，React 对空字符串属性展开不可靠，
+              未生效时 input 会退化成普通多选文件框（用户只能在文件夹里挑文件）。 */}
           <input
             ref={(el) => {
               dirRef.current = el;
@@ -228,11 +256,12 @@ export function DropZone() {
           <button
             type="button"
             disabled={busy}
-            onClick={() => dirRef.current?.click()}
+            onClick={() => void handlePickFolder()}
+            title="弹出系统目录选择框，选中目录后自动拼接其中全部抓包（支持子目录）"
             className="inline-flex items-center gap-2 rounded border border-sky-500/50 bg-sky-500/10 px-4 py-2 text-[12.5px] font-medium text-sky-300 transition-colors duration-200 hover:bg-sky-500/20 disabled:opacity-50"
           >
             <FolderOpen size={14} />
-            选择文件夹（多 pcap 按时间线拼接）
+            {picking ? '等待选择目录…' : '选择文件夹（多 pcap 按时间线拼接）'}
           </button>
           <button
             type="button"
