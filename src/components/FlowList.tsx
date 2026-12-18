@@ -53,7 +53,7 @@ function FlowCard({ flow, active, onClick }: { flow: StaApFlow; active: boolean;
     <button
       onClick={onClick}
       className={[
-        'group w-full rounded border px-3 py-2.5 text-left transition-all duration-200',
+        'group w-full rounded border px-3 py-2.5 text-left transition-all duration-200 select-text',
         active
           ? 'border-primary/60 bg-primary/10 shadow-[0_0_0_1px_rgba(56,189,248,.25),0_4px_16px_-6px_rgba(56,189,248,.35)]'
           : 'border-border/60 bg-card/50 hover:border-primary/35 hover:bg-card',
@@ -75,7 +75,8 @@ function FlowCard({ flow, active, onClick }: { flow: StaApFlow; active: boolean;
               <CheckCircle2 size={13} className="ml-auto shrink-0 text-emerald-400/80" />
             )}
           </div>
-          <p className="font-hex mt-0.5 truncate text-[10px] text-muted-foreground">
+          {/* MAC 支持鼠标拖选复制：select-text 覆盖按钮默认的 user-select:none */}
+          <p className="font-hex mt-0.5 truncate text-[10px] text-muted-foreground select-text">
             STA {flow.staMac} → AP {flow.apMac}
           </p>
           {/* 上下行速率条 */}

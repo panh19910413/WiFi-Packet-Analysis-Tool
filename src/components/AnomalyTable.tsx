@@ -164,7 +164,7 @@ export function AnomalyTable() {
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border/60 px-3 py-2">
         <ShieldAlert size={14} className="text-primary" />
         <h2 className="text-[12px] font-bold tracking-wide">异常点定位</h2>
-        <span className="truncate font-hex text-[11px] text-muted-foreground" title={flowLabel}>
+        <span className="truncate font-hex text-[11px] text-muted-foreground select-text" title={flowLabel}>
           · {flowLabel}
         </span>
         <div className="relative ml-auto flex items-center gap-1">

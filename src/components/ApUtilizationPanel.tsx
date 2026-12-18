@@ -104,7 +104,7 @@ function FairnessBasis({ u }: { u: ApUtilization }) {
           </div>
           {basis.map((b) => (
             <div key={b.staMac} className="flex items-center gap-2">
-              <span className="w-[92px] shrink-0 font-hex text-[10px] text-foreground/80">{b.staMac}</span>
+              <span className="w-[92px] shrink-0 font-hex text-[10px] text-foreground/80 select-text">{b.staMac}</span>
               <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-background/70">
                 <div className="h-full rounded-full bg-primary/70" style={{ width: `${(b.frames / maxFrames) * 100}%` }} />
               </div>
@@ -139,7 +139,7 @@ function UtilCard({ u, active, onClick }: { u: ApUtilization; active: boolean; o
       <div className="flex items-center gap-2">
         <RadioTower size={13} className="shrink-0 text-muted-foreground" />
         <span className="truncate text-[12.5px] font-semibold">{u.ssid || <span className="italic text-muted-foreground">隐藏 SSID</span>}</span>
-        <span className="font-hex text-[10.5px] text-muted-foreground">{u.apMac}</span>
+        <span className="font-hex text-[10.5px] text-muted-foreground select-text">{u.apMac}</span>
         <span
           className="ml-auto shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold ring-1"
           style={{ color: meta.color, borderColor: meta.color, background: `${meta.color}1a`, boxShadow: `inset 0 0 0 1px ${meta.color}40` }}
