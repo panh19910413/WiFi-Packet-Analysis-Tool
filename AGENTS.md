@@ -32,3 +32,4 @@
 - Radiotap present flags 按 IEEE 802.11 位序逐 bit 解析，字段需按各自 align 对齐跳字节；channel 字段在 modern 抓包里常直接是频点（≥5000 视为 MHz 需换算信道）。
 - 浏览器端 Blob 读取用 `arrayBuffer()` 而非 `array()`；构造 BlobPart 时 `Uint8Array<ArrayBufferLike>` 不能直接赋值，需先拷贝为 ArrayBufferView。
 - CCMP 解密校验链路：MIC 通过后才 cacheTemporalKey，帧内容变化（重新解密/换密钥）时必须清旧 decrypted 标记再重跑，否则 UI 出现陈旧明文。
+- GitHub 推送（scripts/push-to-github.sh）：凭据持久化在 `/home/user-files/.github/pat`（跨沙箱重建保留，chmod 600，绝不进 git/源码）；脚本按 GITHUB_TOKEN 环境变量→该文件→SSH 顺序探测，经 credential.helper 注入（远端 URL 与日志均不含 token），并强制 `http.version=HTTP/1.1`（沙箱默认 HTTP/2 会让 git push/ls-remote 挂起超时，EXIT=124）。无凭据时 GIT_TERMINAL_PROMPT=0 直接报错而非挂起。重建后重跑脚本即可免重输 token；全局 credential.helper 与 http.version 存于 /root/.gitconfig，重建会重置，脚本自带兜底不依赖它。
