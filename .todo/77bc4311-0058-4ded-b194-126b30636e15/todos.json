@@ -1,26 +1,26 @@
 [
   {
-    "id": "1",
-    "status": "in_progress",
     "content": "新建协议依据契约模块 src/lib/protocol-basis.ts，为 37 类异常逐条给出协议条款出处",
-    "skills": []
+    "id": "1",
+    "skills": [],
+    "status": "completed"
   },
   {
-    "id": "2",
-    "status": "pending",
     "content": "ContextInspector 结论卡展示协议依据（条款 + 判定口径）",
-    "skills": []
+    "id": "2",
+    "skills": [],
+    "status": "completed"
   },
   {
-    "id": "3",
-    "status": "pending",
     "content": "新增 docs/protocol-basis.md 全量论证文档，覆盖空口/管理/传输/应用四层与 RTP/邻区",
-    "skills": []
+    "id": "3",
+    "skills": [],
+    "status": "completed"
   },
   {
-    "id": "4",
-    "status": "pending",
     "content": "补单测校验协议依据表覆盖全部 FrameStatus，跑 build 验证",
-    "skills": []
+    "id": "4",
+    "skills": [],
+    "status": "completed"
   }
 ]
