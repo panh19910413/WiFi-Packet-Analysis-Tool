@@ -55,6 +55,10 @@ function decryptOneFrame(f: PcapFrame, bytes: Uint8Array, pairs: InstalledPair[]
 
 /** 是否为可尝试解密的候选帧（EAPOL 握手帧虽置 Protected 位但载荷是明文 SNAP，不参与数据解密） */
 function isCandidate(f: PcapFrame, pairs: InstalledPair[]): boolean {
+  // 已解密的帧不再尝试：否则每轮都会把同一批帧重新「解出」并计入 added，
+  // 分片泵（added > 0 就继续）在存在解不开的帧时永不收敛。换密钥时
+  // analysis-store 会统一把 decrypted 清回 false，重解链路不受影响。
+  if (f.decrypted) return false;
   if (!f.encrypted || f.eapol || f.fcType !== 2 || !f.staMac || !f.apMac) return false;
   return pairs.some((p) => p.staMac === f.staMac && p.apMac === f.apMac);
 }

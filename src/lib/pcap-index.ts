@@ -125,11 +125,23 @@ export async function scanPcapIndex(
   let le = true;
   let linktype = 1;
   let pos: number;
+  /** 经典 pcap 时间戳最小单位：微秒(1e6) 或纳秒(1e9)，由魔数决定 */
+  let tsUnit = 1e6;
 
-  if (magic === 0xa1b2c3d4 || magic === 0xd4c3b2a1) {
+  // 经典 pcap 有微秒/纳秒两种精度，魔数不同且各自有大端变体：
+  // 0xa1b2c3d4(us LE) / 0xd4c3b2a1(us BE) / 0xa1b23c4d(ns LE) / 0x4d3cb2a1(ns BE)
+  if (magic === 0xa1b2c3d4 || magic === 0xd4c3b2a1 || magic === 0xa1b23c4d || magic === 0x4d3cb2a1) {
     mode = 'pcap';
-    le = magic === 0xa1b2c3d4;
-    linktype = headDv.getUint16(20, le);
+    le = magic === 0xa1b2c3d4 || magic === 0xa1b23c4d;
+    if (magic === 0xa1b23c4d || magic === 0x4d3cb2a1) {
+      tsUnit = 1e9;
+      warnings.push('pcap 采用纳秒时间戳精度，已按 ns 换算');
+    }
+    if (import.meta.env.DEV) console.log('[pcap-index] pcap 魔数=0x' + magic.toString(16), '字节序=' + (le ? 'LE' : 'BE'), '时间戳=' + (tsUnit === 1e9 ? 'ns' : 'us'));
+    // 同 pcap-parser：network 是 32 位字段，只取低 16 位做 LINKTYPE；
+    // 按 16 位读大端文件会得到 0（大端 u32(1) 的字节为 00 00 00 01）。
+    linktype = headDv.getUint32(20, le) & 0xffff;
+    if (import.meta.env.DEV) console.log('[pcap-index] pcap linktype=' + linktype + '（network 字段取低 16 位）');
     pos = 24;
   } else if (magic === NG_SHB) {
     mode = 'pcapng';
@@ -178,7 +190,7 @@ export async function scanPcapIndex(
         const tsSec = dv.getUint32(p, le);
         const tsUsec = dv.getUint32(p + 4, le);
         const data = buf.subarray(p + 16, p + 16 + capLen);
-        const f = decodeFrame(data, origLen, idx, tsSec + tsUsec / 1e6, linktype, capLen < origLen);
+        const f = decodeFrame(data, origLen, idx, tsSec + tsUsec / tsUnit, linktype, capLen < origLen);
         f.offset = bufStart + p; // 绝对文件偏移（record header 起点）
         frames.push(f);
         idx++;

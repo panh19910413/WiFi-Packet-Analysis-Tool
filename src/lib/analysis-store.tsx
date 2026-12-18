@@ -660,10 +660,13 @@ function buildMultiContextPcap(files: SourceFile[], linktype: number, list: Pcap
     byFile.get(id)!.push(f);
   }
   const blobs: Blob[] = [];
+  let headerDone = false;
   for (const [id, frames] of byFile) {
     const src = files.find((x) => x.id === id);
     if (!src) continue;
-    blobs.push(buildSubPcapFromSegments(src.bytes, linktype, frames));
+    // 只让第一个分片写全局头：多次拼全局头会得到结构非法的 pcap
+    blobs.push(buildSubPcapFromSegments(src.bytes, linktype, frames, 0, !headerDone));
+    headerDone = true;
   }
   if (!blobs.length) return null;
   return new Blob(blobs, { type: 'application/vnd.tcpdump.pcap' });

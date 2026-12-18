@@ -61,12 +61,21 @@ export function parsePcap(buf: ArrayBuffer): { frames: PcapFrame[]; linktype: nu
   const warnings: string[] = [];
   const magic = readU32(dv, 0, true);
   let le: boolean;
+  // 时间戳最小单位：经典 pcap 有微秒与纳秒两种精度，魔数不同（a1b2c3d4 / a1b23c4d），
+  // 纳秒文件若仍按 1e-6 换算，整条时间线会放大 1000 倍，抖动/停顿结论全错。
+  let tsUnit = 1e6;
   if (magic === 0xa1b2c3d4) le = true;
   else if (magic === 0xd4c3b2a1) le = false;
+  else if (magic === 0xa1b23c4d) { le = true; tsUnit = 1e9; warnings.push('pcap 采用纳秒时间戳精度，已按 ns 换算'); }
+  else if (magic === 0x4d3cb2a1) { le = false; tsUnit = 1e9; warnings.push('pcap 采用纳秒时间戳精度（大端），已按 ns 换算'); }
   else if (magic === 0x0a0d0d0a) return parsePcapNg(buf, warnings);
   else throw new Error('不是有效的 pcap/pcapng 文件（魔数不匹配）');
 
-  let linktype = readU16(dv, 20, le);
+  // network 字段是 32 位（低 16 位为 LINKTYPE，高位在部分实现里放 FCS 等元信息）。
+  // 大端文件里 u32(1) 的字节是 00 00 00 01，按 16 位大端读 offset 20 会得到 0，
+  // 整份抓包被判成未知链路层、全部帧走不了 Ethernet/802.11 解析。
+  let linktype = readU32(dv, 20, le) & 0xffff;
+  if (import.meta.env.DEV) console.log('[pcap-parser] pcap 魔数=0x' + magic.toString(16), '字节序=' + (le ? 'LE' : 'BE'), '时间戳=' + (tsUnit === 1e9 ? 'ns' : 'us'), 'linktype=' + linktype);
   const frames: PcapFrame[] = [];
   let off = 24;
   let idx = 1;
@@ -79,7 +88,7 @@ export function parsePcap(buf: ArrayBuffer): { frames: PcapFrame[]; linktype: nu
     if (off + capLen > buf.byteLength) { warnings.push('文件尾部存在不完整帧，已忽略'); break; }
     const data = u8.subarray(off, off + capLen);
     const truncated = capLen < origLen;
-    const f = decodeFrame(data, origLen, idx, tsSec + tsUsec / 1e6, linktype, truncated);
+    const f = decodeFrame(data, origLen, idx, tsSec + tsUsec / tsUnit, linktype, truncated);
     f.offset = off - 16;
     frames.push(f);
     off += capLen;
@@ -146,6 +155,29 @@ function parsePcapNg(buf: ArrayBuffer, warnings: string[]): { frames: PcapFrame[
   }
   warnings.push('pcapng 按块解析，统计信息以可解析帧为准');
   return { frames, linktype, warnings };
+}
+
+/** 解析 802.11 管理帧 IE 链（Beacon / Probe Response 共用）：SSID、DS 信道、RSN 的 PMF 能力 */
+function parseMgmtIes(f: FrameExt, elems: Uint8Array): void {
+  let p = 0;
+  while (p + 2 <= elems.length) {
+    const id = elems[p], len = elems[p + 1];
+    if (p + 2 + len > elems.length) break; // 截断的 IE：不越界读
+    if (id === 0) {
+      // SSID IE：长度 0 表示隐藏网络（Beacon/Probe Response 只广播长度不广播名字）
+      if (len > 0) f.ssid = new TextDecoder().decode(elems.subarray(p + 2, p + 2 + len));
+      else f.hiddenSsid = true;
+    } else if (id === 3 && len >= 1) {
+      f.channel = elems[p + 2]; // DS Parameter Set
+    } else if (id === 48 && len >= 4) {
+      // RSN IE：capability 位于固定套件布局末尾 2 字节（MFPC bit7 / MFPR bit8）
+      const cap = elems[p + 2 + len - 2] | (elems[p + 3 + len - 2] << 8);
+      f.pmfCapable = !!(cap & 0x0080);
+      f.pmfRequired = !!(cap & 0x0100);
+    }
+    p += 2 + len;
+  }
+  if (import.meta.env.DEV) console.log('[pcap-parser] mgmt IE ssid=' + (f.ssid ?? (f.hiddenSsid ? '<隐藏>' : '-')) + ' ch=' + (f.channel ?? '-') + ' pmf=' + (f.pmfCapable ?? false));
 }
 
 interface FrameExt extends PcapFrame {
@@ -399,19 +431,9 @@ function parse80211(f: FrameExt, d: Uint8Array) {
   }
   if (type === 0 && subtype === 5) {
     f.serviceHint = '802.11 Probe Response';
-    if (d.length > hdr + 12) {
-      const elems = d.subarray(hdr + 12);
-      let q = 0;
-      while (q + 2 <= elems.length) {
-        const id = elems[q], len = elems[q + 1];
-        if (id === 48 && len >= 4 && q + 2 + len <= elems.length) {
-          const cap = elems[q + 2 + len - 2] | (elems[q + 3 + len - 2] << 8);
-          f.pmfCapable = !!(cap & 0x0080);
-          f.pmfRequired = !!(cap & 0x0100);
-        }
-        q += 2 + len;
-      }
-    }
+    // Probe Response 与 Beacon 的 IE 布局完全一致（SSID/DS/RSN）。此前只解 RSN，
+    // 只在探测响应里出现的 BSS 在流列表里恒显示「ssid 缺失」。
+    if (d.length > hdr + 12) parseMgmtIes(f, d.subarray(hdr + 12));
   }
   if (type === 0 && subtype === 13) { f.serviceHint = '802.11 Action'; }
   if (type === 0 && subtype === 6) { f.serviceHint = '802.11 PS-Poll'; } // A1=AP A2=STA，dir unknown 分支已按此映射 sta/ap
@@ -427,26 +449,9 @@ function parse80211(f: FrameExt, d: Uint8Array) {
   if (type === 0 && subtype === 14) { f.actionCategory = d[hdr]; f.serviceHint = `802.11 Action · cat ${d[hdr]}`; }
   if (type === 0 && ![0, 1, 2, 3, 4, 5, 8, 11, 12, 13, 14].includes(subtype)) f.status.push('unknown-mgmt');
   if (type === 0 && subtype === 8) {
-    // Beacon：提取 SSID + DS Parameter Set(channel)
-    if (d.length > hdr + 12) {
-      const elems = d.subarray(hdr + 12);
-      let p = 0;
-      while (p + 2 <= elems.length) {
-        const id = elems[p], len = elems[p + 1];
-        if (id === 0 && len > 0 && p + 2 + len <= elems.length) {
-          f.ssid = new TextDecoder().decode(elems.subarray(p + 2, p + 2 + len));
-        }
-        if (id === 3 && len >= 1) f.channel = elems[p + 2]; // DS set
-        if (id === 48 && len >= 4 && p + 2 + len <= elems.length) {
-          // RSN IE：ver(2)+groupCipher(4)+pairwiseCount(2)... 简化取 cap 位于固定套件布局末尾
-          const cap = elems[p + 2 + len - 2] | (elems[p + 3 + len - 2] << 8);
-          f.pmfCapable = !!(cap & 0x0080);
-          f.pmfRequired = !!(cap & 0x0100); // MFPC + MFPR ⇒ PMF 强制（WPA3 要求）
-        }
-        if (id === 0 && len > 0) break;
-        p += 2 + len;
-      }
-    }
+    // Beacon：提取 SSID + DS Parameter Set(channel)，与 Probe Response 共用一套 IE 解析。
+    // 旧实现在拿到非空 SSID 后直接 break，导致 SSID 之后的 DS 信道与 RSN 永远读不到。
+    if (d.length > hdr + 12) parseMgmtIes(f, d.subarray(hdr + 12));
     f.serviceHint = '802.11 Beacon';
   }
   if (type === 2) {
