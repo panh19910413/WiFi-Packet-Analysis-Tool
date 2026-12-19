@@ -14,12 +14,14 @@ function plainOf(f: PcapFrame, bytes: Uint8Array | null): Uint8Array | null {
   if (!bytes || !f.staMac || !f.apMac) return null;
   const tk = getCachedTk(f.staMac, f.apMac);
   if (!tk) return null;
-  // 头解析统一走 ccmp-run.ccmpParamsOf：CCMP 的 AAD 需要 FC/A1/A2/SC/A4/TID 全套字段，
-  // 本文件不再自己算头长与 A2，避免「四地址 + QoS + HT Control」在导出侧与解密侧出现两套口径。
-  const params = ccmpParamsOf(bytes, f.linktype);
+  // 头解析统一走 ccmp-run.ccmpParamsOf：CCMP 的 AAD 需要 FC/A1/A2/A3/SC/A4/TID 全套字段，
+  // 本文件不再自己算头长与 A2，避免「四地址 + QoS + HT Control + 帧尾 FCS」在导出侧与解密侧出现两套口径。
+  const params = ccmpParamsOf(bytes, f.linktype, f.flags ?? 0);
   if (!params) return null;
+  // KeyID≠0 是 GTK 加密帧，成对 TK 解不开
+  if (params.keyId !== 0) return null;
   try {
-    return ccmpDecrypt(tk, params.hdr, params.pn, bytes.subarray(params.ccmpOff + 8));
+    return ccmpDecrypt(tk, params.hdr, params.pn, params.body);
   } catch (e) {
     if (import.meta.env.DEV) console.warn('[decrypted-export] 帧解密抛错，跳过', f.index, e);
     return null;

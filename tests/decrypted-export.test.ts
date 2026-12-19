@@ -28,12 +28,12 @@ async function buildSession() {
     if (!f) continue;
     const bytes = reader(f);
     if (!bytes) continue;
-    // EAPOL body：SNAP 起点 off=hdr+8，body 从 off+4 起、长度以 bodyLength 为准（与 eapolBodyOf 一致）
+    // EAPOL 帧：SNAP 起点 off=hdr+8，帧从 off 起（含 4B EAPOL 头），长度以 bodyLength 为准（与 eapolFrameOf 一致）
     const snapOff = findSnap(bytes, f.linktype);
     if (snapOff < 0) continue;
     const eapolLen = (bytes[snapOff + 2] << 8) | bytes[snapOff + 3];
-    const body = bytes.subarray(snapOff + 4, Math.min(bytes.length, snapOff + 4 + (eapolLen > 0 ? eapolLen : 124)));
-    if (!verifyEapolMic(ptk.subarray(0, 16), body)) continue;
+    const eapolFrame = bytes.subarray(snapOff, Math.min(bytes.length, snapOff + 4 + (eapolLen > 0 ? eapolLen : 124)));
+    if (!verifyEapolMic(ptk.subarray(0, 16), eapolFrame)) continue;
     cacheTemporalKey(hs.staMac, hs.apMac, pmk, hs);
     installed.push({ staMac: hs.staMac, apMac: hs.apMac, via: 'passphrase', micOk: true });
   }

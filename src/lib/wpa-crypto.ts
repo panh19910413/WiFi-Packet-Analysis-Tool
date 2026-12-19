@@ -4,7 +4,7 @@
 //
 // 规范依据：
 // - PRF-X：IEEE 802.11-2016 12.7.1.2，HMAC-SHA1(K, A || 0x00 || B || i)，i 为单字节从 0 递增
-// - EAPOL-Key 描述符：IEEE 802.1X-2010 / WPA2 RSN key descriptor（MIC 在描述符偏移 78..93）
+// - EAPOL-Key 描述符：IEEE 802.1X-2010 / WPA2 RSN key descriptor（描述符内 MIC@77..92，覆盖整个 EAPOL 帧）
 // - CCMP：IEEE 802.11-2016 12.5.3 + RFC 3610（nonce = Priority|A2|PN，AAD = FC|A1|A2|SC[|A4]）
 
 // ---------------- SHA1 ----------------
@@ -115,27 +115,49 @@ export function derivePtk(pmk: Uint8Array, apMac: Uint8Array, staMac: Uint8Array
 }
 
 /**
- * EAPOL-Key 描述符内 MIC 的固定偏移。WPA2 RSN Key Descriptor（descVer=2）布局：
- *   type@0 ver@1 info@2 keyLen@4 replay@6 nonce@14 iv@46 rsc@62 keyId@70 **MIC@78** kedLen@94 data@96
- * 原实现按 80..95 读写，覆盖了 keyId 尾部 + MIC 前 14 字节，真实抓包永远校验不过。
+ * RSN Key Descriptor 布局（相对描述符起点）。**描述符没有独立的版本字节**——Key Descriptor Version
+ * 只是 Key Information 的低 3 位，所以字段从 keyInfo@1 起紧密排布：
+ *   type@0 keyInfo@1-2 keyLen@3-4 replay@5-12 nonce@13-44 iv@45-60
+ *   rsc@61-68 keyId@69-76 **MIC@77-92** kedLen@93-94 data@95
+ * 旧实现按「type@0 ver@1 info@2」的假布局编排，nonce/MIC/kedLen/data 全部 +1 偏移，
+ * 真实抓包读出的 nonce 与 MIC 都是错位字节（内置合成场景因共用同一张错表而自洽通过）。
  */
-export const EAPOL_MIC_OFFSET = 78;
+export const EAPOL_HEADER_LEN = 4;
+export const EAPOL_MIC_OFFSET = 77;
 export const EAPOL_MIC_LEN = 16;
 
-/** EAPOL-Key MIC 校验（HMAC-MD5 截取 16B）；frameBody 为「描述符起点」起的切片 */
-export function verifyEapolMic(kck: Uint8Array, frameBody: Uint8Array): boolean {
-  if (frameBody.length < EAPOL_MIC_OFFSET + EAPOL_MIC_LEN) return false;
-  const mic = frameBody.slice(EAPOL_MIC_OFFSET, EAPOL_MIC_OFFSET + EAPOL_MIC_LEN);
-  const computed = computeEapolMic(kck, frameBody);
-  return eqBytes(computed, mic);
+/** Key Descriptor Version（Key Information 低 3 位）：1=TKIP(HMAC-MD5) 2=CCMP(HMAC-SHA1) 3=AES-CMAC */
+export function eapolKeyVersion(eapolFrame: Uint8Array): number {
+  if (eapolFrame.length < EAPOL_HEADER_LEN + 3) return -1;
+  const hi = eapolFrame[EAPOL_HEADER_LEN + 1], lo = eapolFrame[EAPOL_HEADER_LEN + 2];
+  // 实测真实帧 Key Information = 0x010a / 0x13ca / 0x030a，低 3 位均为 2（CCMP）
+  return ((hi << 8) | lo) & 0x0007;
 }
 
-/** 计算 EAPOL-Key 应携带的 Key MIC（与 verifyEapolMic 严格同口径：MIC 区置零后 HMAC-MD5(KCK) 截前 16B） */
-export function computeEapolMic(kck: Uint8Array, bodyWithZeroMic: Uint8Array): Uint8Array {
-  const zeroed = new Uint8Array(bodyWithZeroMic.length);
-  zeroed.set(bodyWithZeroMic);
-  zeroed.fill(0, EAPOL_MIC_OFFSET, EAPOL_MIC_OFFSET + EAPOL_MIC_LEN);
-  return md5Trunc16(kck, zeroed);
+/**
+ * EAPOL-Key MIC 校验。eapolFrame 必须是「EAPOL 头起」的完整帧（含 4B 头 + Key Descriptor）。
+ * MIC 覆盖整个 EAPOL 帧，只拿描述符切片去算与帧内 MIC 永远对不上（wpa-Induction.pcap msg2 实测）。
+ * 摘要算法按 Key Descriptor Version 分派：v2（WPA2-CCMP，真实抓包绝大多数）= HMAC-SHA1-128；
+ * v1（WPA-TKIP）= HMAC-MD5-128；v3（802.11w AES-CMAC）暂不支持。
+ * 旧实现固定 HMAC-MD5，只对 TKIP 成立，所有 CCMP 抓包都会「握手能提出来、MIC 恒不过」。
+ */
+export function verifyEapolMic(kck: Uint8Array, eapolFrame: Uint8Array): boolean {
+  const computed = computeEapolMic(kck, eapolFrame);
+  if (!computed) return false;
+  const micAt = EAPOL_HEADER_LEN + EAPOL_MIC_OFFSET;
+  return eqBytes(computed, eapolFrame.slice(micAt, micAt + EAPOL_MIC_LEN));
+}
+
+/** 计算 EAPOL-Key 应携带的 Key MIC（MIC 区置零后按版本选摘要，取前 16B）；版本不支持返回 null */
+export function computeEapolMic(kck: Uint8Array, eapolFrame: Uint8Array): Uint8Array | null {
+  if (eapolFrame.length < EAPOL_HEADER_LEN + EAPOL_MIC_OFFSET + EAPOL_MIC_LEN) return null;
+  const ver = eapolKeyVersion(eapolFrame);
+  if (ver !== 1 && ver !== 2) return null;
+  const zeroed = new Uint8Array(eapolFrame.length);
+  zeroed.set(eapolFrame);
+  const micAt = EAPOL_HEADER_LEN + EAPOL_MIC_OFFSET;
+  zeroed.fill(0, micAt, micAt + EAPOL_MIC_LEN);
+  return ver === 2 ? hmacSha1(kck, zeroed).slice(0, 16) : md5Trunc16(kck, zeroed);
 }
 
 /** PMKID = first16(HMAC_SHA1(PMK, "PMK Name"||AA||SPA)) */
@@ -270,6 +292,8 @@ export interface CcmpHeader {
   a1: Uint8Array;
   /** 6B addr2（= TA） */
   a2: Uint8Array;
+  /** 6B addr3 —— AAD 必须包含它，漏掉会让 CBC-MAC 输入整体错位，真实抓包全部认证失败 */
+  a3: Uint8Array;
   /** 2B Sequence Control */
   sc: Uint8Array;
   /** 6B addr4；四地址帧才有 */
@@ -278,7 +302,11 @@ export interface CcmpHeader {
   tid: number;
 }
 
-/** CCMP nonce（13B）= Priority(1) || A2(6) || PN(6) */
+/**
+ * CCMP nonce（13B）= Priority(1) || A2(6) || PN(6)
+ * PN 在 nonce 里是 PN5..PN0（高位在前），调用方传入的 pn 必须已按此顺序排好；
+ * CCMP 头里的存储顺序是 PN0 在前，两者相反 —— 直接照抄会让真实设备抓包全部解不开。
+ */
 function ccmpNonce(hdr: CcmpHeader, pn: Uint8Array): Uint8Array {
   const n = new Uint8Array(13);
   n[0] = hdr.tid & 0x0f;
@@ -287,17 +315,25 @@ function ccmpNonce(hdr: CcmpHeader, pn: Uint8Array): Uint8Array {
   return n;
 }
 
-/** CCMP AAD = FC(Protected 清零) || A1 || A2 || SC(序列号清零) [|| A4] */
+/**
+ * CCMP AAD = FC || A1 || A2 || A3 || SC(序号+分片清零) [|| A4]
+ * - A3 必须参与（非四地址帧 22B，四地址帧 28B）；漏掉 A3 会让 AAD 少 6 字节、CBC-MAC 整体错位。
+ * - SC 位于 AAD 末尾，四地址帧里 A3 在前、SC 在后，不要把两者顺序写反。
+ * - FC 只清 Retry(bit11) / PwrMgmt(bit12) / MoreData(bit13)，Protected(bit14) 保留；
+ *   实测真实抓包用 0xC7 掩码能通过 ICV，清掉 Protected 位则全部失败。
+ */
 function ccmpAad(hdr: CcmpHeader): Uint8Array {
-  const len = hdr.a4 ? 30 : 22;
+  const len = hdr.a4 ? 28 : 22;
   const aad = new Uint8Array(len);
   aad[0] = hdr.fc[0];
-  aad[1] = hdr.fc[1] & ~0x40; // 清 Protected(bit14)
+  aad[1] = hdr.fc[1] & 0xc7;
   aad.set(hdr.a1.subarray(0, 6), 2);
   aad.set(hdr.a2.subarray(0, 6), 8);
-  aad[14] = hdr.sc[0] & 0x0f; // 保留 Fragment Number，Sequence Number 置 0
-  aad[15] = 0;
-  if (hdr.a4) aad.set(hdr.a4.subarray(0, 6), 16);
+  aad.set(hdr.a3.subarray(0, 6), 14);
+  // SC：Sequence Number 与 Fragment Number 一并置 0
+  aad[len - 2] = 0;
+  aad[len - 1] = 0;
+  if (hdr.a4) aad.set(hdr.a4.subarray(0, 6), 20);
   return aad;
 }
 
@@ -311,7 +347,12 @@ function ccmB0(nonce: Uint8Array, msgLen: number): Uint8Array {
   return b;
 }
 
-/** CBC-MAC over B0 || (aadLen(2B)||AAD) || payload，返回 16B 中间值 */
+/**
+ * CBC-MAC over B0 || (aadLen(2B)||AAD) || payload，返回 16B MIC 中间值。
+ * 注意：CCM 的 MIC 不是 CBC-MAC 末值本身，还要 XOR 上 counter=0 的密钥流块 S_0（= E(K, A_0)）。
+ * 漏掉这一步时 CTR 密文完全正确、ICV 却全错，真实设备抓包 100% 认证失败；
+ * 用 pycryptodome/OpenSSL 的 aes-128-ccm 做过独立比对确认必须保留。
+ */
 function ccmCbcMac(rk: Uint8Array, nonce: Uint8Array, aad: Uint8Array, payload: Uint8Array): Uint8Array {
   let x = aesEncryptBlock(rk, ccmB0(nonce, payload.length), 0);
   const aadBlocks = new Uint8Array(2 + aad.length + ((16 - ((2 + aad.length) % 16)) % 16));
@@ -326,6 +367,12 @@ function ccmCbcMac(rk: Uint8Array, nonce: Uint8Array, aad: Uint8Array, payload: 
   };
   for (let i = 0; i < aadBlocks.length; i += 16) xorRun(aadBlocks, i, Math.min(i + 16, aadBlocks.length));
   for (let i = 0; i < payload.length; i += 16) xorRun(payload, i, Math.min(i + 16, payload.length));
+  // S_0 = E(K, A_0)，A_0 与 CTR 块同构但 counter 固定为 0；MIC = X_{n+1} XOR S_0
+  const a0 = new Uint8Array(16);
+  a0[0] = 0x01;
+  a0.set(nonce.subarray(0, 13), 1);
+  const s0 = aesEncryptBlock(rk, a0, 0);
+  for (let i = 0; i < 16; i++) x[i] ^= s0[i];
   return x;
 }
 
@@ -364,7 +411,11 @@ export function ccmpDecrypt(tk: Uint8Array, hdr: CcmpHeader, pn: Uint8Array, bod
   return pt;
 }
 
-/** CCMP 加密（与 ccmpDecrypt 严格互逆）：返回 密文+8B ICV。仅供测试/演示合成使用 */
+/**
+ * CCMP 加密（与 ccmpDecrypt 严格互逆）：返回 密文+8B ICV。仅供测试/演示合成使用。
+ * @param pn 必须是 nonce 顺序 PN5..PN0（与 ccmpDecrypt 同口径）；CCMP 头里的 PN0 在前，
+ * 写帧时要自行倒序，否则合成帧自己解不开。
+ */
 export function ccmpEncrypt(tk: Uint8Array, hdr: CcmpHeader, pn: Uint8Array, plain: Uint8Array): Uint8Array {
   if (pn.length !== 6) throw new Error('ccmpEncrypt: pn must be 6 bytes');
   const rk = aesExpandKey(tk);

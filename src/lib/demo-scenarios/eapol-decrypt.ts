@@ -15,7 +15,7 @@ export function demoTemporalKey(): Uint8Array {
   return ptk.subarray(32, 48); // TK = KCK(16) || KEK(16) || TK(16) 的后 16B
 }
 
-/** msg2 的真实 Key MIC（管线 verifyEapolMic 用 KCK 校验，必须同口径） */
+/** msg2 的真实 Key MIC 所用 KCK（管线 verifyEapolMic 用 KCK 校验，必须同口径） */
 function demoMsg2Mic(): Uint8Array {
   const pmk = derivePmk(WPA_PASSPHRASE, WPA_SSID);
   const ptk = derivePtk(pmk, macToBytes(AP), macToBytes(STA1), hexToBytes(ANONCE_HEX), hexToBytes(SNONCE_HEX));
@@ -56,10 +56,15 @@ function encryptedDataFrame(tk: Uint8Array, pn6: number[], prio: number, plainL3
     fc: new Uint8Array([hdr[0], hdr[1]]),
     a1,
     a2,
+    a3: da, // AAD 必须含 addr3，否则与真实抓包口径不一致
     sc,
     tid: prio,
   };
-  const body = ccmpEncrypt(tk, ccmpHeader, new Uint8Array(pn6), plain);
+  // pn6 是 CCMP 头里的存储顺序（PN0 在前），而 nonce 要求 PN5..PN0（高位在前）。
+  // 直接把 pn6 传给 ccmpEncrypt 会让加密侧 nonce 与解密侧解析出的 nonce 互为倒序，
+  // 合成场景自己都解不开（真实抓包不受影响，因为两侧都从帧里读 PN）。
+  const pnNonce = new Uint8Array([pn6[5], pn6[4], pn6[3], pn6[2], pn6[1], pn6[0]]);
+  const body = ccmpEncrypt(tk, ccmpHeader, pnNonce, plain);
 
   // CCMP 头 8B：PN0 PN1 | KeyID(0)/ExtIV(1) | PN2 PN3 | PN4 PN5
   const ccmpHdr = new Uint8Array(8);
@@ -97,7 +102,7 @@ export const builders: ScenarioBuilders = {
     fr.push({ dt: 0.1, f: { fc: 0x80, dir: 'dl', sta: STA1, ap: AP, mgmtBody: beaconLike() } });
     // 四次握手 msg1..msg4（Protected 位置位，模拟真实空口加密 EAPOL）
     fr.push({ dt: 0.05, f: { dir: 'dl', sta: STA1, ap: AP, eapolMsg: 1, eapolAnonce: ANONCE_HEX, protected: true } });
-    fr.push({ dt: 0.03, f: { dir: 'ul', sta: STA1, ap: AP, eapolMsg: 2, eapolSnonce: SNONCE_HEX, eapolMicFn: (body) => computeEapolMic(demoMsg2Mic(), body), protected: true } });
+    fr.push({ dt: 0.03, f: { dir: 'ul', sta: STA1, ap: AP, eapolMsg: 2, eapolSnonce: SNONCE_HEX, eapolMicFn: (frame) => computeEapolMic(demoMsg2Mic(), frame), protected: true } });
     fr.push({ dt: 0.03, f: { dir: 'dl', sta: STA1, ap: AP, eapolMsg: 3, eapolAnonce: ANONCE_HEX, eapolMic: MIC_PLACEHOLDER, protected: true } });
     fr.push({ dt: 0.02, f: { dir: 'ul', sta: STA1, ap: AP, eapolMsg: 4, eapolMic: MIC_PLACEHOLDER, protected: true } });
     // 握手完成后的加密业务流量（六条 CCMP 密文帧）
