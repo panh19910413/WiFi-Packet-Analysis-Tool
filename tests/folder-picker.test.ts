@@ -1,13 +1,15 @@
-// ============ 目录选择：递归收集抓包文件 + 取消/不支持分支 ============
-// 原生目录选择框无法在自动化里点击，但「选中目录后到底取到哪些文件」是修复的核心，
-// 这里用假的 FileSystemDirectoryHandle 复刻浏览器结构来验证递归、过滤与取消语义。
+// ============ 目录选择：递归收集抓包文件 + 取消/不支持/被拦截分支 ============
+// 原生目录选择框无法在自动化里点击，但「选中目录后到底取到哪些文件」「被拦截时是否还能回退」
+// 是这次修复的核心，这里用假的 FileSystemDirectoryHandle 复刻浏览器结构。
 import { afterEach, describe, expect, it } from 'vitest';
-import { pickPcapFolder, supportsFolderPicker } from '@/lib/folder-picker';
+import { folderNameFromFiles, pickPcapFolder, supportsFolderPicker, blockedReasonOf } from '@/lib/folder-picker';
 
 type Handle = { kind: 'file'; name: string; getFile: () => Promise<File> } | {
   kind: 'directory';
   name: string;
   entries: () => AsyncIterableIterator<[string, Handle]>;
+  queryPermission?: () => Promise<'granted' | 'denied' | 'prompt'>;
+  requestPermission?: () => Promise<'granted' | 'denied' | 'prompt'>;
 };
 
 function fileHandle(name: string): Handle {
@@ -81,5 +83,71 @@ describe('pickPcapFolder', () => {
     const r = await pickPcapFolder();
     expect(r.status).toBe('picked');
     if (r.status === 'picked') expect(r.files).toHaveLength(0);
+  });
+
+  // 以下三条对应线上真实故障：嵌入式 iframe 里 showDirectoryPicker 直接抛 SecurityError，
+  // 旧实现把它归成 cancelled，调用方随即 return，用户点按钮毫无反应也没有任何提示。
+  it('嵌入式框架拦截时返回 blocked（不是 cancelled），调用方可回退并说明原因', async () => {
+    stubPicker(async () => {
+      throw new DOMException('Cross origin sub frames aren\'t allowed to show a file picker.', 'SecurityError');
+    });
+    const r = await pickPcapFolder();
+    expect(r.status).toBe('blocked');
+    if (r.status === 'blocked') expect(r.reason).toContain('安全策略');
+  });
+
+  it('缺少用户激活/权限被拒（NotAllowedError）返回 blocked', async () => {
+    stubPicker(async () => {
+      throw new DOMException('需要用户手势', 'NotAllowedError');
+    });
+    const r = await pickPcapFolder();
+    expect(r.status).toBe('blocked');
+  });
+
+  it('目录读取权限被拒时返回 blocked，不静默当作取消', async () => {
+    const root = dirHandle('locked', [fileHandle('a.pcap')]);
+    root.queryPermission = async () => 'prompt';
+    root.requestPermission = async () => 'denied';
+    stubPicker(async () => root);
+    const r = await pickPcapFolder();
+    expect(r.status).toBe('blocked');
+    if (r.status === 'blocked') expect(r.reason).toContain('读取权限');
+  });
+
+  it('目录枚举中途抛错时返回 blocked 并带可读原因', async () => {
+    stubPicker(async () => ({
+      kind: 'directory',
+      name: 'broken',
+      entries: async function* () {
+        throw new Error('磁盘读取失败');
+      },
+    }));
+    const r = await pickPcapFolder();
+    expect(r.status).toBe('blocked');
+    if (r.status === 'blocked') expect(r.reason).toContain('磁盘读取失败');
+  });
+});
+
+describe('blockedReasonOf', () => {
+  it('AbortError 视为用户取消（返回 null）', () => {
+    expect(blockedReasonOf(new DOMException('x', 'AbortError'))).toBeNull();
+  });
+
+  it('未知异常给出兜底原因，绝不返回 null 冒充取消', () => {
+    expect(blockedReasonOf(new Error('boom'))).toContain('boom');
+    expect(blockedReasonOf(undefined)).toBe('目录选择器不可用');
+  });
+});
+
+describe('folderNameFromFiles', () => {
+  it('从 webkitRelativePath 提取顶层目录名（input 回退通道拿不到目录名）', () => {
+    expect(folderNameFromFiles([
+      { name: 'a.pcap', webkitRelativePath: 'captures/a.pcap' },
+      { name: 'b.pcap', webkitRelativePath: 'captures/sub/b.pcap' },
+    ])).toBe('captures');
+  });
+
+  it('没有相对路径时用兜底文案，不返回空字符串', () => {
+    expect(folderNameFromFiles([{ name: 'a.pcap' }])).toBe('所选文件夹');
   });
 });
