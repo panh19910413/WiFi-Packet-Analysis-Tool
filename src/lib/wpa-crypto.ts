@@ -447,3 +447,56 @@ function concat(...arrs: Uint8Array[]): Uint8Array {
 function be32(n: number): Uint8Array { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, n); return b; }
 function eqBytes(a: Uint8Array, b: Uint8Array): boolean { if (a.length !== b.length) return false; let d = 0; for (let i = 0; i < a.length; i++) d |= a[i] ^ b[i]; return d === 0; }
 function cmp(a: Uint8Array, b: Uint8Array): number { for (let i = 0; i < Math.min(a.length, b.length); i++) if (a[i] !== b[i]) return a[i] - b[i]; return a.length - b.length; }
+
+// ---------------- AES 解密方向（AES Key Wrap 解封需要；CCMP 只用得到加密方向）----------------
+// 逆 SBOX 由正 SBOX 反查生成：再维护一份 256 项硬编码表，两份不同步时解封会静默失败。
+const INVSBOX = (() => {
+  const t = new Uint8Array(256);
+  for (let i = 0; i < 256; i++) t[SBOX[i]] = i;
+  return t;
+})();
+
+/** GF(2^8) 乘法，模多项式 x^8+x^4+x^3+x+1（0x11b） */
+function gmul(a: number, b: number): number {
+  let p = 0;
+  for (let i = 0; i < 8; i++) {
+    if (b & 1) p ^= a;
+    const hi = a & 0x80;
+    a = (a << 1) & 0xff;
+    if (hi) a ^= 0x1b;
+    b >>= 1;
+  }
+  return p;
+}
+
+/** 轮密钥展开（对外暴露给 keyunwrap；与内部 aesExpandKey 同一实现，避免两份展开逻辑漂移） */
+export function aesExpandKeyForUnwrap(key: Uint8Array): Uint8Array {
+  return aesExpandKey(key);
+}
+
+/** AES-128 单块解密，state 与加密方向同序（s[4*c + r]，列主序） */
+export function aesDecryptBlock(rk: Uint8Array, input: Uint8Array): Uint8Array {
+  const s = new Uint8Array(16);
+  for (let i = 0; i < 16; i++) s[i] = input[i];
+  for (let i = 0; i < 16; i++) s[i] ^= rk[160 + i];
+  const t = new Uint8Array(16);
+  for (let round = 9; round >= 0; round--) {
+    // InvShiftRows：第 r 行循环右移 r 列
+    for (let r = 1; r < 4; r++) {
+      for (let c = 0; c < 4; c++) t[4 * ((c + r) & 3) + r] = s[4 * c + r];
+    }
+    for (let r = 1; r < 4; r++) for (let c = 0; c < 4; c++) s[4 * c + r] = t[4 * c + r];
+    for (let i = 0; i < 16; i++) s[i] = INVSBOX[s[i]];
+    for (let i = 0; i < 16; i++) s[i] ^= rk[round * 16 + i];
+    if (round !== 0) {
+      for (let c = 0; c < 4; c++) {
+        const a0 = s[4 * c], a1 = s[4 * c + 1], a2 = s[4 * c + 2], a3 = s[4 * c + 3];
+        s[4 * c]     = gmul(a0, 14) ^ gmul(a1, 11) ^ gmul(a2, 13) ^ gmul(a3, 9);
+        s[4 * c + 1] = gmul(a0, 9)  ^ gmul(a1, 14) ^ gmul(a2, 11) ^ gmul(a3, 13);
+        s[4 * c + 2] = gmul(a0, 13) ^ gmul(a1, 9)  ^ gmul(a2, 14) ^ gmul(a3, 11);
+        s[4 * c + 3] = gmul(a0, 11) ^ gmul(a1, 13) ^ gmul(a2, 9)  ^ gmul(a3, 14);
+      }
+    }
+  }
+  return s;
+}

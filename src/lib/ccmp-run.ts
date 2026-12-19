@@ -2,6 +2,10 @@
 import type { PcapFrame, HandshakeRecord } from '@/types/pcap';
 import { dot11Start, getFrameBytes } from './pcap-parser';
 import { ccmpDecrypt, derivePtk, hexToBytes, macToBytes, type CcmpHeader } from './wpa-crypto';
+import { extractGtk } from './gtk';
+import { looksLikeAmsdu, parseAmsdu, summarizeAmsdu, snapEthertypeOf } from './amsdu';
+import { decryptTkip, parseTkipHeader, tkipKeysFromPtk, type TkipKeys } from './tkip';
+import { TKIP_SBOX } from './tkip-sbox';
 
 interface InstalledPair { staMac: string; apMac: string; via: 'passphrase' | 'pmk' }
 
@@ -11,18 +15,64 @@ interface InstalledPair { staMac: string; apMac: string; via: 'passphrase' | 'pm
  * 由于 PMK 不持久化，这里通过重新推导：调用方在 withKeys 阶段把 TK 缓存进模块级表。
  */
 const tkCache = new Map<string, Uint8Array>(); // sta|ap → TK(16B)
+/** 组播/广播帧用的 GTK：apMac → (KeyID → 密钥)。GTK 是 BSS 级而非 STA 级，索引只能按 AP。 */
+const gtkCache = new Map<string, Map<number, Uint8Array>>();
+/** 完整 PTK（64B）：TKIP 除了 TK 还要 MIC 密钥，只缓存 TK 的那份表解不了 TKIP */
+const ptkCache = new Map<string, Uint8Array>();
+/** 握手记录的密钥描述符版本：2=CCMP，1=TKIP。解密算法必须按它分派，不能一律当 CCMP。 */
+const keyVerCache = new Map<string, number>();
+
+/** TKIP 密钥混合表（Uint16Array 形态，一次性构造） */
+const TKIP_SBOX_TABLE = new Uint16Array(TKIP_SBOX);
 
 export function cacheTemporalKey(staMac: string, apMac: string, pmk: Uint8Array, hs: HandshakeRecord): void {
   if (!hs.anonce || !hs.snonce) return;
   const ptk = derivePtk(pmk, macToBytes(apMac), macToBytes(staMac), hexToBytes(hs.anonce), hexToBytes(hs.snonce));
   tkCache.set(`${staMac}|${apMac}`, ptk.subarray(32, 48));
+  ptkCache.set(`${staMac}|${apMac}`, ptk);
+  if (hs.keyVersion) keyVerCache.set(`${staMac}|${apMac}`, hs.keyVersion);
+  // GTK 随 M3 的 Key Data 下发、用 KEK(=PTK[16,32)) 封装：PTK 一旦可用就顺手取出，
+  // 否则 KeyID≠0 的组播帧永远缺密钥（真实抓包里这批帧此前被整体跳过）
+  if (hs.keyData && hs.msg3KeyInfo !== undefined) {
+    const kek = ptk.subarray(16, 32);
+    const keys = extractGtk(hexToBytes(hs.keyData), hs.msg3KeyInfo, kek);
+    if (keys.length) {
+      const slot = gtkCache.get(apMac) ?? new Map<number, Uint8Array>();
+      for (const k of keys) slot.set(k.keyId, k.gtk);
+      gtkCache.set(apMac, slot);
+      if (import.meta.env.DEV) {
+        console.log(`[ccmp-run] ${apMac} 取到 GTK ${keys.map((k) => k.keyId).join(',')}（${keys.length} 组）`);
+      }
+    }
+  }
 }
 
-export function clearTkCache(): void { tkCache.clear(); }
+export function clearTkCache(): void { tkCache.clear(); gtkCache.clear(); ptkCache.clear(); keyVerCache.clear(); }
+
+/** 该会话是否装了 TKIP 密钥（UI 用来区分「没有密钥」和「算法不支持」） */
+export function tkipPairCount(): number {
+  let n = 0;
+  for (const v of keyVerCache.values()) if (v === 1) n++;
+  return n;
+}
 
 /** 读取已缓存的 TK（解密会话内 cacheTemporalKey 之后可用）；未命中返回 null */
 export function getCachedTk(staMac: string, apMac: string): Uint8Array | null {
   return tkCache.get(`${staMac}|${apMac}`) ?? null;
+}
+
+/** 读取已缓存的 GTK（KeyID=0 时回落到 0 号槽）；未命中返回 null */
+export function getCachedGtk(apMac: string, keyId: number): Uint8Array | null {
+  const slot = gtkCache.get(apMac);
+  if (!slot) return null;
+  return slot.get(keyId) ?? slot.get(0) ?? null;
+}
+
+/** 当前已装 GTK 的 BSS 数与密钥条数（测试与诊断用） */
+export function gtkCacheStats(): { bss: number; keys: number } {
+  let keys = 0;
+  for (const s of gtkCache.values()) keys += s.size;
+  return { bss: gtkCache.size, keys };
 }
 
 /** 单帧 CCMP 参数：802.11 头字段 + PN + CCMP 头偏移 + 密文区（解密与明文导出共用同一套解析口径） */
@@ -94,21 +144,42 @@ export function ccmpParamsOf(bytes: Uint8Array, linktype = 0, radiotapFlags = 0)
   return { hdr, pn, ccmpOff: base + ccmpOff, body: bytes.subarray(ccmpOff + 8, end), keyId };
 }
 
-/** 单帧解密核心：给定帧原始字节与 TK，就地标注解密结果；返回是否成功（同步/异步路径共用） */
+/** 单帧解密核心：给定帧原始字节与密钥，就地标注解密结果；返回是否成功（同步/异步路径共用） */
 function decryptOneFrame(f: PcapFrame, bytes: Uint8Array, pairs: InstalledPair[]): boolean {
   if (bytes.length < 32) return false;
   const params = ccmpParamsOf(bytes, f.linktype, f.flags ?? 0);
-  if (!params) return false;
-  // KeyID≠0 是 GTK 加密的组播/管理帧：用成对 TK 必然认证失败，直接跳过而非计为「解密失败」
-  if (params.keyId !== 0) return false;
-  const tk = tkCache.get(`${f.staMac}|${f.apMac}`);
-  if (!tk) return false;
-  const pt = ccmpDecryptSafe(tk, params.hdr, params.pn, params.body);
-  if (!pt) return false;
-  f.decrypted = true;
-  // 必须拷贝：wpa-crypto 的 CTR 输出缓冲在后续帧解密时被复用，直接引用会被覆写
-  summarizePlain(f, new Uint8Array(pt));
-  return true;
+  if (!params || !f.apMac) return false;
+  // Key Descriptor Version=1 是 TKIP：算法与 CCMP 完全不同（RC4 + WEP ICV + Michael MIC），
+  // 用 CCMP 去解只会得到恒定 MIC 不符的垃圾，还必须走另一条密钥切片（PTK 的 MIC 密钥）。
+  // 组播侧没有成对握手记录可查版本，改看密钥形态：32 字节 GTK 就是 TKIP 形态。
+  const ver = f.staMac ? keyVerCache.get(`${f.staMac}|${f.apMac}`) : undefined;
+  const gForKey = getCachedGtk(f.apMac, params.keyId);
+  const tkipLikely = ver === 1 || (!!gForKey && gForKey.length >= 32);
+  if (tkipLikely && decryptTkipFrame(f, bytes, params)) return true;
+  // KeyID≠0 是 GTK 加密的组播/广播帧：必须用 BSS 级 GTK，拿成对 TK 一定认证失败。
+  // KeyID=0 既可能是单播（配对 TK），也可能是 AP 用 0 号槽下发 GTK 的组播帧，
+  // 因此 0 号先试成对 TK，失败后再回落 GTK 0 号槽。
+  const tk = f.staMac ? tkCache.get(`${f.staMac}|${f.apMac}`) : null;
+  const keys: Array<{ key: Uint8Array; from: 'ptk' | 'gtk' }> = [];
+  if (params.keyId === 0) {
+    if (tk) keys.push({ key: tk, from: 'ptk' });
+    const g0 = getCachedGtk(f.apMac, 0);
+    if (g0 && g0 !== tk) keys.push({ key: g0, from: 'gtk' });
+  } else {
+    const g = getCachedGtk(f.apMac, params.keyId);
+    if (g) keys.push({ key: g, from: 'gtk' });
+  }
+  for (const cand of keys) {
+    const pt = ccmpDecryptSafe(cand.key, params.hdr, params.pn, params.body);
+    if (!pt) continue;
+    f.decrypted = true;
+    f.decKeySource = cand.from;
+    f.decKeyId = params.keyId;
+    // 必须拷贝：wpa-crypto 的 CTR 输出缓冲在后续帧解密时被复用，直接引用会被覆写
+    summarizePlain(f, new Uint8Array(pt));
+    return true;
+  }
+  return false;
 }
 
 /** 是否为可尝试解密的候选帧（EAPOL 握手帧虽置 Protected 位但载荷是明文 SNAP，不参与数据解密） */
@@ -117,15 +188,18 @@ function isCandidate(f: PcapFrame, pairs: InstalledPair[]): boolean {
   // 分片泵（added > 0 就继续）在存在解不开的帧时永不收敛。换密钥时
   // analysis-store 会统一把 decrypted 清回 false，重解链路不受影响。
   if (f.decrypted) return false;
-  if (!f.encrypted || f.eapol || f.fcType !== 2 || !f.staMac || !f.apMac) return false;
-  return pairs.some((p) => p.staMac === f.staMac && p.apMac === f.apMac);
+  if (!f.encrypted || f.eapol || f.fcType !== 2 || !f.apMac) return false;
+  // 组播/广播帧（组播 DA/RA）没有 staMac，只能靠 GTK 解；只要该 BSS 已装 GTK 就是候选
+  if (!f.staMac) return gtkCache.has(f.apMac);
+  return pairs.some((p) => p.staMac === f.staMac && p.apMac === f.apMac) || gtkCache.has(f.apMac);
 }
 
 /** 主入口（内存模式）：返回成功解密的帧数（limit>0 时本轮最多解密 limit 帧，供分片调度） */
 export function ccmpDecryptFrames(frames: PcapFrame[], source: ArrayBuffer, pairs: InstalledPair[], limit = 0): number {
   let n = 0;
   let candidates = 0;
-  let groupSkipped = 0;
+  let groupDecrypted = 0;
+  let groupMissingKey = 0;
   for (const f of frames) {
     if (limit > 0 && n >= limit) break;
     if (!isCandidate(f, pairs)) continue;
@@ -133,11 +207,14 @@ export function ccmpDecryptFrames(frames: PcapFrame[], source: ArrayBuffer, pair
     const bytes = getFrameBytes(source, f);
     if (!bytes) continue;
     const probe = ccmpParamsOf(bytes, f.linktype, f.flags ?? 0);
-    if (probe && probe.keyId !== 0) groupSkipped++;
-    if (decryptOneFrame(f, bytes, pairs)) n++;
+    if (probe && probe.keyId !== 0 && !getCachedGtk(f.apMac ?? '', probe.keyId)) groupMissingKey++;
+    if (decryptOneFrame(f, bytes, pairs)) {
+      n++;
+      if (f.decKeySource === 'gtk') groupDecrypted++;
+    }
   }
   if (import.meta.env.DEV) {
-    console.log(`[ccmp-run] 内存模式：TK ${tkCache.size} 组，候选 ${candidates} 帧，解密成功 ${n} 帧，GTK 帧跳过 ${groupSkipped} 帧`);
+    console.log(`[ccmp-run] 内存模式：TK ${tkCache.size} 组 / GTK ${gtkCacheStats().keys} 组，候选 ${candidates} 帧，解密成功 ${n} 帧（其中 GTK ${groupDecrypted} 帧），缺 GTK 的组播帧 ${groupMissingKey} 帧`);
   }
   return n;
 }
@@ -170,20 +247,21 @@ export async function ccmpDecryptFramesAsync(
 ): Promise<{ added: number; done: number }> {
   let n = 0;
   let scanned = 0;
-  let groupSkipped = 0;
+  let groupDecrypted = 0;
   for (const f of frames) {
     if (limit > 0 && n >= limit) break;
     if (!isCandidate(f, pairs)) continue;
     scanned++;
     const bytes = await readFrame(f);
     if (!bytes) continue;
-    const probe = ccmpParamsOf(bytes, f.linktype, f.flags ?? 0);
-    if (probe && probe.keyId !== 0) groupSkipped++;
-    if (decryptOneFrame(f, bytes, pairs)) n++;
+    if (decryptOneFrame(f, bytes, pairs)) {
+      n++;
+      if (f.decKeySource === 'gtk') groupDecrypted++;
+    }
   }
   const done = frames.filter((f) => f.decrypted).length;
   if (import.meta.env.DEV) {
-    console.log(`[ccmp-run] 流式模式：扫描 ${scanned} 帧，本轮解密 ${n} 帧，累计 ${done} 帧，GTK 帧跳过 ${groupSkipped} 帧`);
+    console.log(`[ccmp-run] 流式模式：扫描 ${scanned} 帧，本轮解密 ${n} 帧（GTK ${groupDecrypted}），累计 ${done} 帧`);
   }
   return { added: n, done };
 }
@@ -193,7 +271,71 @@ function ccmpDecryptSafe(tk: Uint8Array, hdr: CcmpHeader, pn: Uint8Array, body: 
   try { return ccmpDecrypt(tk, hdr, pn, body); } catch { return null; }
 }
 
+/**
+ * TKIP 单帧解密：8B TKIP 头 → 密钥混合 → RC4 → 去 WEP ICV(CRC-32) + Michael MIC。
+ * 与 CCMP 的差别不只是算法：密钥是 PTK 的 TK[32,48) 加两个方向的 MIC 密钥，
+ * 判据用 icvOk —— 32 位 CRC 通过即说明 TK 正确；MIC 方向传错时 ICV 仍通过、只有 MIC 不符，
+ * 所以两个方向的 MIC 密钥都试，命中即采信。
+ */
+function decryptTkipFrame(f: PcapFrame, bytes: Uint8Array, p: CcmpFrameParams): boolean {
+  if (!f.apMac) return false;
+  const base = dot11Start(bytes, f.linktype);
+  if (base < 0) return false;
+  const d = base ? bytes.subarray(base) : bytes;
+  const header = parseTkipHeader(d, p.ccmpOff - base);
+  if (!header) return false;
+  // 密钥混合的 TA 是 802.11 头的 A2（发送方地址），传错会整片失配
+  const ta = d.subarray(10, 16);
+  const keysList: TkipKeys[] = [];
+  const ptk = f.staMac ? ptkCache.get(`${f.staMac}|${f.apMac}`) : undefined;
+  if (ptk) {
+    const k = tkipKeysFromPtk(ptk);
+    if (k) keysList.push(k);
+  }
+  // 32 字节 GTK 是 TKIP 形态：前 16B 是 RC4 的 TK，后两段 8B 是两个方向的 Michael 密钥。
+  // 16 字节 GTK 才是 CCMP/WEP，不能当 TKIP 用（会被 ICV 直接否掉）。
+  const g = getCachedGtk(f.apMac, p.keyId) ?? getCachedGtk(f.apMac, 0);
+  if (g && g.length >= 32) {
+    keysList.push({ tk: g.subarray(0, 16), micTx: g.subarray(16, 24), micRx: g.subarray(24, 32) });
+  }
+  if (!keysList.length) return false;
+  // Michael 覆盖 DA||SA||Priority(1)||0,0,0||MSDU：前缀不属于密文，必须单独拼上
+  const micPrefix = new Uint8Array(14);
+  micPrefix.set(p.hdr.a1, 0);
+  micPrefix.set(p.hdr.a2, 6);
+  micPrefix[12] = p.hdr.tid & 0x0f;
+  for (const keys of keysList) {
+    for (const micKey of [keys.micTx, keys.micRx]) {
+      const res = decryptTkip(keys, ta, header, p.body, micKey, TKIP_SBOX_TABLE, micPrefix);
+      if (!res.ok || !res.plain || res.micOk === false) continue;
+      f.decrypted = true;
+      f.decKeySource = 'tkip';
+      f.decKeyId = header.keyId;
+      summarizePlain(f, new Uint8Array(res.plain));
+      return true;
+    }
+  }
+  return false;
+}
+
 function summarizePlain(f: PcapFrame, pt: Uint8Array): void {
+  // A-MSDU 聚合帧的明文不是 LLC/SNAP，而是直接从子帧头（DA|SA|Len）开始：
+  // 按 SNAP 口径读 EtherType 会把子帧长度字段当成类型（真实抓包里出现过 0x80f3 这类假类型），
+  // 因此先按子帧链结构判定，命中就逐段拆解并跳过 SNAP 分支。
+  if (pt.length >= 28 && !(pt[0] === 0xaa && pt[1] === 0xaa) && looksLikeAmsdu(pt)) {
+    const res = parseAmsdu(pt);
+    if (res.valid && res.subframes.length >= 2) {
+      f.amsduSubframes = res.subframes.length;
+      f.serviceHint = `A-MSDU ×${res.subframes.length}`;
+      f.decSummary = `A-MSDU 聚合 ${res.subframes.length} 子帧 · ${summarizeAmsdu(res, 3)}`;
+      f.decHex = Array.from(pt.subarray(0, Math.min(96, pt.length)), (x) => x.toString(16).padStart(2, '0')).join(' ');
+      f.decAscii = Array.from(pt.subarray(0, Math.min(256, pt.length)), (c) => (c >= 32 && c < 127 ? String.fromCharCode(c) : '.')).join('');
+      // 首个 IPv4 子帧回填 IP/端口，让流列表与协议树对这帧仍有归属
+      const first = res.subframes.find((s) => snapEthertypeOf(s.payload) === 0x0800);
+      if (first) fillIpv4(f, first.payload.subarray(8));
+      return;
+    }
+  }
   // pt = LLC/SNAP(8) + L3；EtherType 位于 SNAP 头 +6..7（非 +12..13）
   let et = -1;
   if (pt.length >= 8 && pt[0] === 0xaa && pt[1] === 0xaa) et = (pt[6] << 8) | pt[7];
@@ -230,8 +372,18 @@ function summarizePlain(f: PcapFrame, pt: Uint8Array): void {
     f.decSummary = `ARP who-has ${tpa} tell ${spa}`;
     f.serviceHint = 'ARP';
   } else {
-    f.decSummary = et >= 0 ? `EtherType 0x${et.toString(16)}` : `明文 ${pt.length}B`;
+    f.decSummary = et >= 0 ? `EtherType 0x${et.toString(16).padStart(4, '0')}` : `明文 ${pt.length}B`;
   }
+}
+
+/** IPv4 载荷回填（A-MSDU 子帧与单 MSDU 共用同一套字段口径） */
+function fillIpv4(f: PcapFrame, l3: Uint8Array): void {
+  if (l3.length < 20) return;
+  const sip = `${l3[12]}.${l3[13]}.${l3[14]}.${l3[15]}`;
+  const dip = `${l3[16]}.${l3[17]}.${l3[18]}.${l3[19]}`;
+  f.srcIP = sip; f.dstIP = dip; f.ipProto = l3[9];
+  if (l3[9] === 6 && l3.length >= 40) { f.srcPort = (l3[20] << 8) | l3[21]; f.dstPort = (l3[22] << 8) | l3[23]; }
+  else if (l3[9] === 17 && l3.length >= 28) { f.srcPort = (l3[20] << 8) | l3[21]; f.dstPort = (l3[22] << 8) | l3[23]; }
 }
 
 function portName(p?: number): string {

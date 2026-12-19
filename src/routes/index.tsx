@@ -23,6 +23,7 @@ import { SourceFilesPanel } from '@/components/SourceFilesPanel';
 import { EventTimeline } from '@/components/EventTimeline';
 import { ResizablePane } from '@/components/ResizablePane';
 import { ComparePanel } from '@/components/ComparePanel';
+import { BssScanPanel } from '@/components/BssScanPanel';
 
 const autoDemo = typeof window!=='undefined' && new URLSearchParams(window.location.search).get('autoDemo')==='1' || new URLSearchParams(window.location.search).get('demo')!==null;
 
@@ -50,7 +51,7 @@ function StatChip({ Icon, label, value, tone }: { Icon: typeof Activity; label: 
   );
 }
 
-type CenterView = 'anomaly' | 'events' | 'utilization' | 'decrypted' | 'sequence' | 'compare';
+type CenterView = 'anomaly' | 'events' | 'utilization' | 'decrypted' | 'sequence' | 'compare' | 'bss';
 
 /**
  * 视觉审计用：合成 3 个时间上首尾相接的 pcap，模拟「用户传入文件夹」的多文件会话。
@@ -77,7 +78,7 @@ function WorkbenchInner() {
   const { state, dispatch } = useAnalysis();
   const [view, setView] = useState<CenterView>(() => {
     const v = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('view') : null;
-    return v === 'utilization' || v === 'decrypted' || v === 'sequence' || v === 'events' || v === 'compare' ? v : 'anomaly';
+    return v === 'utilization' || v === 'decrypted' || v === 'sequence' || v === 'events' || v === 'compare' || v === 'bss' ? v : 'anomaly';
   });
   // 记录「地址里本来就有 view=」的深链意图：URL 写回 effect 之后每个会话都会有 view 参数，
   // 若按实时查询串判断，普通打开也会被强行跳到中列、跳过左栏。
@@ -236,6 +237,7 @@ function WorkbenchInner() {
                     ['utilization', 'AP 资源利用率', GaugeCircle],
                     ['decrypted', '解密明文', KeyRound],
                     ['compare', '双抓包对比', FileDiff],
+                    ['bss', 'BSS 扫描', RadioTower],
                   ] as const).map(([k, label, Icon]) => (
                   <button
                     key={k}
@@ -259,6 +261,8 @@ function WorkbenchInner() {
                 <TimeSequenceView />
               ) : view === 'utilization' ? (
                 <ApUtilizationPanel />
+              ) : view === 'bss' ? (
+                <BssScanPanel />
               ) : view === 'compare' ? (
                 <ComparePanel />
               ) : (

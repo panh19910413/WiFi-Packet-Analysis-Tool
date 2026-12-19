@@ -54,6 +54,10 @@ export interface PcapFrame {
   decSummary?: string;      // 解密后摘要，如 "ARP · who-has 192.168.1.1"
   decHex?: string;          // 解密后前 ~128 字节 hex dump
   decAscii?: string;        // 可打印 ASCII 预览
+  /** 解密所用密钥来源：ptk=成对密钥（KeyID=0 单播），gtk=组密钥（组播/广播），tkip=TKIP 单播 */
+  decKeySource?: 'ptk' | 'gtk' | 'tkip';
+  decKeyId?: number;        // CCMP 头里的 Key ID
+  amsduSubframes?: number;  // 明文为 A-MSDU 时拆出的子帧数
   /** 状态 */
   status: FrameStatus[];    // 异常标签
   /** 深度解码信息（由 dissect.ts 填充） */
@@ -76,9 +80,30 @@ export interface PcapFrame {
   authAlgo?: number;
   /** RSN IE：PMF capable (MFPC) */
   pmfCapable?: boolean;
-  /** RSN IE：PMF required (MFPC+MFPR，WPA3 强制管理帧保护) */
-  pmfRequired?: boolean;    // Auth/Assoc/Deauth reason code
+  /** RSN IE：PMF required (MFPC+MFMR，WPA3 强制管理帧保护) */
+  pmfRequired?: boolean;
   probeReq?: boolean;       // Probe Request
+  /** 管理帧定长字段（Beacon / Probe Response） */
+  beaconIntervalTu?: number; // Beacon Interval，单位 TU(1024µs)
+  /** TSF 低位：仅用于「时间基准异常」判定（远低于同场景其他 BSS），不做绝对时间使用 */
+  tsfLo?: number;
+  /** Sequence Control 序号 0-4095（序列号异常低的 BSS 是伪 AP 特征之一） */
+  seq?: number;
+  /** 安全体制（由 RSN/WPA IE + Capability Privacy 位推导） */
+  security?: SecurityMode;
+  /** RSN IE 的加密套件名称（按出现顺序，如 ['CCMP','TKIP']） */
+  rsnCiphers?: string[];
+  /** RSN IE 的 AKM 套件名称（如 ['PSK','SAE']） */
+  rsnAkms?: string[];
+  /** Capability Information 的 Privacy 位：置位表示启用过加密（WEP 只能靠它识别） */
+  privacy?: boolean;
+  /**
+   * 该帧 IE / 长度字段与实际数据不符（匿名化抓包常见），已降级处理且未丢弃。
+   * 与 truncated 的区别：truncated 是抓包本身被截断，malformed 是帧内结构自相矛盾。
+   */
+  malformed?: boolean;
+  /** 802.11w：该管理帧受 PMF/BIP 保护（FC Protected 位置位），帧体为加密载荷 + MIC */
+  pmfProtected?: boolean;
   actionCategory?: number;  // Action 帧类别（0=Spectrum Mgmt 1=QoS 3=BlockAck …）
   /** QoS Control（QoS Data 帧 subtype bit4 置位时存在，2 字节） */
   qosTid?: number;          // Traffic ID 0-15（音频实时流通常 TID 6）
@@ -127,6 +152,8 @@ export type FrameStatus =
   | 'unknown-mgmt'      // 未知管理帧子类型
   | 'eapol-retry'       // EAPOL 握手重传（认证不稳定）
   | 'gtk-rekey-fail'    // GTK 组播密钥更新异常
+  | 'rogue-ap'          // 伪 AP / Evil Twin（本地管理位 BSSID、低 TSF/序列号、加密降级、同 SSID 多 OUI）
+  | 'malformed'         // 帧内结构损坏（匿名化抓包的 length tag 不符），已降级未丢弃
   | 'co-channel-contention' // 邻区同信道/重叠信道抢占空口
   | 'medium-saturated'  // 介质饱和（本 AP + 可见邻区合计）
   | 'rtp-loss'          // RTP 音频流丢包
@@ -168,6 +195,9 @@ export const FRAME_STATUS_META: Record<FrameStatus, { label: string; color: stri
   'unknown-mgmt': { label: '未知管理帧', color: '#94a3b8', bg: 'rgba(148,163,184,.14)' },
   'eapol-retry': { label: '握手重传',   color: '#facc15', bg: 'rgba(250,204,21,.14)' },
   'gtk-rekey-fail': { label: 'GTK更新异常', color: '#f472b6', bg: 'rgba(244,114,182,.16)' },
+  // 同层色必须互不相同（status-layer.test.ts 断言）：e879f9 / b0b7c3 在 mgmt 层未被占用
+  'rogue-ap':    { label: '伪AP/仿冒', color: '#e879f9', bg: 'rgba(232,121,249,.16)' },
+  'malformed':   { label: '帧结构损坏', color: '#b0b7c3', bg: 'rgba(176,183,195,.14)' },
   'co-channel-contention': { label: '邻区抢占', color: '#fb923c', bg: 'rgba(251,146,60,.16)' },
   'medium-saturated': { label: '介质饱和', color: '#ef4444', bg: 'rgba(239,68,68,.18)' },
   'rtp-loss':    { label: 'RTP丢包',   color: '#ef4444', bg: 'rgba(239,68,68,.16)' },
@@ -189,7 +219,7 @@ export const FRAME_STATUS_META: Record<FrameStatus, { label: string; color: stri
 /** 状态标签分组（供 UI 过滤） */
 export const STATUS_GROUPS: Record<'radio' | 'mgmt' | 'transport' | 'app', FrameStatus[]> = {
   radio: ['weak-signal', 'retry-bit', 'bad-fcs', 'truncated', 'co-channel-contention', 'medium-saturated', 'ampdu-disabled'],
-  mgmt: ['deauth', 'sae-reject', 'assoc-fail', 'eapol-retry', 'gtk-rekey-fail', 'ps-poll-timeout', 'unknown-mgmt'],
+  mgmt: ['deauth', 'sae-reject', 'assoc-fail', 'eapol-retry', 'gtk-rekey-fail', 'ps-poll-timeout', 'unknown-mgmt', 'rogue-ap', 'malformed'],
   transport: ['retransmit', 'dup-ack', 'fast-retransmit', 'out-of-order', 'zero-window', 'window-update-stall', 'rst', 'fin-wait', 'keepalive', 'frag', 'slow-resp', 'timeout', 'no-response', 'icmp-unreachable'],
   app: ['tls-alert', 'tls-handshake-fail', 'http-error', 'dns-error', 'dhcp-nak', 'radius-reject', 'amsdu-anomaly', 'rtp-loss', 'rtp-jitter'],
 };
@@ -450,8 +480,99 @@ export interface HandshakeRecord {
   snonce?: string;      // hex
   mic?: string;         // hex（msg2 携带）
   keyData?: string;     // msg3 的 Key Data（含加密 GTK）
+  /** msg3 的 Key Information：bit12(0x1000) 表示 Key Data 已用 KEK 封装，解 GTK 前需先 unwrap */
+  msg3KeyInfo?: number;
+  /**
+   * Key Descriptor Version（Key Information 低 3 位）：2=CCMP/AES-128，1=TKIP，3=AES-256。
+   * 解密必须先按它选算法——拿 CCMP 的 CTR/CBC-MAC 去解 TKIP 帧只会得到一堆 MIC 不符的垃圾。
+   */
+  keyVersion?: number;
   pmkid?: string;       // 由 msg1+msg2 计算的 PMKID（hex），可用于离线口令校验
   complete: boolean;    // 是否抓到完整握手
+}
+
+/** 无线加密体制（BSS 扫描视图与伪 AP 判定的共享口径） */
+export type SecurityMode = 'open' | 'wep' | 'wpa' | 'wpa2' | 'wpa2-wpa3' | 'wpa3' | 'owe' | 'unknown';
+
+/** 一个 BSS（按 BSSID 聚合的管理帧画像） */
+export interface BssEntry {
+  bssid: string;
+  ssid?: string;
+  /** SSID IE 长度为 0 或全 NUL：隐藏网络 */
+  hiddenSsid: boolean;
+  channel?: number;
+  band?: '2.4G' | '5G' | '6G';
+  freqMHz?: number;
+  /** Beacon Interval（TU，1TU=1024µs）；无信标帧时为 undefined */
+  beaconIntervalTu?: number;
+  security: SecurityMode;
+  ciphers: string[];
+  akms: string[];
+  pmfCapable: boolean;
+  pmfRequired: boolean;
+  /** 本 BSS 的 BSSID 是否为本地管理地址（第一字节 bit1），伪 AP 强特征 */
+  localAdminBssid: boolean;
+  firstMs: number;
+  lastMs: number;
+  /** 该 BSS 广播/响应次数 */
+  beacons: number;
+  probeResponses: number;
+  /** 被该 BSS 应答过的 STA 数（去重） */
+  clients: number;
+  frames: number;
+  rssiAvg?: number;
+  rssiMin?: number;
+  rssiMax?: number;
+  /** 序列号倒退次数（正常 AP 单调递增，模 4096） */
+  seqRegressions: number;
+  /** TSF 倒退次数（正常硬件计时器只增不减） */
+  tsfRegressions: number;
+  /** 伪 AP 置信分 0-100 */
+  rogueScore: number;
+  /** 伪 AP 判定依据（人类可读，逐条可核对） */
+  rogueReasons: string[];
+}
+
+/** 同一 STA 在两个 BSSID 之间的切换（漫游轨迹的一段） */
+export interface RoamingHop {
+  staMac: string;
+  fromBssid: string;
+  toBssid: string;
+  fromSsid?: string;
+  toSsid?: string;
+  /** 在目标 BSS 首次出现的时间 */
+  atMs: number;
+  /** 两个 BSS 之间的静默间隔 */
+  gapMs: number;
+}
+
+/** 设备画像：把 BSSID 与 STA 地址统一去重后的「真实设备」清单 */
+export interface DeviceEntry {
+  mac: string;
+  kind: 'ap' | 'sta';
+  /** 随机化 MAC（本地管理位置位，且不是 AP） */
+  randomized: boolean;
+  frames: number;
+  ssids: string[];
+  bssids: string[];
+  firstMs: number;
+  lastMs: number;
+}
+
+/** BSS 扫描结果（由 src/lib/bss-scan.ts 的 analyzeBss(frames) 产出；UI 用 BssScanPanel） */
+export interface BssScanResult {
+  bss: BssEntry[];
+  devices: DeviceEntry[];
+  roamings: RoamingHop[];
+  /** 去重后的设备总数（AP + STA） */
+  uniqueDevices: number;
+  uniqueStations: number;
+  randomizedStations: number;
+  hiddenBss: number;
+  /** rogueScore ≥ 阈值的 BSS */
+  rogueAlerts: BssEntry[];
+  /** 只有管理帧、没有任何 STA↔AP 数据流时为 true：UI 用它解释「为什么流列表是空的」 */
+  mgmtOnly: boolean;
 }
 
 /** 用户提供的密钥来源 */
@@ -560,4 +681,19 @@ export interface ApUtilization {
   grade: 'excellent' | 'good' | 'busy' | 'congested';
   /** 时序采样：用于迷你趋势图，[t, util%] */
   timeline: Array<[number, number]>;
+  /**
+   * 跨信道分段的占用率明细：同一 BSS 在不同信道上分别统计，
+   * 首个（utilPct 最高）即标题位所用值。跳变抓包（信道扫描、多信道轮询）只有这一层能看出真实压力。
+   */
+  channelSegments?: Array<{
+    channel: number;
+    frames: number;
+    /** 该信道累计空口时间（ms） */
+    airtimeMs: number;
+    /** 该信道的观测窗口（ms，未做 1s 兜底，便于用户判断采样是否够） */
+    windowMs: number;
+    utilPct: number;
+  }>;
+  /** 统计窗口是否达到 1s 下限；false 表示该 AP 的占用率属于短窗口估值，不能当拥塞证据 */
+  windowReliable?: boolean;
 }

@@ -100,6 +100,19 @@ export function DecryptedViewer() {
     [state.frames],
   );
 
+  // 覆盖面上的「暂不支持」必须显式说出来，否则用户只会看到「0 帧」并误以为是解密失败
+  const coverage = useMemo(() => {
+    let wpa3Bss = 0;
+    let tkip = 0;
+    let gtk = 0;
+    for (const f of state.frames) {
+      if (f.security === 'wpa3' || f.security === 'wpa2-wpa3' || f.security === 'owe') wpa3Bss++;
+      if (f.decKeySource === 'tkip') tkip++;
+      if (f.decKeySource === 'gtk') gtk++;
+    }
+    return { wpa3Bss, tkip, gtk, ptk: decrypted.length - tkip - gtk };
+  }, [state.frames, decrypted.length]);
+
   async function onExport() {
     if (exporting) return;
     setExporting(true);
@@ -140,6 +153,19 @@ export function DecryptedViewer() {
           {exporting ? '导出中…' : '导出明文 pcap'}
         </button>
       </header>
+
+      {coverage.wpa3Bss > 0 && (
+        <p className="shrink-0 border-b border-border/50 bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-400/90">
+          抓到 {coverage.wpa3Bss} 个 WPA3-SAE / OWE 相关帧：已识别加密体制，SAE 握手不参与离线解密，
+          这部分不计入「解密失败」。
+        </p>
+      )}
+
+      {decrypted.length > 0 && (
+        <p className="shrink-0 border-b border-border/50 bg-card/30 px-3 py-1 text-[10.5px] text-muted-foreground">
+          密钥来源：成对密钥 {coverage.ptk} 帧 · 组密钥 GTK {coverage.gtk} 帧 · TKIP {coverage.tkip} 帧
+        </p>
+      )}
 
       {exportMsg && (
         <p className="shrink-0 border-b border-border/50 bg-card/30 px-3 py-1.5 text-[11px] text-emerald-400/90">{exportMsg}</p>

@@ -114,3 +114,6 @@ obj/
 /core
 /.core.hmbtNy
 /.core.dump
+
+# 检索临时缓存
+.websearch/
