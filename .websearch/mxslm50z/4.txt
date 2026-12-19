@@ -1,8 +1,0 @@
-# WebSearch 完整正文
-# query: public 802.11 wifi pcap dataset multi STA single AP RTP audio traffic capture download 2026
-# index: 5
-
-1 to 1 of 1 Result
-
-Fladenmuller-Bateman, Anne; Syed, Mohammad Imran; Dias de Amorim, Marcelo, 2025, "Dataset of Wi-Fi packet captures including RSSI for different distances", https://doi.org/10.57745/HAOPHF, Recherche Data Gouv, V1
-The folder contains a dataset of Wi-Fi packet captures using a passive sniffing technique as described in : M. I. Syed, A. Fladenmuller, M. Dias de Amorim. Unity is strength: Improving Wi-Fi passive measurements through sniffer redundancy. Ad Hoc Networks, 2023, 151, pp.103287. h...
