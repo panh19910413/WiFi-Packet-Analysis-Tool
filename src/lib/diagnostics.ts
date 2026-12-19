@@ -5,6 +5,7 @@ import { getFrameBytes } from './pcap-parser';
 import { annotateContention } from './contention-anomaly';
 import { annotateRtp } from './rtp-anomaly';
 import { annotateRogueAp } from './bss-scan';
+import { riskOf } from './protocol-basis';
 
 type Ext = PcapFrame & { staMac?: string; apMac?: string; ssid?: string };
 
@@ -422,6 +423,15 @@ function detectCore(frames: Ext[], flows: StaApFlow[], byIdx: Map<number, Ext>):
       const last = out[out.length - 1];
       if (last && last.type === st && last.flowId === fid && f.index - last.frameIndex <= 5) {
         last.contextEnd = Math.min(f.index + 10, frames.length);
+        // 合并时把新帧追加进依据列表：同一异常在短窗口内反复出现，本身就提高了可信度，
+        // 依据帧不能被合并吞掉（否则连续 5 帧命中却只显示 1 个依据，报告上说不过去）
+        const extra = [f.index, ...collectRelated(byIdx, f, Math.max(1, f.index - 10), Math.min(frames.length, f.index + 10)).map((x) => x.index)];
+        const list = last.evidenceFrames ?? (last.evidenceFrames = last.frameIndex ? [last.frameIndex] : []);
+        for (const idx of extra) {
+          if (list.length >= 6) break;
+          if (!list.includes(idx)) list.push(idx);
+        }
+        if (last.confidence === 'low' && list.length >= 3) last.confidence = 'medium';
         continue; // 合并进上一个异常点
       }
       if (seen.has(`${bucket}|${f.index}`)) continue;
@@ -443,11 +453,22 @@ function detectCore(frames: Ext[], flows: StaApFlow[], byIdx: Map<number, Ext>):
         id: `A${out.length + 1}`, flowId: fid, frameIndex: f.index, type: st,
         severity: SEV[st], title: meta.title, conclusion: meta.why,
         evidence: quantified ?? buildEvidence(f, related), contextStart: ctxStart, contextEnd: ctxEnd, tsMs: f.tsMs,
+        // 可信度口径：量化证据 → 高；有同流旁证帧 → 中；仅单帧字段命中 → 待复核。
+        // 结论、证据、依据帧、误报风险四件事必须一起给出，否则工程师不敢直接拿去汇报。
+        confidence: confidenceOf(quantified, related.length),
+        evidenceFrames: [f.index, ...related.map((x) => x.index)].slice(0, 6),
+        riskNote: riskOf(st),
       });
       if (out.length > ANOMALY_CAP) return out; // 上限保护（大 PCAP 全量备份可调高，见 AGENTS.md）
     }
   }
   return out.sort((a, b) => a.tsMs - b.tsMs);
+}
+
+/** 结论可信度：quantified 是流级/AP 级的量化结论（带数字），related 是同流旁证帧数 */
+function confidenceOf(quantified: string | undefined, related: number): 'high' | 'medium' | 'low' {
+  if (quantified) return 'high';
+  return related >= 1 ? 'medium' : 'low';
 }
 
 function collectRelated(byIdx: Map<number, Ext>, center: Ext, s: number, e: number): Ext[] {

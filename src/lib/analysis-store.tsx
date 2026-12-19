@@ -20,6 +20,8 @@ import { detectStreamPatterns } from './stream-pattern';
 import { buildEvents } from './event-engine';
 import { attributeEvents } from './event-attribution';
 import { loadPcapFolder, makeMultiFileReader, type SourceFile } from './multi-file';
+import { getSessionRemoteUrl, saveSession, setSessionRemoteUrl, updateSessionUi, type PersistableHandle, type SessionSourceRef } from './session-store';
+import { makeRemoteHandle, probeRemote, verifyRemotePcap } from './remote-fetch';
 
 export interface AppState {
   summary: AnalysisSummary | null;
@@ -75,7 +77,9 @@ type Action =
   | { type: 'APPLY_KEYS_STREAM'; installed: Array<{ staMac: string; apMac: string; via: 'passphrase' | 'pmk'; micOk: boolean }>; lastError?: string }
   | { type: 'SELECT_GROUP'; id: string | null }
   | { type: 'PIN_GROUP'; bssid: string }
-  | { type: 'MERGE_EVENTS'; events: StreamEvent[] };
+  | { type: 'MERGE_EVENTS'; events: StreamEvent[] }
+  /** 会话恢复：仅结论快照（无帧字节）时直接还原视图，不假装能逐帧解码 */
+  | { type: 'RESTORE_SESSION'; summary: AnalysisSummary; events: StreamEvent[]; utilization: ApUtilization[]; flowId: string | null; anomalyId: string | null; groupId: string | null };
 
 /**
  * 解析完成后默认选中哪条流：优先异常最多的那条。
@@ -124,6 +128,19 @@ function reducer(s: AppState, a: Action): AppState {
     case 'SELECT_GROUP': return { ...s, activeGroupId: a.id };
     case 'PIN_GROUP': return { ...s, targetGroups: pinTargetGroup(s.targetGroups, a.bssid), activeGroupId: `tg_${a.bssid.replace(/:/g, '')}` };
     case 'MERGE_EVENTS': return { ...s, events: a.events };
+    case 'RESTORE_SESSION': {
+      // 只还原结论：frames 为空，协议树/解密/导出会走各自的空态分支，
+      // 绝不能把空帧数组当成「已解析 0 帧」的正常会话（否则报告里会写出 0 帧结论）
+      return {
+        ...s, parsing: false, parseError: null,
+        summary: a.summary, frames: a.summary.frames, byIdx: new Map(a.summary.frames.map((f) => [f.index, f])),
+        source: null, fileHandle: null, sourceFiles: [],
+        utilization: a.utilization, events: a.events,
+        selectedFlowId: a.flowId ?? pickDefaultFlow(a.summary.flows, a.summary.anomalies),
+        selectedAnomalyId: a.anomalyId, selectedFrameIndex: null,
+        activeGroupId: a.groupId, patterns: [], targetGroups: [],
+      };
+    }
     case 'MERGE_ANOMALIES': {
       // 流式补检回写：替换 anomalies 并同步各流异常计数
       if (!s.summary) return s;
@@ -418,6 +435,26 @@ export function AnalysisProvider({ children }: { children: ReactNode }) {
   useEffect(() => { setDecryptPump(dispatch); return () => setDecryptPump(null); }, [dispatch]);
   // 启动时恢复上次配置的结果输出目录（句柄存 IndexedDB，写入前再确认权限）
   useEffect(() => { void loadBackupDir(); }, []);
+  // 会话快照：解析完成后自动落库，关掉页面再打开可「继续上次分析」。
+  // 句柄来源优先（可完整还原），其次是远端直链，普通本地文件只能存结论快照。
+  useEffect(() => {
+    if (!state.summary || state.parsing) return;
+    const remote = getSessionRemoteUrl();
+    const source: SessionSourceRef = state.fileHandle
+      ? { kind: 'handle', handle: state.fileHandle as unknown as PersistableHandle }
+      : remote ? { kind: 'remote', url: remote } : { kind: 'file' };
+    void saveSession({
+      summary: state.summary,
+      utilization: state.utilization,
+      events: state.events,
+      source,
+      ui: { flowId: state.selectedFlowId, anomalyId: state.selectedAnomalyId, groupId: state.activeGroupId },
+    });
+  }, [state.summary, state.utilization, state.events, state.fileHandle, state.parsing]);
+  // 选中态单独轻量保存：点一条异常就重写整份快照（含 flows/anomalies）代价太高
+  useEffect(() => {
+    void updateSessionUi({ flowId: state.selectedFlowId, anomalyId: state.selectedAnomalyId, groupId: state.activeGroupId });
+  }, [state.selectedFlowId, state.selectedAnomalyId, state.activeGroupId]);
   const value = useMemo(() => ({ state, dispatch }), [state]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
@@ -631,21 +668,66 @@ export function downloadDemoScenarioPcap(id: string): void {
   });
 }
 
+/** 远端直链整载内存的上限：超过就必须走 Range 流式，否则标签页直接被吃空 */
+const URL_MEMORY_CAP = 256 * 1024 * 1024;
+/** 探测超时：地址挂住时不能让工作台无限等待，必须给出明确失败 */
+const URL_PROBE_TIMEOUT_MS = 30_000;
+
+/** 从 URL 里取一个可读文件名（去掉 query，解码失败原样用） */
+function nameFromUrl(url: string): string {
+  const raw = url.split('?')[0].split('/').filter(Boolean).pop() || 'remote_capture.pcap';
+  try { return decodeURIComponent(raw); } catch { return raw; }
+}
+
+function fmtSize(n: number): string {
+  if (n >= 1073741824) return `${(n / 1073741824).toFixed(1)} GB`;
+  if (n >= 1048576) return `${(n / 1048576).toFixed(1)} MB`;
+  return `${Math.round(n / 1024)} KB`;
+}
+
 /**
  * URL 直链直接分析：供 `?pcapUrl=` 分享/验收入口复用，也方便把线上抓包地址直接灌进工作台。
+ * 先探测再取数：服务端支持 Range 时走流式索引（与本地大文件同一条链路），
+ * 不支持 Range 的小文件才整载；超过上限且无 Range 时明确报错，而不是把标签页拖死。
  * 失败统一走 PARSE_ERROR，由 ParseErrorBanner 常驻提示，不静默失败。
  */
 export async function loadPcapUrl(url: string, dispatch: (a: Action) => void) {
+  const ac = new AbortController();
+  const timer = setTimeout(
+    () => ac.abort(new DOMException(`拉取远端抓包超时（${URL_PROBE_TIMEOUT_MS / 1000}s 无响应）`, 'TimeoutError')),
+    URL_PROBE_TIMEOUT_MS,
+  );
   try {
-    const res = await fetch(url, { credentials: 'omit' });
+    const name = nameFromUrl(url);
+    // 登记来源：会话快照据此走「重新拉取即可完整还原」，重开页面不用再找文件
+    setSessionRemoteUrl(url);
+    const meta = await probeRemote(url, ac.signal);
+    if (!meta.size) throw new Error('无法获取远端抓包大小，请确认地址可访问且返回 Content-Length');
+    if (meta.rangeSupported) {
+      // 魔数校验放在建索引之前：地址填成 HTML 页面时立刻失败，不会先扫出一堆垃圾帧
+      const size = await verifyRemotePcap(url, ac.signal);
+      clearTimeout(timer);
+      await parseFileStreaming(makeRemoteHandle(url, size), name, size, dispatch);
+      return;
+    }
+    if (meta.size > URL_MEMORY_CAP) {
+      throw new Error(
+        `远端抓包 ${fmtSize(meta.size)} 且服务端不支持 Range，无法按块拉取；请改用支持 Range 的直接下载地址，
+或先下载到本地再拖入`,
+      );
+    }
+    const res = await fetch(url, { credentials: 'omit', signal: ac.signal });
     if (!res.ok) throw new Error(`拉取抓包失败（HTTP ${res.status}）`);
     const buf = await res.arrayBuffer();
-    const raw = url.split('?')[0].split('/').filter(Boolean).pop() || 'remote_capture.pcap';
-    let name = raw;
-    try { name = decodeURIComponent(raw); } catch { name = raw; }
     await parseFile(new File([buf], name, { type: 'application/vnd.tcpdump.pcap' }), dispatch);
   } catch (e) {
-    dispatch({ type: 'PARSE_ERROR', message: e instanceof Error ? e.message : String(e) });
+    // 超时被 abort 时各浏览器抛的错类型不一，统一换成可读文案
+    const msg = ac.signal.aborted
+      ? `拉取远端抓包超时（${URL_PROBE_TIMEOUT_MS / 1000}s 无响应）`
+      : e instanceof Error ? e.message : String(e);
+    dispatch({ type: 'PARSE_ERROR', message: msg });
+  } finally {
+    clearTimeout(timer);
   }
 }
 

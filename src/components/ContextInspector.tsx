@@ -16,6 +16,14 @@ const SEV_META = {
   info: { label: '提示', cls: 'bg-sky-500/15 text-sky-400 ring-sky-500/40' },
 } as const;
 
+// 可信度是第三条编码通道：颜色沿用语义（绿=可直接引用、灰=需旁证、橙=待复核），
+// 与严重度徽标并排显示，避免用户把「严重」误读成「确定是故障」
+const CONF_META = {
+  high: { label: '高可信', hint: '有流级/AP 级量化证据直接支撑，可直接引用', cls: 'bg-emerald-500/15 text-emerald-400 ring-emerald-500/40' },
+  medium: { label: '中·需旁证', hint: '单帧字段命中，同流窗口内有旁证帧；建议结合上下文复核', cls: 'bg-slate-400/15 text-slate-300 ring-slate-400/40' },
+  low: { label: '低·待复核', hint: '仅单帧字段命中，窗口内无旁证；引用前需人工确认', cls: 'bg-orange-500/15 text-orange-300 ring-orange-500/40' },
+} as const;
+
 function fmtTime(tsMs: number) {
   const d = new Date(tsMs);
   const p = (n: number, w = 2) => String(n).padStart(w, '0');
@@ -136,6 +144,14 @@ export function ContextInspector() {
       <div className="shrink-0 border-b border-border/70 p-3">
         <div className="mb-2 flex items-center gap-2">
           <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ring-1 ${sev.cls}`}>{sev.label}</span>
+          {(() => {
+            const c = CONF_META[anomaly.confidence ?? 'low'];
+            return (
+              <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium ring-1 ${c.cls}`} title={c.hint}>
+                {c.label}
+              </span>
+            );
+          })()}
           <span className="font-hex text-[11px] text-muted-foreground">{anomaly.id}</span>
           <span className="ml-auto font-hex text-[11px] text-muted-foreground">{fmtTime(anomaly.tsMs)}</span>
         </div>
@@ -150,6 +166,32 @@ export function ContextInspector() {
         <p className="mt-1.5 text-[10.5px] leading-relaxed text-muted-foreground">
           <span className="font-semibold text-foreground/70">证据映射：</span>{anomaly.evidence}
         </p>
+        {/* 依据帧：结论要能逐帧回溯。点击直接跳到该帧的协议解码，而不是让用户自己翻窗口 */}
+        {(anomaly.evidenceFrames?.length ?? 0) > 0 && (
+          <div className="mt-1.5 flex flex-wrap items-center gap-1">
+            <span className="text-[10px] font-semibold text-foreground/70">依据帧：</span>
+            {anomaly.evidenceFrames!.map((idx) => (
+              <button
+                key={idx}
+                onClick={() => selectFrame(state.selectedFrameIndex === idx ? null : idx)}
+                className={`rounded px-1 py-px font-hex text-[10px] transition-colors duration-150 ${
+                  state.selectedFrameIndex === idx
+                    ? 'bg-primary/25 text-primary ring-1 ring-primary/50'
+                    : 'bg-secondary/60 text-foreground/80 hover:bg-accent'
+                }`}
+                title={`跳到帧 #${idx} 的协议解码`}
+                aria-label={`查看依据帧 #${idx}`}
+              >
+                #{idx}
+              </button>
+            ))}
+          </div>
+        )}
+        {anomaly.riskNote && (
+          <p className="mt-1.5 rounded bg-orange-500/8 px-2 py-1.5 text-[10.5px] leading-relaxed text-orange-300/90 ring-1 ring-orange-500/25">
+            <span className="font-semibold">误报风险：</span>{anomaly.riskNote}
+          </p>
+        )}
         {basis && (
           <div className="mt-2 rounded border border-border/60 bg-secondary/30 px-2.5 py-2">
             <p className="mb-1 flex items-center gap-1 text-[10px] font-semibold tracking-wide text-muted-foreground">

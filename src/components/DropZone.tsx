@@ -7,6 +7,8 @@ import { parseFileStreaming } from '@/lib/analysis-store';
 import { pickPcapFolder } from '@/lib/folder-picker';
 import { DemoLibraryPanel } from './DemoLibraryPanel';
 import { RemoteSourcePanel } from './RemoteSourcePanel';
+import { ResumeBanner } from './ResumeBanner';
+import { setSessionRemoteUrl } from '@/lib/session-store';
 
 const ACCEPT_EXT = ['.pcap', '.pcapng', '.cap', '.dmp'];
 
@@ -41,6 +43,8 @@ export function DropZone() {
     const list = files ? Array.from(files) : [];
     if (import.meta.env.DEV) console.log('[DropZone] handleFolder 收到文件数=', list.length, '目录=', folderName, '首个=', list[0]?.name);
     if (!list.length) return;
+    // 本会话是本地文件来源：清掉可能残留的远端直链标记，否则会话快照会记成「可重新拉取」的远端源
+    setSessionRemoteUrl(null);
     const ac = new AbortController();
     abortRef.current = ac;
     setFolder({ done: 0, total: list.length, name: folderName, frames: 0 });
@@ -85,6 +89,7 @@ export function DropZone() {
       dispatch({ type: 'PARSE_ERROR', message: '请选择 .pcap / .pcapng 抓包文件' });
       return;
     }
+    setSessionRemoteUrl(null);
     // 超过阈值：整文件进内存必崩，自动改走流式句柄扫描
     if (file.size > STREAM_THRESHOLD && supportsStreaming()) {
       const ac = new AbortController();
@@ -136,6 +141,9 @@ export function DropZone() {
           backgroundSize: '48px 48px',
         }}
       />
+
+      {/* 上次分析提示：仅空态出现。远端/句柄来源可完整还原，本地普通文件只恢复结论 */}
+      <ResumeBanner />
 
       <div className="relative w-full max-w-xl">
         <div

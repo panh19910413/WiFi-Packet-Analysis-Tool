@@ -1,6 +1,10 @@
 // ============ 双抓包对比：同一场景优化前后并排比较 ============
 // 定位：调优（换信道 / 开聚合 / 降码率）到底有没有效果，靠单份抓包看不出来。
 // 这里把两份会话的同类指标按「AP + STA」对齐后逐项做差，直接给出改善/恶化结论。
+// 两层对齐：
+//   · 全局标量（本文件 buildSnapshot）—— 一眼看整体趋势；
+//   · 按 BSSID 对齐（buildApRows）—— 多 AP 场景下整体平均值会互相抵消，
+//     只有逐 BSSID 对比才能看出「是哪个 AP 变好了、哪个反而更差」。
 import type { AnalysisSummary, ApUtilization, PcapFrame } from '@/types/pcap';
 import { analyzeRtpStreams } from './rtp';
 import { frameAirtimeUs } from './airtime';
@@ -127,20 +131,27 @@ const METRICS: Array<{ key: keyof CompareSnapshot; label: string; unit: string; 
 /** 判定阈值：变化幅度小于该比例视为持平，避免把噪声当结论 */
 const FLAT_RATIO = 0.02;
 
+/** 单项做差（全局与按 AP 两层共用同一套阈值与方向语义） */
+function deltaOf(
+  key: string, label: string, unit: string, betterWhen: 'lower' | 'higher', b: number, a: number,
+): CompareDelta {
+  const delta = r1(a - b);
+  const deltaPct = b !== 0 ? r1(((a - b) / Math.abs(b)) * 100) : null;
+  const ratio = b !== 0 ? Math.abs(a - b) / Math.abs(b) : a === 0 ? 0 : 1;
+  let verdict: CompareDelta['verdict'] = 'flat';
+  if (ratio >= FLAT_RATIO) {
+    const worse = betterWhen === 'lower' ? a > b : a < b;
+    verdict = worse ? 'worsened' : 'improved';
+  }
+  return { key, label, unit, before: b, after: a, delta, deltaPct, betterWhen, verdict };
+}
+
 /** 逐项做差并给出结论 */
 export function diffSnapshots(before: CompareSnapshot, after: CompareSnapshot): CompareDelta[] {
   return METRICS.map((m) => {
     const b = Number(before[m.key]) || 0;
     const a = Number(after[m.key]) || 0;
-    const delta = r1(a - b);
-    const deltaPct = b !== 0 ? r1(((a - b) / Math.abs(b)) * 100) : null;
-    const ratio = b !== 0 ? Math.abs(a - b) / Math.abs(b) : a === 0 ? 0 : 1;
-    let verdict: CompareDelta['verdict'] = 'flat';
-    if (ratio >= FLAT_RATIO) {
-      const worse = m.betterWhen === 'lower' ? a > b : a < b;
-      verdict = worse ? 'worsened' : 'improved';
-    }
-    return { key: String(m.key), label: m.label, unit: m.unit, before: b, after: a, delta, deltaPct, betterWhen: m.betterWhen, verdict };
+    return deltaOf(String(m.key), m.label, m.unit, m.betterWhen, b, a);
   });
 }
 
@@ -153,4 +164,185 @@ export function summarizeDiff(deltas: CompareDelta[]): string {
   if (improved.length) parts.push(`${improved.length} 项改善（${improved.slice(0, 3).map((d) => d.label).join('、')}）`);
   if (worsened.length) parts.push(`${worsened.length} 项恶化（${worsened.slice(0, 3).map((d) => d.label).join('、')}）`);
   return parts.join('，') + '。';
+}
+
+// ============ 按 BSSID 对齐 ============
+// 同一份部署在不同时段抓包，AP 的 BSSID 是唯一稳定身份（SSID 会重名、信道会变、有时序漂移）。
+// 因此 AP 维度只用 BSSID 对齐，SSID/信道仅作展示与「配置是否变了」的提示。
+
+/** 单个 AP 在一份抓包里的可比指标 */
+export interface ApCompareRow {
+  bssid: string;
+  ssid?: string;
+  channel?: number;
+  frames: number;
+  anomalies: number;
+  airtimeUtilPct: number;
+  retryPct: number;
+  throughputKbps: number;
+  staCount: number;
+}
+
+/** AP 指标定义：key 同时用于取值与 CSV 列名 */
+export const AP_METRICS = [
+  { key: 'frames', label: '帧数', unit: '', betterWhen: 'higher' },
+  { key: 'anomalies', label: '异常', unit: '个', betterWhen: 'lower' },
+  { key: 'airtimeUtilPct', label: '利用率', unit: '%', betterWhen: 'lower' },
+  { key: 'retryPct', label: '重传率', unit: '%', betterWhen: 'lower' },
+  { key: 'throughputKbps', label: '吞吐', unit: 'kbps', betterWhen: 'higher' },
+] as const;
+
+/** 一个 AP 的对比结果；presence 用于表达「这个 AP 只在一边出现」 */
+export interface ApDeltaRow {
+  bssid: string;
+  ssid?: string;
+  channel?: number;
+  presence: 'both' | 'only-before' | 'only-after';
+  before?: ApCompareRow;
+  after?: ApCompareRow;
+  metrics: CompareDelta[];
+  verdict: 'improved' | 'worsened' | 'flat' | 'added' | 'removed';
+}
+
+/**
+ * 归并出每个 BSSID 的可比指标。
+ * frames 为空（会话从结论快照恢复、没有帧字节）时退化为按流聚合 + 利用率补充，
+ * 保证「重开页面接着看」的会话也能参与对比，而不是一片 0。
+ */
+export function buildApRows(
+  summary: AnalysisSummary,
+  frames: PcapFrame[],
+  utilization: ApUtilization[],
+): ApCompareRow[] {
+  const acc = new Map<string, { frames: number; retry: number; airtimeUs: number; stas: Set<string> }>();
+  const touch = (bssid: string) => {
+    let e = acc.get(bssid);
+    if (!e) {
+      e = { frames: 0, retry: 0, airtimeUs: 0, stas: new Set<string>() };
+      acc.set(bssid, e);
+    }
+    return e;
+  };
+  for (const f of frames) {
+    if (!f.apMac) continue;
+    const e = touch(f.apMac);
+    e.frames++;
+    if (f.retry) e.retry++;
+    e.airtimeUs += frameAirtimeUs(f);
+    if (f.staMac) e.stas.add(f.staMac);
+  }
+  const noFrames = frames.length === 0;
+  // 结论快照里没有帧字节，只能靠流自带的帧 index 列表还帧数；
+  // 同一帧可能被多条流引用，必须去重，否则会把 1 帧数成 2 帧。
+  const seenFrame = new Set<number>();
+  for (const fl of summary.flows) {
+    const e = touch(fl.apMac);
+    if (noFrames) {
+      for (const idx of fl.frames) {
+        if (seenFrame.has(idx)) continue;
+        seenFrame.add(idx);
+        e.frames++;
+      }
+      e.retry += fl.retransmits ?? 0;
+    }
+    if (fl.staMac) e.stas.add(fl.staMac);
+  }
+  // 只发 Beacon 的邻区 BSS 也要出现：改配置前后「邻区多了/少了」本身就是结论
+  for (const u of utilization) touch(u.apMac);
+
+  const apOfFlow = new Map<string, string>();
+  for (const fl of summary.flows) apOfFlow.set(fl.id, fl.apMac);
+  const anomaliesOfAp = new Map<string, number>();
+  for (const an of summary.anomalies) {
+    const ap = apOfFlow.get(an.flowId);
+    if (ap) anomaliesOfAp.set(ap, (anomaliesOfAp.get(ap) ?? 0) + 1);
+  }
+  const utilOf = new Map(utilization.map((u) => [u.apMac, u]));
+  const durationMs = Math.max(1, summary.captureEnd - summary.captureStart);
+  const flowOfAp = new Map<string, (typeof summary.flows)[number]>();
+  for (const fl of summary.flows) if (!flowOfAp.has(fl.apMac)) flowOfAp.set(fl.apMac, fl);
+
+  const out: ApCompareRow[] = [];
+  for (const [bssid, e] of acc) {
+    const u = utilOf.get(bssid);
+    const fl = flowOfAp.get(bssid);
+    out.push({
+      bssid,
+      ssid: u?.ssid ?? fl?.ssid,
+      channel: u?.channel,
+      frames: e.frames,
+      anomalies: anomaliesOfAp.get(bssid) ?? 0,
+      airtimeUtilPct: u ? u.airtimeUtilPct : r1((e.airtimeUs / 1000 / durationMs) * 100),
+      retryPct: u ? u.retryPct : e.frames ? r1((e.retry / e.frames) * 100) : 0,
+      throughputKbps: u?.throughputKbps ?? 0,
+      staCount: e.stas.size,
+    });
+  }
+  return out.sort((a, b) => b.frames - a.frames || a.bssid.localeCompare(b.bssid));
+}
+
+const AP_VERDICT_RANK: Record<ApDeltaRow['verdict'], number> = {
+  worsened: 0, improved: 1, flat: 2, removed: 3, added: 4,
+};
+
+/** 两份抓包按 BSSID 对齐做差；恶化项排在最前，方便直接看向哪里坏了 */
+export function diffApRows(before: ApCompareRow[], after: ApCompareRow[]): ApDeltaRow[] {
+  const bMap = new Map(before.map((r) => [r.bssid, r]));
+  const aMap = new Map(after.map((r) => [r.bssid, r]));
+  const keys = new Set<string>([...bMap.keys(), ...aMap.keys()]);
+  const rows: ApDeltaRow[] = [];
+  for (const bssid of keys) {
+    const b = bMap.get(bssid);
+    const a = aMap.get(bssid);
+    const presence: ApDeltaRow['presence'] = b && a ? 'both' : b ? 'only-before' : 'only-after';
+    const metrics = AP_METRICS.map((m) => deltaOf(m.key, m.label, m.unit, m.betterWhen, b ? b[m.key] : 0, a ? a[m.key] : 0));
+    const worsened = metrics.some((d) => d.verdict === 'worsened');
+    const improved = metrics.some((d) => d.verdict === 'improved');
+    const verdict: ApDeltaRow['verdict'] =
+      presence === 'only-after' ? 'added'
+        : presence === 'only-before' ? 'removed'
+          : worsened ? 'worsened'
+            : improved ? 'improved' : 'flat';
+    rows.push({ bssid, ssid: a?.ssid ?? b?.ssid, channel: a?.channel ?? b?.channel, presence, before: b, after: a, metrics, verdict });
+  }
+  return rows.sort(
+    (x, y) => AP_VERDICT_RANK[x.verdict] - AP_VERDICT_RANK[y.verdict] || (y.before?.frames ?? 0) - (x.before?.frames ?? 0),
+  );
+}
+
+/** CSV 单元格转义：逗号/引号/换行都要包起来，否则报告在 Excel 里会串列 */
+function csvCell(v: unknown): string {
+  const s = v === undefined || v === null ? '' : String(v);
+  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+const CSV_VERDICT: Record<string, string> = {
+  improved: '改善', worsened: '恶化', flat: '持平', added: '新增 AP', removed: '消失 AP',
+};
+
+/** 对比结论导出为 CSV（全局指标 + 逐 AP 明细同一张表，带 BOM 便于 Excel 直接打开） */
+export function buildCompareCsv(input: {
+  before: CompareSnapshot;
+  after: CompareSnapshot;
+  deltas: CompareDelta[];
+  apDeltas: ApDeltaRow[];
+}): string {
+  const lines: string[] = [];
+  lines.push(['范围', '对象', 'BSSID', 'SSID', '指标', '优化前', '优化后', '变化', '结论'].join(','));
+  for (const d of input.deltas) {
+    lines.push(['全局', '整份抓包', '', '', d.label, d.before, d.after, d.delta, CSV_VERDICT[d.verdict]].map(csvCell).join(','));
+  }
+  for (const ap of input.apDeltas) {
+    for (const d of ap.metrics) {
+      lines.push([
+        'AP', ap.ssid ?? ap.bssid, ap.bssid, ap.ssid ?? '', d.label,
+        d.before, d.after, d.delta, CSV_VERDICT[ap.verdict] ?? '',
+      ].map(csvCell).join(','));
+    }
+  }
+  lines.push('');
+  lines.push(csvCell(`# 优化前：${input.before.fileName}（${input.before.totalFrames} 帧）`));
+  lines.push(csvCell(`# 优化后：${input.after.fileName}（${input.after.totalFrames} 帧）`));
+  lines.push(csvCell('# 变化幅度小于 2% 视为持平；AP 维度按 BSSID 对齐，SSID/信道仅作配置变化提示。'));
+  return '\uFEFF' + lines.join('\r\n');
 }

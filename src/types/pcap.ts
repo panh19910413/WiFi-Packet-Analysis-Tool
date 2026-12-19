@@ -290,6 +290,17 @@ export interface AnomalyPoint {
   contextStart: number;     // 上下文窗口起始帧 index
   contextEnd: number;       // 上下文窗口结束帧 index
   tsMs: number;
+  /**
+   * 结论可信度。排障现场要把结论讲给同事听，必须先说清「这条有多硬」：
+   * high = 有量化证据（流级/AP 级计数直接支撑，如丢包率 4.2%、邻区占窗 18%）
+   * medium = 单帧字段命中，且同流上下文有旁证帧
+   * low = 仅单帧字段命中、窗口内无旁证，必须人工复核后才能写进结论
+   */
+  confidence?: 'high' | 'medium' | 'low';
+  /** 判定实际依据的帧序号（中心帧在前，最多 6 个）：结论要能逐帧回溯，而不是只有一句文字 */
+  evidenceFrames?: number[];
+  /** 该类结论的已知误报风险（取自 protocol-basis 的 FALSE_POSITIVE_RISK） */
+  riskNote?: string;
 }
 
 // ==================== P0：目标组 / 周期流 / 事件 / 校验 契约 ====================

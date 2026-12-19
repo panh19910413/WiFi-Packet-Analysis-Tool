@@ -8,6 +8,7 @@ import {
 } from '@/lib/remote-source';
 import { verifyRemotePcap, makeRemoteHandle } from '@/lib/remote-fetch';
 import { parseFileStreaming, useAnalysis } from '@/lib/analysis-store';
+import { setSessionRemoteUrl } from '@/lib/session-store';
 
 function fmtBytes(n: number): string {
   if (!n) return '未知';
@@ -67,6 +68,8 @@ export function RemoteSourcePanel() {
   async function onAnalyze(src: RemoteSource) {
     const url = buildRemoteUrl(src.baseUrl, src.path);
     const name = fileNameOf(url);
+    // 登记远端来源：会话快照据此走「重新拉取即可完整还原」，而不是退化成结论快照
+    setSessionRemoteUrl(url);
     const ac = new AbortController();
     abortRef.current = ac;
     setBusyId(src.id);
