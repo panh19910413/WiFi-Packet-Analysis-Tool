@@ -11,20 +11,25 @@ export type AsyncFrameBytesReader = (frame: PcapFrame) => Promise<Uint8Array | n
 const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('').toUpperCase();
 
 /**
- * RSN Key Descriptor（descVer=2）内各字段的固定偏移，均相对「描述符起点」。
- * 原实现的偏移整体错位（nonce@31、MIC@81、kedLen@79），与 IEEE 802.1X-2010 定义不符：
- * 真实抓包读出的 nonce 和 MIC 都是帧内随机字节，握手解析出来的 anonce/snonce 无法用于派生 PTK。
- *   type@0 ver@1 info@2-3 keyLen@4-5 replay@6-13 nonce@14-45 iv@46-61 rsc@62-69 keyId@70-77 MIC@78-93 kedLen@94-95 data@96
+ * RSN Key Descriptor 内各字段的固定偏移，均相对「描述符起点」。
+ * 描述符**没有独立的版本字节**——Key Descriptor Version 只是 Key Information 的低 3 位，
+ * 因此字段从 keyInfo@1 起紧密排布：
+ *   type@0 keyInfo@1-2 keyLen@3-4 replay@5-12 nonce@13-44 iv@45-60
+ *   rsc@61-68 keyId@69-76 MIC@77-92 kedLen@93-94 data@95
+ * 旧实现按 type@0/ver@1/info@2 的假布局编排，nonce/MIC/kedLen/data 全部 +1 偏移：
+ * 真实抓包（wpa-Induction.pcap）读出的 anonce/SNonce 与 MIC 都是错位字节，
+ * PTK 推导与 MIC 校验必然失败，只有共用同一张错表的内置合成场景能过。
  */
 const KD = {
-  replay: 6,
-  nonce: 14,
-  iv: 46,
-  rsc: 62,
-  keyId: 70,
-  mic: 78,
-  kedLen: 94,
-  data: 96,
+  keyInfo: 1,
+  replay: 5,
+  nonce: 13,
+  iv: 45,
+  rsc: 61,
+  keyId: 69,
+  mic: 77,
+  kedLen: 93,
+  data: 95,
 } as const;
 
 // ---------- HMAC-SHA1 / SHA1（用于 PMKID = HMAC-SHA1-128(PMK, "PMK Name" || AA || SPA)；
@@ -123,17 +128,38 @@ function parseEapol(d: Uint8Array, off: number): EapolInfo | null {
   if (d[off + 1] !== 0x03) return null; // packet type 3 = EAPOL-Key（唯一带 Key MIC 的类型）
   const bodyLen = (d[off + 2] << 8) | d[off + 3];
   const p = off + 4;
-  if (p + KD.data > d.length || bodyLen < KD.data - 1) return null;
+  if (p + KD.data > d.length || bodyLen < KD.data) return null;
   const descType = d[p];
   if (descType !== 0x02 && descType !== 0x01) return null; // IEEE 802.1X key descriptor（RSN / WPA）
-  const descVer = d[p + 1];
-  const keyInfo = (d[p + 2] << 8) | d[p + 3];
+  const keyInfo = (d[p + KD.keyInfo] << 8) | d[p + KD.keyInfo + 1];
+  // Key Descriptor Version 是 Key Information 低 3 位（真实帧实测 0x0A01/0x13CA/0x030A 的低 3 位为 1/2/2）
+  const descVer = keyInfo & 0x0007;
   const replay = d.subarray(p + KD.replay, p + KD.replay + 8);
   const nonce = d.subarray(p + KD.nonce, p + KD.nonce + 32);
   const mic = d.subarray(p + KD.mic, p + KD.mic + 16);
   const kedLen = (d[p + KD.kedLen] << 8) | d[p + KD.kedLen + 1];
   const keyData = d.subarray(p + KD.data, Math.min(d.length, p + KD.data + kedLen));
   return { descVer, keyInfo, replay, nonce, mic, keyData };
+}
+
+/**
+ * 帧原始字节 → 完整 EAPOL 帧（4B EAPOL 头起，长度以 EAPOL bodyLength 为准）。
+ * MIC 校验必须用这一份：Key MIC 覆盖整个 EAPOL 帧（含 4B 头），只拿描述符切片算与帧内 MIC 对不上。
+ * analysis-store 曾自己维护一份 findEapolOff，既不跳过 Radiotap（真实空口抓包 linktype 全是 127），
+ * 链路类型 1 又把起点多加 8 字节 —— 定位/切片口径必须只留这一份。
+ */
+export function eapolFrameOf(bytes: Uint8Array, linktype: number): Uint8Array | null {
+  const off = findEapol(bytes, linktype);
+  if (off < 0) return null;
+  const blen = (bytes[off + 2] << 8) | bytes[off + 3];
+  const end = Math.min(bytes.length, off + 4 + (blen > 0 ? blen : 124));
+  return bytes.subarray(off, end);
+}
+
+/** 帧原始字节 → Key Descriptor（EAPOL 头之后的 body）。仅用于读取字段，MIC 校验请用 eapolFrameOf */
+export function eapolBodyOf(bytes: Uint8Array, linktype: number): Uint8Array | null {
+  const frame = eapolFrameOf(bytes, linktype);
+  return frame ? frame.subarray(4) : null;
 }
 
 /** 主入口：扫描全部帧，聚合 STA↔AP 的 4-way handshake */
@@ -147,12 +173,18 @@ export function extractHandshakes(frames: PcapFrame[], readBytes: FrameBytesRead
     if (off < 0) continue;
     const info = parseEapol(bytes, off);
     if (!info) continue;
-    // 方向判定：msg1/msg3 来自 AP（Install bit 在 msg3），msg2/msg4 来自 STA
-    const fromAp = f.dir === 'dl' || (info.keyInfo & 0x0080) !== 0 && f.dir !== 'ul';
-    const isMsg1 = fromAp && !(info.keyInfo & 0x0040) && info.nonce.length === 32 && hasBits(info.nonce);
-    const isMsg3 = fromAp && (info.keyInfo & 0x0040) !== 0; // Install bit
-    const isMsg2 = !fromAp && !(info.keyInfo & 0x0040) && hasBits(info.mic);
-    const isMsg4 = !fromAp && (info.keyInfo & 0x0040) !== 0 || (!fromAp && !hasBits(info.mic) && !isMsg2);
+    // 方向判定：msg1/msg3 来自 AP，msg2/msg4 来自 STA。旧实现用 hasBits(info.mic) 判 msg2，
+    // 但 msg1 的 MIC 区本来就是全零 —— 读错偏移后它落到非零区，于是 msg1 被当成 msg2，
+    // 真实抓包把 ANonce 记成 SNonce，整条握手记录错位。改为按 Key Information 的 ACK/Install/Secure 位判定。
+    const fromAp = f.dir === 'dl';
+    const ack = (info.keyInfo & 0x0080) !== 0;
+    const install = (info.keyInfo & 0x0040) !== 0;
+    const hasMic = (info.keyInfo & 0x0100) !== 0;
+    const secure = (info.keyInfo & 0x0200) !== 0;
+    const isMsg1 = fromAp && ack && !install && hasBits(info.nonce);
+    const isMsg3 = fromAp && install && ack;
+    const isMsg2 = !fromAp && !install && hasMic;
+    const isMsg4 = !fromAp && !install && hasMic && secure;
     const key = `${f.staMac}|${f.apMac}`;
     let rec = map.get(key);
     if (!rec) {
@@ -171,7 +203,7 @@ export function extractHandshakes(frames: PcapFrame[], readBytes: FrameBytesRead
   }
   if (import.meta.env.DEV) {
     const full = list.filter((r) => r.complete).length;
-    console.log(`[eapol-extract] 握手 ${list.length} 组，完整(msg1+msg2) ${full} 组；描述符按 RSN 规范偏移解析（nonce@14 MIC@78）`);
+    console.log(`[eapol-extract] 握手 ${list.length} 组，完整(msg1+msg2) ${full} 组；描述符按 RSN 规范偏移解析（nonce@13 MIC@77，版本=keyInfo&7）`);
   }
   return list.sort((a, b) => (a.msg1Frame ?? 0) - (b.msg1Frame ?? 0));
 }

@@ -56,11 +56,13 @@ describe('WPA2 四次握手提取 + CCMP 端到端解密', () => {
     // CCMP 的 nonce/AAD 依赖真实 802.11 头（FC/A1/A2/SC/QoS TID），不再用「prio + 单个 MAC」的旧签名：
     // 旧签名无法表达 A1 与 Sequence Control，任何真实抓包都会因 AAD 不完整而 MIC 校验失败。
     // 帧是 QoS 数据帧（subtype 8）：头 24B + QoS 2B = 26B，CCMP header 紧随其后，body 从 34 起。
-    const pn = new Uint8Array([b[26], b[27], b[30], b[31], b[32], b[33]]);
+    // PN 在 nonce 里是 PN5..PN0（高位在前），CCMP 头存储是 PN0 在前，两者相反
+    const pn = new Uint8Array([b[33], b[32], b[31], b[30], b[27], b[26]]);
     const pt = ccmpDecrypt(tk, {
       fc: b.subarray(0, 2),
       a1: b.subarray(4, 10),
       a2: b.subarray(10, 16),
+      a3: b.subarray(16, 22),
       sc: b.subarray(22, 24),
       tid: b[24] & 0x0f,
     }, pn, b.subarray(34))!;

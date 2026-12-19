@@ -39,8 +39,8 @@ export interface DemoFrameInput {
   rawFrame?: Uint8Array;
   /** EAPOL-Key 描述符快捷构造：按四次握手 msg 编号生成标准 107B 描述符 */
   eapolMsg?: 1 | 2 | 3 | 4;
-  /** 真实 MIC 计算回调（传入 key descriptor body，返回 16B MIC） */
-  eapolMicFn?: (body: Uint8Array) => Uint8Array;
+  /** 收到「整个 EAPOL 帧」（EAPOL 头起），返回 16B MIC；版本不支持时返回 null */
+  eapolMicFn?: (eapolFrame: Uint8Array) => Uint8Array | null;
   eapolAnonce?: string; // hex，msg1/msg3 携带
   eapolSnonce?: string; // hex，msg2 携带
   eapolMic?: string;    // hex 32B，msg2/msg3/msg4 携带
@@ -167,13 +167,22 @@ export function buildFrame(o: DemoFrameInput): Uint8Array {
 function eapolFrame(o: DemoFrameInput): Uint8Array {
   const m = o.eapolMsg!;
   const fromAp = m === 1 || m === 3;
-  const keyInfo = (m === 2 || m === 4 ? 0x0002 : 0x0080) | (m === 3 ? 0x0040 : 0) | (m === 4 ? 0x0140 : 0) | 0x0008;
+  // Key Information 按 RSN 规范逐位构造（低 3 位=描述符版本 2/CCMP，bit3=Pairwise，
+  // bit6=Install，bit7=ACK，bit8=MIC，bit9=Secure）。
+  // 旧实现漏了 bit8(MIC)：msg2/msg4 因此没有 MIC 位，而提取侧按规范用 keyInfo&0x0100 判 msg2，
+  // 内置场景合成出的握手永远只有 msg1、完整组恒为 0。
+  const keyInfo =
+    0x0002 | 0x0008
+    | ((m === 2 || m === 4) ? 0x0100 : 0) // Key MIC
+    | ((m === 1 || m === 3) ? 0x0080 : 0) // ACK
+    | (m === 3 ? 0x0040 : 0) // Install
+    | (m === 4 ? 0x0200 : 0); // Secure
   const ked = o.eapolKed ?? (m === 3 ? 96 : 0);
-  // RSN Key Descriptor 规范布局（802.1X-2010 / WPA2，descVer=2）：
-  // type@0 ver@1 info@2 keyLen@4 replay@6(8B) nonce@14 iv@46 rsc@62 keyId@70 **MIC@78(16B)** kedLen@94 data@96
-  // 旧实现按 replay(1B)+iv+rsc+nonce+ivp 的简化顺序排布，MIC 落在 80 而非规范的 78，
-  // 合成的密文/握手与真实抓包口径不一致，校验侧按规范读必然错位。
-  const bodyLen = 96 + ked;
+  // RSN Key Descriptor 规范布局（802.1X-2010，版本是 Key Information 低 3 位而非独立字节）：
+  // type@0 keyInfo@1-2 keyLen@3-4 replay@5(8B) nonce@13(32B) iv@45 rsc@61 keyId@69 **MIC@77(16B)** kedLen@93 data@95
+  // 旧实现多写了一个「descriptor version @1」字节，nonce/MIC/kedLen/data 全部 +1 偏移，
+  // 与真实抓包不一致（内置场景因共用同一张错表而自洽，真实抓包一律对不上）。
+  const bodyLen = 95 + ked;
   const snap = 8;
   const eapol = new Uint8Array(snap + 4 + bodyLen);
   let p = 0;
@@ -186,28 +195,28 @@ function eapolFrame(o: DemoFrameInput): Uint8Array {
   eapol[snap] = 0x02; eapol[snap + 1] = 0x03;
   eapol[snap + 2] = bodyLen >> 8; eapol[snap + 3] = bodyLen & 0xff;
   p = descStart; // 描述符从 snap+4 起写入
-  eapol[p++] = 0x02; // descriptor type RSN @0
-  eapol[p++] = 0x03; // descriptor version 2 = WPA2 @1
-  eapol[p++] = keyInfo >> 8; eapol[p++] = keyInfo & 0xff; // key information @2..3
-  eapol[p++] = 0; eapol[p++] = 0; // key length @4..5
-  eapol[p + 7] = m; p += 8; // replay counter @6..13（8B；末字节记 msg 号，便于对照握手）
+  eapol[p++] = 0x02; // key descriptor type = RSN @0
+  // Key Information @1..2：版本 2（CCMP）在低 3 位，与真实帧 0x0a01/0x13ca 同构
+  eapol[p++] = keyInfo >> 8; eapol[p++] = keyInfo & 0xff;
+  eapol[p++] = 0; eapol[p++] = 0; // key length @3..4
+  eapol[p + 7] = m; p += 8; // replay counter @5..12（8B；末字节记 msg 号，便于对照握手）
   const an = hexToBytesLocal(o.eapolAnonce ?? ''); const sn = hexToBytesLocal(o.eapolSnonce ?? '');
-  eapol.set((fromAp ? an : sn).subarray(0, 32), p); p += 32; // key nonce @14..45（msg1/3=ANonce，msg2/4=SNonce；msg4 全零）
-  p += 16; // key IV @46..61（随构造保持全零）
-  p += 8; // key RSC @62..69
-  p += 8; // key ID @70..77
+  eapol.set((fromAp ? an : sn).subarray(0, 32), p); p += 32; // key nonce @13..44（msg1/3=ANonce，msg2/4=SNonce；msg4 全零）
+  p += 16; // key IV @45..60（随构造保持全零）
+  p += 8; // key RSC @61..68
+  p += 8; // key ID @69..76
   if (o.eapolMicFn) {
-    // 真实 MIC：body = key descriptor（descStart 起）。先把 MIC 区 78..93 清零再计算，最后写回同一位置。
-    // 偏移 78 是 RSN Key Descriptor 的规范位置（旧实现按 80 写，等于把 keyId 尾部当作 MIC 前 2 字节）。
-    eapol.fill(0, descStart + 78, descStart + 94);
-    const body = eapol.subarray(descStart);
-    const mic = o.eapolMicFn(body);
-    eapol.set(mic.subarray(0, 16), descStart + 78);
+    // 真实 MIC：回调收到「整个 EAPOL 帧」（EAPOL 头起，与校验侧 verifyEapolMic 完全同口径）。
+    // MIC 区先清零再计算，最后写回同一位置。偏移必须用 p（= descStart+77）而不是 snap+77：
+    // 描述符起点在 snap+4，写 snap+77 会整体前移 4 字节，帧内 MIC 与校验侧读到的位置对不上。
+    eapol.fill(0, p, p + 16);
+    const mic = o.eapolMicFn(eapol.subarray(snap));
+    if (mic) eapol.set(mic.subarray(0, 16), p);
   } else {
     eapol.set(hexToBytesLocal(o.eapolMic ?? '').subarray(0, 16), p);
   }
-  p += 16; // key MIC @78..93
-  eapol[p++] = ked >> 8; eapol[p++] = ked & 0xff; // key data length @94..95
+  p += 16; // key MIC @77..92
+  eapol[p++] = ked >> 8; eapol[p++] = ked & 0xff; // key data length @93..94
   if (ked) {
     // GTK IE：id=254 len=... 简化填充
     for (let i = 0; i < ked; i++) eapol[p++] = (i * 7) & 0xff;

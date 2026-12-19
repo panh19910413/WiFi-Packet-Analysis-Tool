@@ -8,8 +8,8 @@ import { buildSubPcapFromSegments } from './pcap-export';
 import { outputArtifact } from './output-store';
 import { buildSamplePcap } from './sample-data';
 import { DEMO_SCENARIOS, buildDemoPcap } from './demo-library';
-import { extractHandshakes, extractHandshakesAsync, makeFrameReader } from './eapol-extract';
-import { derivePmk, derivePtk, verifyEapolMic, computePmkid, hexToBytes, bytesToHex, macToBytes } from './wpa-crypto';
+import { extractHandshakes, extractHandshakesAsync, makeFrameReader, eapolFrameOf } from './eapol-extract';
+import { derivePmk, derivePtk, verifyEapolMic, eapolKeyVersion, computePmkid, hexToBytes, bytesToHex, macToBytes } from './wpa-crypto';
 import { cacheTemporalKey, ccmpDecryptFrames, ccmpDecryptFramesAsync, ccmpDecryptFramesViaReader, clearTkCache } from './ccmp-run';
 import { analyzeApUtilization } from './ap-utilization';
 import { scanPcapIndex, makeAsyncFrameReader, readRawRange, STREAM_THRESHOLD, type FsaFileHandle } from './pcap-index';
@@ -328,9 +328,10 @@ function runKeys(s: AppState): AppState {
       const ptk = derivePtk(pmk, macToBytes(hs.apMac), macToBytes(hs.staMac), hexToBytes(hs.anonce), hexToBytes(hs.snonce));
       const f = s.frames.find((x) => x.index === hs.msg2Frame);
       if (!f) continue;
-      const body = s.source ? eapolBodyOf(s.source, f) : eapolBodyOfMulti(s.sourceFiles, f);
-      if (!body) continue;
-      if (verifyEapolMic(ptk.subarray(0, 16), body)) {
+      const eapol = s.source ? eapolFrameLocal(s.source, f) : eapolFrameMulti(s.sourceFiles, f);
+      if (!eapol) continue;
+      if (verifyEapolMic(ptk.subarray(0, 16), eapol)) {
+        if (import.meta.env.DEV) console.log('[analysis-store] MIC 校验通过', hs.staMac, '↔', hs.apMac, 'EAPOL 帧长=' + eapol.length, '版本=' + eapolKeyVersion(eapol), 'linktype=' + f.linktype);
         if (hs.msg1Frame) hs.pmkid = bytesToHex(computePmkid(pmk, macToBytes(hs.apMac), macToBytes(hs.staMac)));
         cacheTemporalKey(hs.staMac, hs.apMac, pmk, hs);
         if (!pairs.some((p) => p.staMac === hs.staMac && p.apMac === hs.apMac)) {
@@ -377,9 +378,12 @@ async function runKeysStream(
       const ptk = derivePtk(pmk, macToBytes(hs.apMac), macToBytes(hs.staMac), hexToBytes(hs.anonce), hexToBytes(hs.snonce));
       const f = s.frames.find((x) => x.index === hs.msg2Frame);
       if (!f) continue;
-      const body = await eapolBodyOfAsync(readFrame, f);
-      if (!body) continue;
-      if (verifyEapolMic(ptk.subarray(0, 16), body)) {
+      const bytes = await readFrame(f);
+      if (!bytes) continue;
+      const eapol = eapolFrameOf(bytes, f.linktype);
+      if (!eapol) continue;
+      if (verifyEapolMic(ptk.subarray(0, 16), eapol)) {
+        if (import.meta.env.DEV) console.log('[analysis-store] MIC 校验通过（流式）', hs.staMac, '↔', hs.apMac, 'EAPOL 帧长=' + eapol.length, '版本=' + eapolKeyVersion(eapol));
         cacheTemporalKey(hs.staMac, hs.apMac, pmk, hs);
         if (!pairs.some((p) => p.staMac === hs.staMac && p.apMac === hs.apMac)) {
           pairs.push({ staMac: hs.staMac, apMac: hs.apMac, via: key.kind, micOk: true });
@@ -391,49 +395,16 @@ async function runKeysStream(
   return { installed: pairs, lastError: err };
 }
 
-/** 流式模式 EAPOL body：按需读盘取帧字节后走同口径切片 */
-async function eapolBodyOfAsync(readFrame: (f: PcapFrame) => Promise<Uint8Array | null>, f: PcapFrame): Promise<Uint8Array | null> {
-  const bytes = await readFrame(f);
-  if (!bytes) return null;
-  const off = findEapolOff(bytes, f.linktype);
-  if (off < 0) return null;
-  const blen = (bytes[off + 2] << 8) | bytes[off + 3];
-  const start = off + 4;
-  const end = Math.min(bytes.length, start + (blen > 0 ? blen : 124));
-  return bytes.subarray(start, end);
-}
-
-function eapolBodyOf(source: ArrayBuffer, f: PcapFrame): Uint8Array | null {
+/** 单源会话：按帧偏移取字节后走统一 EAPOL 定位（linktype 随帧记录携带，Radiotap/Prism 都在此跳过） */
+function eapolFrameLocal(source: ArrayBuffer, f: PcapFrame): Uint8Array | null {
   const bytes = getFrameBytes(source, f);
-  if (!bytes) return null;
-  return eapolBodyFromBytes(bytes, f);
+  return bytes ? eapolFrameOf(bytes, f.linktype) : null;
 }
 
 /** 多文件会话：按 sourceFileId 路由到对应源文件取帧字节 */
-function eapolBodyOfMulti(files: SourceFile[], f: PcapFrame): Uint8Array | null {
+function eapolFrameMulti(files: SourceFile[], f: PcapFrame): Uint8Array | null {
   const bytes = makeMultiFileReader(files)(f);
-  if (!bytes) return null;
-  return eapolBodyFromBytes(bytes, f);
-}
-
-function eapolBodyFromBytes(bytes: Uint8Array, f: PcapFrame): Uint8Array | null {
-  const off = findEapolOff(bytes, f.linktype);
-  if (off < 0) return null;
-  // off = SNAP 起点（hdr+8）；EAPOL 头占 4B，key descriptor body 从 off+12 起、长度以 EAPOL bodyLength 为准，与合成侧口径一致
-  const blen = (bytes[off + 2] << 8) | bytes[off + 3];
-  const start = off + 4;
-  const end = Math.min(bytes.length, start + (blen > 0 ? blen : 124));
-  return bytes.subarray(start, end);
-}
-
-function findEapolOff(d: Uint8Array, lt: number): number {
-  if (lt === 1) return ((d[12] << 8) | d[13]) === 0x888e ? 14 + 8 : -1;
-  if (d.length < 24) return -1;
-  const fc = d[0] | (d[1] << 8);
-  const hdr = (fc & 0x0100) && (fc & 0x0200) ? 30 : 24;
-  if (d.length < hdr + 10) return -1;
-  if (d[hdr] === 0xaa && d[hdr + 1] === 0xaa && ((d[hdr + 6] << 8) | d[hdr + 7]) === 0x888e) return hdr + 8;
-  return -1;
+  return bytes ? eapolFrameOf(bytes, f.linktype) : null;
 }
 
 const Ctx = createContext<{ state: AppState; dispatch: (a: Action) => void } | null>(null);

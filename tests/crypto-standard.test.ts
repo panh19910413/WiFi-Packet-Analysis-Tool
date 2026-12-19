@@ -16,71 +16,42 @@ import {
 
 const buf = (u: Uint8Array) => Buffer.from(u);
 
-/** 用 OpenSSL 单块 ECB 加密构造标准 AES-128 原语 */
-function refEcb(key: Uint8Array, block: Buffer): Buffer {
-  const c = createCipheriv('aes-128-ecb', buf(key), null);
-  c.setAutoPadding(false);
-  return Buffer.concat([c.update(block), c.final()]);
-}
-
-/** RFC 3610 / 802.11 CCMP 参照实现（全部基于 OpenSSL AES） */
+/**
+ * RFC 3610 / 802.11 CCMP 参照实现：直接调 OpenSSL 的 aes-128-ccm 模式。
+ * CCMP 的 nonce 固定 13B（L=2）、tag 8B，与 CCM 参数完全对应，因此能让标准库本身当裁判，
+ * 避免「自己写一份 CBC-MAC 再和自己对齐」的自洽陷阱——曾经的实现漏了 S_0 掩码，
+ * 与自写参考实现一起错，只有换成标准库才暴露出真实帧全部认证失败。
+ */
 function refCcmp(tk: Uint8Array, hdr: CcmpHeader, pn: Uint8Array, plain: Uint8Array): Buffer {
   const nonce = Buffer.alloc(13);
   nonce[0] = hdr.tid & 0x0f;
   nonce.set(buf(hdr.a2).subarray(0, 6), 1);
   nonce.set(buf(pn).subarray(0, 6), 7);
-  const aadLen = hdr.a4 ? 30 : 22;
+  const aadLen = hdr.a4 ? 28 : 22;
   const aad = Buffer.alloc(aadLen);
   aad[0] = hdr.fc[0];
-  aad[1] = hdr.fc[1] & ~0x40;
+  // 只清 Retry/PwrMgmt/MoreData，Protected 位保留（与真实抓包实测一致）
+  aad[1] = hdr.fc[1] & 0xc7;
   aad.set(buf(hdr.a1).subarray(0, 6), 2);
   aad.set(buf(hdr.a2).subarray(0, 6), 8);
-  aad[14] = hdr.sc[0] & 0x0f;
-  aad[15] = 0;
-  if (hdr.a4) aad.set(buf(hdr.a4).subarray(0, 6), 16);
+  aad.set(buf(hdr.a3).subarray(0, 6), 14);
+  // SC 位于 AAD 末尾，序号与分片号一并清零
+  aad[aadLen - 2] = 0;
+  aad[aadLen - 1] = 0;
+  if (hdr.a4) aad.set(buf(hdr.a4).subarray(0, 6), 20);
 
-  const msgLen = plain.length;
-  const b0 = Buffer.alloc(16);
-  b0[0] = 0x59;
-  nonce.copy(b0, 1);
-  b0[14] = (msgLen >> 8) & 0xff;
-  b0[15] = msgLen & 0xff;
-
-  // CBC-MAC
-  let x = refEcb(tk, b0);
-  const aadBlock = Buffer.alloc(2 + aad.length + ((16 - ((2 + aad.length) % 16)) % 16));
-  aadBlock[0] = (aad.length >> 8) & 0xff;
-  aadBlock[1] = aad.length & 0xff;
-  aad.copy(aadBlock, 2);
-  const feed = (data: Buffer) => {
-    for (let i = 0; i < data.length; i += 16) {
-      const blk = Buffer.alloc(16);
-      data.copy(blk, 0, i, Math.min(i + 16, data.length));
-      x = refEcb(tk, Buffer.from(x.map((v, k) => v ^ blk[k])));
-    }
-  };
-  feed(aadBlock);
-  feed(Buffer.from(plain));
-
-  // CTR
-  const ct = Buffer.alloc(msgLen);
-  for (let i = 0, blk = 1; i < msgLen; i += 16, blk++) {
-    const a = Buffer.alloc(16);
-    a[0] = 0x01;
-    nonce.copy(a, 1);
-    a[14] = (blk >> 8) & 0xff;
-    a[15] = blk & 0xff;
-    const ks = refEcb(tk, a);
-    for (let j = 0; j < Math.min(16, msgLen - i); j++) ct[i + j] = plain[i + j] ^ ks[j];
-  }
-  const out = Buffer.concat([ct, Buffer.from(x.subarray(0, 8))]);
-  return out;
+  const len = plain.length;
+  const c = createCipheriv('aes-128-ccm', buf(tk), nonce, { authTagLength: 8, plaintextLength: len });
+  c.setAAD(aad, { plaintextLength: len });
+  const ct = Buffer.concat([c.update(Buffer.from(plain)), c.final()]);
+  return Buffer.concat([ct, c.getAuthTag()]);
 }
 
 const HDR: CcmpHeader = {
   fc: Uint8Array.of(0x88, 0x41), // QoS 数据帧 + Protected + toDS
   a1: hexToBytes('9c2f71a45008'),
   a2: hexToBytes('a483e72b1c9f'),
+  a3: hexToBytes('9c2f71a4500a'),
   sc: Uint8Array.of(0x3c, 0x01),
   tid: 5,
 };
@@ -142,17 +113,24 @@ describe('密码学标准对照', () => {
     expect(a.length).toBe(96);
   });
 
-  it('EAPOL MIC 使用描述符偏移 78（而非 80）', () => {
+  it('EAPOL MIC 覆盖整个 EAPOL 帧，描述符内偏移 77', () => {
     const kck = new Uint8Array(16).fill(0xaa);
-    const body = new Uint8Array(100).fill(0x11);
-    body.fill(0, 78, 94);
-    const mic = computeEapolMic(kck, body);
-    const withMic = body.slice();
-    withMic.set(mic, 78);
+    // 完整 EAPOL 帧：4B 头（02 03 = PAE v2 + EAPOL-Key）+ Key Descriptor
+    const frame = new Uint8Array(4 + 100);
+    frame[0] = 0x02; frame[1] = 0x03; frame[3] = 100;
+    frame.fill(0x11, 4);
+    frame[5] = 0x01; frame[6] = 0x0a; // Key Information 0x010a：MIC 位 + 版本 2（HMAC-SHA1）
+    frame.fill(0, 4 + 77, 4 + 93);
+    const mic = computeEapolMic(kck, frame);
+    expect(mic).not.toBeNull();
+    const withMic = frame.slice();
+    withMic.set(mic!, 4 + 77);
     expect(verifyEapolMic(kck, withMic)).toBe(true);
-    // 旧口径 80..96 写回必须失败：证明偏移已切到规范位置
-    const wrong = body.slice();
-    wrong.set(mic, 80);
+    // 旧口径（只算描述符切片）必须失败：证明 MIC 已覆盖到 4B EAPOL 头
+    expect(verifyEapolMic(kck, withMic.subarray(4))).toBe(false);
+    // 旧偏移 78 写回必须失败
+    const wrong = frame.slice();
+    wrong.set(mic!, 4 + 78);
     expect(verifyEapolMic(kck, wrong)).toBe(false);
   });
 });

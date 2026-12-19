@@ -127,37 +127,47 @@ describe('PMKID（HMAC-SHA1-128）', () => {
 });
 function PMK_LOCAL(): Uint8Array { return derivePmk('password', 'salt'); }
 
-describe('EAPOL-Key MIC 校验（HMAC-MD5-128）', () => {
-  // 自洽性用例：以 KCK 对 body[MIC 区]=0 的帧体计算 MIC 回填 → verifyEapolMic 必须通过；篡改必须失败。
-  // MIC 位于 Key Descriptor 偏移 78..93（规范布局），旧实现按 80..95 读写属错位。
+describe('EAPOL-Key MIC 校验（覆盖整个 EAPOL 帧，算法按版本分派）', () => {
+  // 真实抓包口径：MIC 覆盖「4B EAPOL 头 + Key Descriptor」，描述符内 MIC@77..92，
+  // 版本是 Key Information 低 3 位（v1=TKIP/HMAC-MD5，v2=CCMP/HMAC-SHA1，v3=AES-CMAC 不支持）。
+  // 旧实现固定 HMAC-MD5 + 只算描述符切片 + 偏移 78，三项都不成立：wpa-Induction.pcap 的 msg2
+  // 用 v2 的 HMAC-SHA1 才能复现帧内 MIC（a462a702…），这也是真实抓包解密恒失败的直接原因。
   const kck = hexToBytes('5B9C1E2D3F405162738495A6B7C8D9E0');
-  const mkBody = (): Uint8Array => {
-    const body = new Uint8Array(121);
-    for (let i = 0; i < body.length; i++) body[i] = (i * 7 + 3) & 0xff;
-    body.fill(0, EAPOL_MIC_OFFSET, EAPOL_MIC_OFFSET + 16);
-    return body;
+  const mkFrame = (ver: number): Uint8Array => {
+    const frame = new Uint8Array(4 + 117);
+    frame[0] = 0x02; frame[1] = 0x03; frame[2] = 0; frame[3] = 117;
+    for (let i = 4; i < frame.length; i++) frame[i] = (i * 7 + 3) & 0xff;
+    frame[4] = 0x02; // RSN key descriptor
+    frame[5] = (0x0100 | ver) >> 8; frame[6] = (0x0100 | ver) & 0xff; // MIC 位 + 版本
+    frame.fill(0, 4 + EAPOL_MIC_OFFSET, 4 + EAPOL_MIC_OFFSET + 16);
+    return frame;
   };
-  it('MIC 偏移常量为规范值 78', () => {
-    expect(EAPOL_MIC_OFFSET).toBe(78);
+  it('MIC 偏移常量为描述符内 77', () => {
+    expect(EAPOL_MIC_OFFSET).toBe(77);
   });
-  it('MIC 回填后校验通过，篡改帧体或 MIC 均拒绝', () => {
+  it('v2（CCMP）用 HMAC-SHA1-128，与 Node crypto 参考一致', () => {
     const { createHmac: ch } = require('crypto') as typeof import('crypto');
-    const body = mkBody();
-    const mac = new Uint8Array(ch('md5', kck).update(body).digest().subarray(0, 16));
-    body.set(mac, EAPOL_MIC_OFFSET);
-    console.log('[crypto-regress] EAPOL MIC verify =', verifyEapolMic(kck, body));
-    expect(verifyEapolMic(kck, body)).toBe(true);
-    const tampered = new Uint8Array(body); tampered[10] ^= 0x01;
+    const frame = mkFrame(2);
+    const ref = new Uint8Array(ch('sha1', kck).update(frame).digest().subarray(0, 16));
+    const mic = computeEapolMic(kck, frame)!;
+    expect(H(mic)).toBe(H(ref));
+    frame.set(mic, 4 + EAPOL_MIC_OFFSET);
+    console.log('[crypto-regress] v2 EAPOL MIC verify =', verifyEapolMic(kck, frame));
+    expect(verifyEapolMic(kck, frame)).toBe(true);
+    const tampered = new Uint8Array(frame); tampered[10] ^= 0x01;
     expect(verifyEapolMic(kck, tampered)).toBe(false);
-    const micBad = new Uint8Array(body); micBad[EAPOL_MIC_OFFSET] ^= 0xff;
+    const micBad = new Uint8Array(frame); micBad[4 + EAPOL_MIC_OFFSET] ^= 0xff;
     expect(verifyEapolMic(kck, micBad)).toBe(false);
   });
-  it('computeEapolMic 与 verifyEapolMic 同口径（MIC 区自清零）', () => {
-    const body = mkBody();
-    const mic = computeEapolMic(kck, body);
-    const filled = new Uint8Array(body);
-    filled.set(mic, EAPOL_MIC_OFFSET);
-    expect(verifyEapolMic(kck, filled)).toBe(true);
+  it('v1（TKIP）用 HMAC-MD5-128，与 Node crypto 参考一致', () => {
+    const { createHmac: ch } = require('crypto') as typeof import('crypto');
+    const frame = mkFrame(1);
+    const ref = new Uint8Array(ch('md5', kck).update(frame).digest().subarray(0, 16));
+    expect(H(computeEapolMic(kck, frame)!)).toBe(H(ref));
+  });
+  it('v3（AES-CMAC）不支持时返回 null 且不误判通过', () => {
+    expect(computeEapolMic(kck, mkFrame(3))).toBeNull();
+    expect(verifyEapolMic(kck, mkFrame(3))).toBe(false);
   });
 });
 

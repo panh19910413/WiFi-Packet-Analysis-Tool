@@ -25,20 +25,29 @@ export function getCachedTk(staMac: string, apMac: string): Uint8Array | null {
   return tkCache.get(`${staMac}|${apMac}`) ?? null;
 }
 
-/** 单帧 CCMP 参数：802.11 头字段 + PN + CCMP 头偏移（解密与明文导出共用同一套解析口径） */
+/** 单帧 CCMP 参数：802.11 头字段 + PN + CCMP 头偏移 + 密文区（解密与明文导出共用同一套解析口径） */
 export interface CcmpFrameParams {
   hdr: CcmpHeader;
+  /** PN，已按 nonce 要求的 PN5..PN0 顺序排好 */
   pn: Uint8Array;
-  /** CCMP 头（8B）在原始帧内的偏移，密文从 ccmpOff+8 起 */
+  /** CCMP 头（8B）在原始帧内的偏移 */
   ccmpOff: number;
+  /** 密文 + 8B ICV（已按 Radiotap FCS 标志剥离帧尾 4 字节） */
+  body: Uint8Array;
+  /** CCMP 头里的 Key ID：0=组播密钥配对的单播 TK，1..3=组播/管理帧的 GTK */
+  keyId: number;
 }
+
+/** Radiotap Flags 字段 bit4（F_FCS）：置位表示帧尾带 4 字节 FCS，必须先剥掉再解密 */
+const RT_FLAG_FCS = 0x10;
 
 /**
  * 从原始 802.11 帧解析 CCMP 所需的全部字段。
- * CCMP 的 AAD 需要 A1/A2/SC/A4，nonce 需要 TID 与 TA —— 只传一个 A2 无法构造出能通过
+ * CCMP 的 AAD 需要 FC/A1/A2/A3/SC/A4，nonce 需要 TID 与 A2 —— 只传一个 A2 无法构造出能通过
  * MIC 校验的输入，所以统一在这里按规范解析，decrypted-export 复用同一份实现。
+ * @param radiotapFlags 调用方传入的 PcapFrame.flags（Radiotap Flags 位图），用于判断是否剥离 FCS
  */
-export function ccmpParamsOf(bytes: Uint8Array, linktype = 0): CcmpFrameParams | null {
+export function ccmpParamsOf(bytes: Uint8Array, linktype = 0, radiotapFlags = 0): CcmpFrameParams | null {
   // linktype 127 的帧字节以 Radiotap 头开头：不先跳过，d[0] 会被当成 Frame Control，
   // 读到的 A1/A2/SC 全是介质头字段，CCMP 的 nonce/AAD 整体错位，MIC 必然不过。
   const base = dot11Start(bytes, linktype);
@@ -63,32 +72,38 @@ export function ccmpParamsOf(bytes: Uint8Array, linktype = 0): CcmpFrameParams |
   if (qos && order) ccmpOff += 4; // HT Control
   if (bytes.length < ccmpOff + 8 + 8) return null;
   const tid = qos && bytes.length > qosOff + 1 ? bytes[qosOff] & 0x0f : 0;
+  // 帧尾 4B FCS 不属于 MSDU：不剥掉会让 ICV 错位 4 字节、CBC-MAC 长度也差 4，认证必然失败
+  const end = radiotapFlags & RT_FLAG_FCS ? bytes.length - 4 : bytes.length;
+  if (end < ccmpOff + 8 + 8) return null;
   const hdr: CcmpHeader = {
     fc: Uint8Array.of(bytes[0], bytes[1]),
     a1: bytes.slice(4, 10),
     a2: bytes.slice(10, 16),
+    a3: bytes.slice(16, 22),
     sc: bytes.slice(22, 24),
     a4: toDS && fromDS ? bytes.slice(24, 30) : undefined,
     tid,
   };
-  // CCMP 头 8B：PN0 PN1 | KeyID(2) | PN2 PN3 PN4 PN5
+  // CCMP 头 8B 存储顺序：PN0 PN1 | Rsvd | KeyID(bit6-7)+ExtIV(bit5) | PN2 PN3 PN4 PN5
+  // nonce 需要 PN5..PN0（高位在前），所以这里直接按 nonce 顺序输出，避免调用方再反转一次。
   const pn = Uint8Array.of(
-    bytes[ccmpOff], bytes[ccmpOff + 1],
-    bytes[ccmpOff + 4], bytes[ccmpOff + 5], bytes[ccmpOff + 6], bytes[ccmpOff + 7],
+    bytes[ccmpOff + 7], bytes[ccmpOff + 6], bytes[ccmpOff + 5],
+    bytes[ccmpOff + 4], bytes[ccmpOff + 1], bytes[ccmpOff],
   );
-  return { hdr, pn, ccmpOff: base + ccmpOff };
+  const keyId = (bytes[ccmpOff + 3] >> 6) & 0x03;
+  return { hdr, pn, ccmpOff: base + ccmpOff, body: bytes.subarray(ccmpOff + 8, end), keyId };
 }
 
 /** 单帧解密核心：给定帧原始字节与 TK，就地标注解密结果；返回是否成功（同步/异步路径共用） */
 function decryptOneFrame(f: PcapFrame, bytes: Uint8Array, pairs: InstalledPair[]): boolean {
+  if (bytes.length < 32) return false;
+  const params = ccmpParamsOf(bytes, f.linktype, f.flags ?? 0);
+  if (!params) return false;
+  // KeyID≠0 是 GTK 加密的组播/管理帧：用成对 TK 必然认证失败，直接跳过而非计为「解密失败」
+  if (params.keyId !== 0) return false;
   const tk = tkCache.get(`${f.staMac}|${f.apMac}`);
   if (!tk) return false;
-  if (bytes.length < 32) return false;
-  const params = ccmpParamsOf(bytes, f.linktype);
-  if (!params) return false;
-  const body = bytes.subarray(params.ccmpOff + 8);
-  if (body.length < 8) return false;
-  const pt = ccmpDecryptSafe(tk, params.hdr, params.pn, body);
+  const pt = ccmpDecryptSafe(tk, params.hdr, params.pn, params.body);
   if (!pt) return false;
   f.decrypted = true;
   // 必须拷贝：wpa-crypto 的 CTR 输出缓冲在后续帧解密时被复用，直接引用会被覆写
@@ -110,16 +125,19 @@ function isCandidate(f: PcapFrame, pairs: InstalledPair[]): boolean {
 export function ccmpDecryptFrames(frames: PcapFrame[], source: ArrayBuffer, pairs: InstalledPair[], limit = 0): number {
   let n = 0;
   let candidates = 0;
+  let groupSkipped = 0;
   for (const f of frames) {
     if (limit > 0 && n >= limit) break;
     if (!isCandidate(f, pairs)) continue;
     candidates++;
     const bytes = getFrameBytes(source, f);
     if (!bytes) continue;
+    const probe = ccmpParamsOf(bytes, f.linktype, f.flags ?? 0);
+    if (probe && probe.keyId !== 0) groupSkipped++;
     if (decryptOneFrame(f, bytes, pairs)) n++;
   }
   if (import.meta.env.DEV) {
-    console.log(`[ccmp-run] 内存模式：TK ${tkCache.size} 组，候选 ${candidates} 帧，解密成功 ${n} 帧`);
+    console.log(`[ccmp-run] 内存模式：TK ${tkCache.size} 组，候选 ${candidates} 帧，解密成功 ${n} 帧，GTK 帧跳过 ${groupSkipped} 帧`);
   }
   return n;
 }
@@ -152,17 +170,20 @@ export async function ccmpDecryptFramesAsync(
 ): Promise<{ added: number; done: number }> {
   let n = 0;
   let scanned = 0;
+  let groupSkipped = 0;
   for (const f of frames) {
     if (limit > 0 && n >= limit) break;
     if (!isCandidate(f, pairs)) continue;
     scanned++;
     const bytes = await readFrame(f);
     if (!bytes) continue;
+    const probe = ccmpParamsOf(bytes, f.linktype, f.flags ?? 0);
+    if (probe && probe.keyId !== 0) groupSkipped++;
     if (decryptOneFrame(f, bytes, pairs)) n++;
   }
   const done = frames.filter((f) => f.decrypted).length;
   if (import.meta.env.DEV) {
-    console.log(`[ccmp-run] 流式模式：扫描 ${scanned} 帧，本轮解密 ${n} 帧，累计 ${done} 帧`);
+    console.log(`[ccmp-run] 流式模式：扫描 ${scanned} 帧，本轮解密 ${n} 帧，累计 ${done} 帧，GTK 帧跳过 ${groupSkipped} 帧`);
   }
   return { added: n, done };
 }
