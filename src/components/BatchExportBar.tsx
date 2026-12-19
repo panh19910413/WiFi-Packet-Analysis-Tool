@@ -1,11 +1,12 @@
 // ============ 批量导出：全部异常点上下文 → 小 pcap 打包 ZIP（流式分片，兼容内存/磁盘两种会话）============
 import { useMemo, useRef, useState } from 'react';
-import { Archive, Braces, CheckCircle2, FileSpreadsheet, Loader2, PackageOpen, Table2 } from 'lucide-react';
+import { Archive, Braces, CheckCircle2, FileSpreadsheet, FileText, Loader2, PackageOpen, Table2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAnalysis, buildContextPcap } from '@/lib/analysis-store';
 import { ZipBuilder } from '@/lib/pcap-export';
 import { outputArtifact } from '@/lib/output-store';
 import { buildAnomalyCsv } from '@/lib/report-export';
+import { buildHtmlReport } from '@/lib/html-report';
 import { buildMetrics, buildMetricsCsv, buildMetricsJson, metricsSummaryText } from '@/lib/metrics-export';
 import { STATUS_LAYER_META, STATUS_LAYER_OF, type AnomalyPoint, type PcapFrame } from '@/types/pcap';
 
@@ -143,6 +144,28 @@ export function BatchExportBar() {
     }
   }
 
+  /** 完整诊断报告：把结论、可信度、依据帧、误报风险、事件时间线、AP 压力与方法论局限串成一份可直接转发的单文件 */
+  async function exportHtmlReport() {
+    if (!state.summary) return;
+    const base = state.summary.fileName.replace(/\.(pcap|pcapng|cap)$/i, '');
+    try {
+      const blob = buildHtmlReport({
+        summary: state.summary,
+        anomalies: selected,
+        utilization: state.utilization,
+        events: state.events,
+        decrypted: { decrypted: state.decryption.decryptedCount, encrypted: state.decryption.encryptedTotal },
+      });
+      const out = await outputArtifact(blob, `${base}_diagnosis_report.html`, 'report-html');
+      toast.success(`已生成完整诊断报告（${selected.length} 条结论）`, {
+        description: out.mode === 'written' ? `已写入「${out.fileName}」` : '已通过浏览器下载，可直接邮件转发',
+      });
+    } catch (e) {
+      console.error('[batch-export] html report failed', e);
+      toast.error('完整报告生成失败', { description: e instanceof Error ? e.message : String(e) });
+    }
+  }
+
   return (
     <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-border/70 bg-card/70 px-3 py-2">
       <div className="grid size-7 shrink-0 place-items-center rounded bg-primary/12 ring-1 ring-primary/35">
@@ -212,6 +235,14 @@ export function BatchExportBar() {
         className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded border border-border/60 px-3 py-1.5 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
       >
         <FileSpreadsheet size={13} /> 诊断报告 CSV
+      </button>
+      <button
+        onClick={exportHtmlReport}
+        disabled={selected.length === 0}
+        title="生成可直接发同事/客户的单文件诊断报告：结论 + 可信度 + 依据帧 + 误报风险 + 时间线 + AP 压力"
+        className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded border border-primary/50 bg-primary/10 px-3 py-1.5 text-[12px] font-semibold text-primary transition-colors hover:bg-primary/20 disabled:cursor-not-allowed disabled:opacity-40"
+      >
+        <FileText size={13} /> 完整诊断报告
       </button>
       <button
         onClick={() => void exportMetrics('csv')}

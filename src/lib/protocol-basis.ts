@@ -226,6 +226,65 @@ export const PROTOCOL_BASIS: Record<FrameStatus, ProtocolBasis> = {
   },
 };
 
+/**
+ * 各类结论的已知误报风险。协议依据回答「凭什么判」，这张表回答「什么情况下会判错」——
+ * 两者必须成对出现在结论卡与诊断报告里，否则工程师只能凭经验猜该不该信。
+ * 用 Record<FrameStatus, string> 强制 37 类全覆盖，漏一类直接编译报错。
+ */
+export const FALSE_POSITIVE_RISK: Record<FrameStatus, string> = {
+  // ---------- radio ----------
+  'weak-signal': 'Radiotap 信号口径因驱动而异（部分网卡只报相对值）。本应用仅在 -128..0 dBm 区间取值，但天线增益校准偏差仍可能造成 5–10dB 误判；单帧低电平不足以判定覆盖问题。',
+  'retry-bit': '重传位由发送端置位，抓包点若在 AP 侧看到的是 AP 自己的重传。弱覆盖边缘偶发置位属正常空口行为，需看同流重传率而非单帧。',
+  'bad-fcs': '部分驱动在 Monitor/注入模式不填 Radiotap FCS-failed 位，可能整片置位；需与 weak-signal 交叉验证，单看 FCS 结论不稳。',
+  'truncated': '这是抓包配置（snaplen 过小）造成的数据质量问题，与设备故障无关，不应计入网络健康评分。',
+  'co-channel-contention': '只能统计本网卡抓到的邻区帧，是真实干扰的下界。抓包点位置偏、邻区未被捕获时会低估甚至漏报；反向地，隔壁办公室的 AP 被算进「本 AP 邻区」也可能放大结论。',
+  'medium-saturated': '短窗口利用率会被单帧放大（本应用已做 1s 窗口兜底并标注 windowReliable）。抓包丢帧会低估真实占用，长期低速率背景流量也可能把利用率堆高而业务其实不受影响。',
+  'ampdu-disabled': '终端省电、单包业务（MQTT 心跳、单次 HTTP）本就不聚合。只有在高包率小包业务上，「聚合关闭」才是空口开销问题。',
+
+  // ---------- mgmt ----------
+  'deauth': 'AP 重启、固件升级、负载均衡、漫游引导触发的主动踢出都是正常运维行为。单次 Deauth 不等于攻击，需看是否伴随反复关联失败或伪 AP 特征。',
+  'sae-reject': '终端在 anti-clogging token 过期、瞬时干扰下会重试认证并短暂返回非零状态码。持续失败才是入网障碍，单次拒绝不能定性。',
+  'assoc-fail': 'AP 满载（status 17）、终端主动放弃、休眠唤醒重试都会记录失败。失败后成功关联属正常重试流程。',
+  'eapol-retry': '终端漫游、密钥轮换、AP 重下发都会自然产生多轮握手。只有 3s 内密集重复才指向丢包或 MIC 失败。',
+  'gtk-rekey-fail': '组播流量本身稀疏（可能只有 ARP/mDNS），5s 内无下行恢复也可能是业务空闲，而非密钥切换失败。',
+  'ps-poll-timeout': 'AP 可以通过 Beacon TIM 位直接下发缓存帧而不响应 PS-Poll。缺少紧随其后的下行帧不等于缓存异常。',
+  'unknown-mgmt': '厂商私有 Action 帧、新规范扩展（802.11be/be 之后的子类型）会落入未知集合。这属于兼容性提示，不是故障证据。',
+  'rogue-ap': '企业网多 AP 同 SSID、Mesh 回程、实验室克隆 BSSID 都会命中多项特征。本结论是线索而非定论，必须结合部署清单与物理位置确认；同 OUI 判定的前提是能读到真实 BSSID，随机化 MAC 会削弱该证据。',
+  'malformed': '匿名化公开数据集会系统性触发（改写 MAC/SSID 后未同步 length tag）。这是数据质量提示，不代表设备异常，也不应计入故障率。',
+
+  // ---------- transport ----------
+  'retransmit': '发送端在同一 seq 上重发但载荷不同（探测段）、抓包点位于中间设备导致重复镜像，都会造成误判。单帧重传不足以判定丢包，需看同连接连续重传。',
+  'dup-ack': '窗口更新、延迟 ACK、SACK 重传前的重复确认都会产生同号 ACK。只有连续 ≥3 个纯 ACK 才是丢包信号。',
+  'fast-retransmit': '重复 ACK 可能来自窗口更新而非丢包。与 RTO 重传区分需要看后续是否真有小段重发。',
+  'out-of-order': 'A-MPDU 重排与多路径会造成少量乱序，属正常现象。密集乱序才需要关注，单帧乱序不应报警。',
+  'zero-window': '接收端窗口瞬时归零后又立即放大属正常背压（如应用层短暂 GC）。只有长期零窗口才指向终端处理能力瓶颈。',
+  'window-update-stall': '应用读取慢但仍在读时，窗口会缓慢变化。判定需要足够时间跨度，短窗口内「不变」可能只是采样太密。',
+  'rst': '服务端主动关闭（keep-alive 超时、权限拒绝、配置重载）也会发 RST。需结合端口、上下文与是否成对出现判断。',
+  'fin-wait': '半关闭（shutdown(SHUT_WR)）是合法用法，单向 FIN 后仍有数据属协议允许。只有同方向重复 FIN 才算异常。',
+  'keepalive': '45–75s 间隔的纯 ACK 也可能是应用层心跳（数据库连接池、MQTT）。需结合端口与业务语义判断。',
+  'frag': '路径 MTU 发现失败、隧道封装（GRE/VXLAN/IPsec）会稳定产生分片，属设计行为而非故障。',
+  'slow-resp': '请求/响应配对依赖 TCP 连接与方向推断，长连接流水线场景可能把上一请求的响应当成本次响应，造成虚假的「慢」。',
+  'timeout': '终端休眠、用户静默、应用层长轮询都会造成 >5s 无包。需结合业务语义，不能一律判为链路闪断。',
+  'no-response': '响应可能落在抓包点之外（单向抓包、AP 未抓到上行或终端未抓到下行），会系统性误报。判定前应确认抓包位置能同时看到两个方向。',
+  'icmp-unreachable': '端口扫描、UDP 探测、服务未启动但主机在线都会产生 Port Unreachable，属预期响应而非网络故障。',
+
+  // ---------- app ----------
+  'tls-alert': '用户主动取消、证书轮换、服务端正常关闭（close_notify）都会产生 Alert。需看 Alert 描述码：close_notify 属正常。',
+  'tls-handshake-fail': '抓包窗口截断可能只抓到 ClientHello；单向抓包会系统性误报。需确认窗口内确实没有 ServerHello。',
+  'http-error': '4xx 可能是探测/扫描流量或预期内的鉴权失败（401 挑战）。需结合 URL、频次与是否集中在同一接口判断。',
+  'dns-error': 'NXDOMAIN 对搜索域补全（`host.` → `host.corp.`）、CDN 探测是正常返回。批量、持续的失败才指向 DNS 配置或劫持。',
+  'dhcp-nak': '终端跨网段漫游后旧租约续租被 NAK 属正常流程，随后会重新 DISCOVER 并成功。孤立的 NAK 不是故障。',
+  'radius-reject': '口令错误测试、证书轮换期、账号锁定都会集中出现拒绝。需按账号/证书维度聚合，才能区分配置错误与攻击。',
+  'amsdu-anomaly': '加密帧未解密时子帧长度不可见，把密文当子帧结构解析必然错。本应用只在明文或解出明文后判定，但仍可能因解密失败而漏报。',
+  'rtp-loss': '抓包点自身丢帧、终端主动丢包（PLC/静音抑制）都会表现为序列号缺口。必须与空口重传率、抓包丢帧率交叉验证。',
+  'rtp-jitter': 'RFC 3550 抖动是 1/16 平滑值，单次尖峰会被快速衰减。只有持续抖动才构成结论，单帧突增不应报警。',
+};
+
+/** 取某类结论的误报风险说明；理论上全覆盖，未登记时返回 undefined 由调用方降级 */
+export function riskOf(type: FrameStatus): string | undefined {
+  return FALSE_POSITIVE_RISK[type];
+}
+
 /** 取某类异常的协议依据；未登记时返回 undefined（调用方自行降级） */
 export function basisOf(type: FrameStatus): ProtocolBasis | undefined {
   return PROTOCOL_BASIS[type];
