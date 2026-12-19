@@ -23,6 +23,9 @@ function freqToBandOf(f: PcapFrame): '2.4G' | '5G' | '6G' | undefined {
 
 const isMgmt = (f: PcapFrame) => f.fcType === 0;
 
+/** 占用率统计窗口下限（ms）：不足 1s 的抓包片段按 1s 预算折算，避免单帧把利用率顶到 100% */
+const MIN_WINDOW_MS = 1000;
+
 // ---------- 空口时长精算 ----------
 // 折算口径与异常标注共用 airtime.ts，避免面板显示与异常触发各用一套数字
 
@@ -74,6 +77,8 @@ export function analyzeApUtilization(frames: PcapFrame[], apFilter?: Set<string>
     byCat: { data: number; retry: number; mgmt: number; ctrl: number };
     stas: Map<string, StaAcc>;
     channels: Map<number, number>; ssids: Set<string>;
+    /** 按信道分段的空口累计：跨信道跳变抓包必须分段算占用率，不能合并成一个窗口 */
+    chanStats: Map<number, { air: number; frames: number; firstTs: number; lastTs: number }>;
     /** bucket(500ms) → 该桶累计空口时间（µs） */
     buckets: Map<number, number>;
     bands: Map<'2.4G' | '5G' | '6G', number>;
@@ -98,7 +103,7 @@ export function analyzeApUtilization(frames: PcapFrame[], apFilter?: Set<string>
       a = {
         airtime: 0, total: 0, retry: 0, mgmt: 0, bytes: 0, dataFrames: 0,
         byCat: { data: 0, retry: 0, mgmt: 0, ctrl: 0 },
-        stas: new Map(), channels: new Map(), ssids: new Set(), buckets: new Map(), bands: new Map(),
+        stas: new Map(), channels: new Map(), ssids: new Set(), chanStats: new Map(), buckets: new Map(), bands: new Map(),
         widths: new Map(), signalSum: 0, signalCount: 0,
         pmfRequired: false, pmfCapable: false, firstTs: f.tsMs, lastTs: f.tsMs,
       };
@@ -119,7 +124,15 @@ export function analyzeApUtilization(frames: PcapFrame[], apFilter?: Set<string>
       if (f.retry) s.retry++;
       a.stas.set(f.staMac, s);
     }
-    if (f.channel) a.channels.set(f.channel, (a.channels.get(f.channel) ?? 0) + 1);
+    if (f.channel) {
+      a.channels.set(f.channel, (a.channels.get(f.channel) ?? 0) + 1);
+      const cs = a.chanStats.get(f.channel) ?? { air: 0, frames: 0, firstTs: f.tsMs, lastTs: f.tsMs };
+      cs.air += us;
+      cs.frames++;
+      if (f.tsMs < cs.firstTs) cs.firstTs = f.tsMs;
+      if (f.tsMs > cs.lastTs) cs.lastTs = f.tsMs;
+      a.chanStats.set(f.channel, cs);
+    }
     if (f.chanWidthMHz) a.widths.set(f.chanWidthMHz, (a.widths.get(f.chanWidthMHz) ?? 0) + 1);
     if (f.signalDbmHint !== undefined && f.signalDbmHint !== 0) { a.signalSum += f.signalDbmHint; a.signalCount++; }
     if (f.ssid) a.ssids.add(f.ssid);
@@ -185,9 +198,28 @@ export function analyzeApUtilization(frames: PcapFrame[], apFilter?: Set<string>
 
   const out: ApUtilization[] = [];
   for (const [ap, a] of map) {
-    const spanMs = Math.max(1, a.lastTs - a.firstTs);
+    const rawSpanMs = Math.max(0, a.lastTs - a.firstTs);
+    // 窗口下限 1s：几百毫秒的抓包片段里，单个高速帧就能把 airtime/片段长度 顶到 100%，
+    // 直接显示「信道拥塞」是采样误差而非真实现象。窗口按 1s 兜底后，
+    // 不足 1s 的会话给出的占用率是「按 1s 预算折算的估值」，并由 windowReliable=false 明示。
+    const spanMs = Math.max(MIN_WINDOW_MS, rawSpanMs);
     const airtimeMs = a.airtime / 1000;
-    const util = Math.min(100, (airtimeMs / spanMs) * 100);
+    // 跨信道跳变：同一 BSS 在多条信道上的空口时间不能相加后除以一个合并窗口，
+    // 否则信道扫描/多信道轮询的抓包会把同一 AP 摊成一条失真占用率。按信道分段各算各的，
+    // 标题位取最忙那一段（该 AP 在其主用信道上的真实压力），完整明细见 channelSegments。
+    const channelSegments = [...a.chanStats.entries()]
+      .map(([ch, s]) => {
+        const segSpan = Math.max(MIN_WINDOW_MS, s.lastTs - s.firstTs);
+        return {
+          channel: ch,
+          frames: s.frames,
+          airtimeMs: Math.round((s.air / 1000) * 10) / 10,
+          windowMs: Math.round(s.lastTs - s.firstTs),
+          utilPct: Math.round(Math.min(100, (s.air / 1000 / segSpan) * 100) * 10) / 10,
+        };
+      })
+      .sort((x, y) => y.utilPct - x.utilPct);
+    const util = channelSegments.length ? channelSegments[0].utilPct : Math.min(100, (airtimeMs / spanMs) * 100);
     const retryPct = a.total ? (a.retry / a.total) * 100 : 0;
     // 空口时间预算各项占比：以「统计窗口」为分母，四项 + 空闲合计 100%，
     // 否则利用率只有 8% 时四项仍合计 100%，加空闲后凭空超过 100%
@@ -267,6 +299,8 @@ export function analyzeApUtilization(frames: PcapFrame[], apFilter?: Set<string>
       // 直接把 0.1% 占用的信道误判为「繁忙」；此时只按占用率评级
       grade: gradeOf(util, a.dataFrames > 0 ? retryPct : 0),
       timeline,
+      channelSegments: channelSegments.length > 1 ? channelSegments : undefined,
+      windowReliable: rawSpanMs >= MIN_WINDOW_MS,
     });
   }
   return out.sort((x, y) => y.airtimeUtilPct - x.airtimeUtilPct);

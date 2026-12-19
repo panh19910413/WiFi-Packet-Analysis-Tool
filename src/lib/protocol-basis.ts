@@ -78,6 +78,16 @@ export const PROTOCOL_BASIS: Record<FrameStatus, ProtocolBasis> = {
     mechanism: '管理帧 subtype 落在规范定义之外，属厂商私有扩展或畸形帧。',
     criterion: 'subtype 不在 0–15 已定义集合内即标记，交人工研判。',
   },
+  'rogue-ap': {
+    spec: 'IEEE 802.11-2020 §9.2.3.2（BSSID 分配）+ §12.5（RSN 能力）+ §11.1.3.1（TSF 计时器）',
+    mechanism: '正规 AP 的 BSSID 取自负其责的全局唯一地址（bit1=0），TSF 与 12 位序列号单调递增；Evil Twin 用克隆 SSID 诱导终端关联，常见伪造 BSSID、重置计时器与加密降级。',
+    criterion: '按 BSS 聚合后累计证据：BSSID 本地管理位置位（+30）、同 SSID 由不同 OUI 广播（+25）、同 SSID 其他 BSS 为 WPA2/WPA3 而本 BSS 为开放/WEP（+35）、序列号倒退 ≥3 次（+20）、TSF 倒退 ≥2 次（+15）、信标间隔超出 20–1000 TU（+10）；总分 ≥40 判为可疑，锚定到该 BSS 首帧 Beacon/Probe Response。',
+  },
+  'malformed': {
+    spec: 'IEEE 802.11-2020 §9.3.3.1（Element 结构：ID/Length/Body）+ §10.12（MSDU 封装）',
+    mechanism: 'Element 的 Length 字段必须与 Body 实际长度一致；匿名化或截断处理会破坏该一致性，导致后续元素整体错位。',
+    criterion: 'IE 遍历时 Length 超出剩余字节，或 RSN 套件数 × 4 超出剩余长度，即标记 malformed；已解析的前序元素（SSID/信道）仍然采信，帧不丢弃。',
+  },
 
   // ---------- transport：传输层 ----------
   'retransmit': {

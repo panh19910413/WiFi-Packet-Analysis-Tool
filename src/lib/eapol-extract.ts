@@ -191,9 +191,16 @@ export function extractHandshakes(frames: PcapFrame[], readBytes: FrameBytesRead
       rec = { id: `HS${map.size + 1}`, apMac: f.apMac, staMac: f.staMac, complete: false };
       map.set(key, rec);
     }
+    if (info.descVer) rec.keyVersion = info.descVer;
     if (isMsg1 && !rec.msg1Frame) { rec.msg1Frame = f.index; rec.anonce = hex(info.nonce); }
     else if (isMsg2 && !rec.msg2Frame) { rec.msg2Frame = f.index; rec.snonce = hex(info.nonce); rec.mic = hex(info.mic); }
-    else if (isMsg3 && !rec.msg3Frame) { rec.msg3Frame = f.index; rec.keyData = hex(info.keyData); }
+    else if (isMsg3 && !rec.msg3Frame) {
+      rec.msg3Frame = f.index;
+      rec.keyData = hex(info.keyData);
+      // bit12 决定 Key Data 是否被 KEK 封装：解 GTK 前要先 unwrap，漏记这一位会让
+      // 组播密钥提取把密文当结构化 KDE 扫，恒定取不到 GTK
+      rec.msg3KeyInfo = info.keyInfo;
+    }
     else if (isMsg4 && !rec.msg4Frame) rec.msg4Frame = f.index;
   }
   const list = [...map.values()];

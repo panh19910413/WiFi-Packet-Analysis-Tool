@@ -1,0 +1,65 @@
+[
+  {
+    "id": "t1",
+    "status": "completed",
+    "content": "BSS 扫描视图：管理帧清单 + 设备去重 + 漫游轨迹",
+    "priority": "high",
+    "skills": []
+  },
+  {
+    "id": "t2",
+    "status": "completed",
+    "content": "GTK 解密：从 M3 KDE 提取组播密钥，解 KeyID≠0 的组播/广播帧",
+    "priority": "high",
+    "skills": []
+  },
+  {
+    "id": "t3",
+    "status": "completed",
+    "content": "A-MSDU 聚合帧按 DA/SA/长度拆子帧，修 0x80f3 误判",
+    "priority": "high",
+    "skills": []
+  },
+  {
+    "id": "t4",
+    "status": "completed",
+    "content": "Rogue AP / Evil Twin 检测并接入诊断管线",
+    "priority": "high",
+    "skills": []
+  },
+  {
+    "id": "t5",
+    "status": "completed",
+    "content": "解密覆盖面：WPA3-SAE 识别提示、TKIP RC4+Michael、802.11w BIP",
+    "priority": "high",
+    "skills": []
+  },
+  {
+    "id": "t6",
+    "status": "completed",
+    "content": "匿名化抓包 length tag 不符时按帧标 malformed 降级",
+    "priority": "medium",
+    "skills": []
+  },
+  {
+    "id": "t7",
+    "status": "completed",
+    "content": "统计口径：不足 1 秒分母修正、跨信道按时间分段",
+    "priority": "medium",
+    "skills": []
+  },
+  {
+    "id": "t8",
+    "status": "completed",
+    "content": "真实抓包回归语料与基线对账",
+    "priority": "high",
+    "skills": []
+  },
+  {
+    "id": "t9",
+    "status": "in_progress",
+    "content": "全量测试 + build + 推送 GitHub 核对 SHA",
+    "priority": "high",
+    "skills": []
+  }
+]

@@ -4,6 +4,7 @@ import { ensureDissect } from './dissect';
 import { getFrameBytes } from './pcap-parser';
 import { annotateContention } from './contention-anomaly';
 import { annotateRtp } from './rtp-anomaly';
+import { annotateRogueAp } from './bss-scan';
 
 type Ext = PcapFrame & { staMac?: string; apMac?: string; ssid?: string };
 
@@ -180,13 +181,16 @@ export function annotateEapol(frames: Ext[]): void {
   }
 }
 
-/** A-MSDU 聚合结构异常：LLC/SNAP 后子帧长度字段越界 */
+/** A-MSDU 聚合结构异常：声明携带 A-MSDU 但帧长超出聚合上限 */
 export function annotateAmsdu(frames: Ext[]): void {
   for (const f of frames) {
-    if (f.fcType !== 2 || f.order) {
-      // order 位在 QoS 数据帧中表示 A-MSDU 携带
-      if (f.order && f.capturedLen > 2304 + 8 + 26) f.status.push('amsdu-anomaly');
-    }
+    if (f.fcType !== 2) continue;
+    // QoS Control 的 A-MSDU Present 位（0x0080）才是规范标记；order 位在非 QoS 帧里另有含义。
+    // 旧实现只认 order，真实抓包里绝大多数 A-MSDU 聚合帧被漏检。
+    const amsdu = f.qosAmsdu || f.order;
+    if (!amsdu) continue;
+    // 单 MSDU 上限 2304B；聚合帧超长且未解开（解密侧会按子帧链再校验）先按结构异常提示
+    if (f.capturedLen > 2304 + 8 + 26) f.status.push('amsdu-anomaly');
   }
 }
 
@@ -291,6 +295,8 @@ const SEV: Record<FrameStatus, 'critical' | 'warning' | 'info'> = {
   'rtp-loss': 'critical', 'rtp-jitter': 'warning', 'ampdu-disabled': 'warning',
   'truncated': 'info', 'bad-fcs': 'info', 'unknown-mgmt': 'info', 'ps-poll-timeout': 'info',
   'keepalive': 'info', 'amsdu-anomaly': 'info',
+  // 伪 AP 是安全事件而非性能问题，按 critical 呈现；malformed 是数据质量提示，按 info
+  'rogue-ap': 'critical', 'malformed': 'info',
 };
 
 const CONCLUSION: Record<FrameStatus, { title: string; why: string }> = {
@@ -331,6 +337,8 @@ const CONCLUSION: Record<FrameStatus, { title: string; why: string }> = {
   'rtp-loss': { title: 'RTP 音频丢包', why: '按 RTP 序列号推算，该音频流有包未到达接收端。丢包在接收端直接表现为断音或杂音，且不会像 TCP 那样自动补发——必须从空口重传、邻区干扰或发送端码率三处找原因。' },
   'rtp-jitter': { title: 'RTP 抖动超阈', why: '相邻包到达间隔的波动超过 30ms 告警线，接收端抖动缓冲会被迫加大，端到端延迟随之上升；持续抖动最终演变为缓冲欠载（断音）。抖动通常来自介质竞争排队，而非带宽不足。' },
   'ampdu-disabled': { title: 'A-MPDU 聚合关闭', why: '该流的数据帧未走 A-MPDU 聚合，每个小包都要独占一次信道竞争与 ACK 开销。多路音频小包场景下，聚合关闭会让空口利用率成倍放大，是「带宽够但就是卡」的常见根因。' },
+  'rogue-ap': { title: '伪 AP / Evil Twin 疑似', why: '该 BSS 命中多个伪 AP 特征：BSSID 为本地管理地址、同 SSID 由不同 OUI 广播、相对同名 BSS 出现加密降级，或序列号/TSF 计时器倒退。这类 BSS 会诱导终端关联后实施中间人抓取（Evil Twin 的典型手法），需结合物理位置与部署清单确认；确认为伪造时应立即定位信号源并启用 PMF（802.11w）。' },
+  'malformed': { title: '帧结构损坏（已降级处理）', why: '该帧的 IE 或子帧长度字段与实际数据不符，常见于匿名化处理过的公开抓包数据集（改写 MAC/SSID 后未同步修正 length tag）。本应用按帧降级标记、继续解析其余字段，不再整帧丢弃，避免此类帧连带污染后续统计。若同一抓包大面积出现，应视为数据质量问题而非设备故障。' },
 };
 
 /** 主检测：返回按时间排序的异常点列表；source 提供时先懒解码协议树（窗口/DNS/HTTP 等标注依赖 dissect） */
@@ -390,6 +398,9 @@ function detectCore(frames: Ext[], flows: StaApFlow[], byIdx: Map<number, Ext>):
   annotateEapol(frames);
   annotateSae(frames);
   annotateAmsdu(frames);
+  // 伪 AP / Evil Twin：BSS 级结论折算到该 BSS 的首帧 Beacon/Probe Response，
+  // 走同一条 AnomalyPoint 管线（异常表、批量导出、CSV 自动包含），不另建脱钩的告警通道
+  annotateRogueAp(frames);
   annotateSignal(frames);
   annotateAmpdu(frames);
   annotateApp(frames);

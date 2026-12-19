@@ -14,7 +14,11 @@ function frame(o: Partial<PcapFrame> & { index: number; tsMs: number }): PcapFra
   return { offset: 0, capturedLen: 400, originalLen: 400, linktype: 127, status: [], ...o } as PcapFrame;
 }
 
-/** 造一个 BSS 的下行数据帧序列：stepMs 越小越挤占介质 */
+/**
+ * 造一个 BSS 的下行数据帧序列：stepMs 越小越挤占介质。
+ * 注意统计窗口有 1s 下限（不足 1s 的片段按 1s 预算折算，避免单帧把利用率顶到 100%），
+ * 因此夹具必须让「帧间隔 × 帧数」真实跨过 1s，占用率才是可解释的时间预算而不是采样假象。
+ */
 function bss(ap: string, sta: string, n: number, stepMs: number, rateKbps: number): PcapFrame[] {
   return Array.from({ length: n }, (_, i) =>
     frame({
@@ -47,7 +51,8 @@ function run(frames: PcapFrame[]) {
 
 describe('邻区抢占 / 介质饱和 进入异常事件表', () => {
   it('同信道邻区抢走可观空口 → 邻区抢占（警告），证据点名邻区与介质份额', () => {
-    const { anomalies, flowOf } = run([...bss(AP_A, STA_A, 50, 1, 60000), ...bss(AP_B, STA_B, 50, 1, 60000)]);
+    // 600 帧 × 2ms ≈ 1.2s 窗口：各自占约 13%，邻区可见份额越线但合计远未打满
+    const { anomalies, flowOf } = run([...bss(AP_A, STA_A, 600, 2, 60000), ...bss(AP_B, STA_B, 600, 2, 60000)]);
     const hit = anomalies.filter((a) => a.type === 'co-channel-contention');
     expect(hit.length).toBeGreaterThan(0);
     expect(hit[0].severity).toBe('warning');
@@ -60,7 +65,8 @@ describe('邻区抢占 / 介质饱和 进入异常事件表', () => {
   });
 
   it('自身低速大包把介质吃满且无邻区 → 介质饱和（严重），不误报邻区抢占', () => {
-    const { anomalies } = run(bss(AP_A, STA_A, 20, 1, 6000));
+    // 6Mbps 大包单帧约占 1.93ms 空口，2ms 间隔 → 实际占用约 96%，是真实的介质打满
+    const { anomalies } = run(bss(AP_A, STA_A, 600, 2, 6000));
     const hit = anomalies.filter((a) => a.type === 'medium-saturated');
     expect(hit.length).toBe(1);
     expect(hit[0].severity).toBe('critical');
@@ -70,7 +76,7 @@ describe('邻区抢占 / 介质饱和 进入异常事件表', () => {
   });
 
   it('邻区竞争 + 介质打满同时成立时两条规则都产出，且各挂在自己的 AP 上', () => {
-    const { anomalies, flowOf } = run([...bss(AP_A, STA_A, 20, 1, 6000), ...bss(AP_B, STA_B, 20, 1, 6000)]);
+    const { anomalies, flowOf } = run([...bss(AP_A, STA_A, 600, 2, 6000), ...bss(AP_B, STA_B, 600, 2, 6000)]);
     const pre = anomalies.filter((a) => a.type === 'co-channel-contention');
     const sat = anomalies.filter((a) => a.type === 'medium-saturated');
     expect(pre.length).toBe(2);

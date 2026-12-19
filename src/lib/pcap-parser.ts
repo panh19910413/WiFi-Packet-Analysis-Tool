@@ -4,6 +4,7 @@ import { detectAnomalies } from './diagnostics';
 import { channelCenterMhz, freqToBand } from './channel-overlap';
 import { parseRtp, rtpPayloadName } from './rtp';
 import { decodeSsid } from './ssid';
+import { akmName, cipherName, deriveSecurity, parseSecurityIe, type SecurityIe } from './security-profile';
 
 const MAC = (b: Uint8Array, o: number) =>
   Array.from(b.slice(o, o + 6), (x) => x.toString(16).padStart(2, '0')).join(':').toUpperCase();
@@ -189,12 +190,33 @@ function parsePcapNg(buf: ArrayBuffer, warnings: string[]): { frames: PcapFrame[
   return { frames, linktype, warnings };
 }
 
+/**
+ * Beacon / Probe Response 的定长 12 字节 body：TSF(8) + Beacon Interval(2) + Capability(2)。
+ * 此前整段被跳过（直接 `subarray(hdr+12)` 去读 IE），于是信标间隔、Capability 的 Privacy 位、
+ * TSF 时间基准全部拿不到 —— BSS 扫描视图的「信标间隔」列与伪 AP 的「加密降级 / 低 TSF」判定
+ * 都缺输入。TSF 只取低 32 位：它只用来发现「倒退」（正常硬件计时器只增不减），不做绝对时间。
+ */
+function parseMgmtFixed(f: FrameExt, d: Uint8Array, hdr: number): void {
+  if (d.length < hdr + 12) return;
+  f.tsfLo = (d[hdr] | (d[hdr + 1] << 8) | (d[hdr + 2] << 16) | (d[hdr + 3] << 24)) >>> 0;
+  f.beaconIntervalTu = d[hdr + 8] | (d[hdr + 9] << 8);
+  const cap = d[hdr + 10] | (d[hdr + 11] << 8);
+  f.privacy = !!(cap & 0x0010);
+}
+
 /** 解析 802.11 管理帧 IE 链（Beacon / Probe Response 共用）：SSID、DS 信道、RSN 的 PMF 能力 */
 function parseMgmtIes(f: FrameExt, elems: Uint8Array): void {
   let p = 0;
+  // RSN/WPA IE 可能同时出现（WPA/WPA2 混合模式），保留先解析到的 RSN 优先，WPA 只作兜底
+  let sec: SecurityIe | undefined;
   while (p + 2 <= elems.length) {
     const id = elems[p], len = elems[p + 1];
-    if (p + 2 + len > elems.length) break; // 截断的 IE：不越界读
+    if (p + 2 + len > elems.length) {
+      // 匿名化抓包（Zenodo 上的数据集普遍重写 MAC/SSID）会让 length tag 与实际内容不符：
+      // 这里只标记 malformed 降级，不抛错也不丢弃整帧——IE 之前的 SSID/信道仍算有效证据。
+      f.malformed = true;
+      break;
+    }
     if (id === 0) {
       // SSID IE：长度 0、或填满 0x00 都是隐藏网络；中文 SSID 多数是 GBK。
       // 原先直接按 UTF-8 硬解，17 个 0x00 与 GBK 中文都会渲染成一串「□」，统一走 decodeSsid 回退链。
@@ -208,8 +230,21 @@ function parseMgmtIes(f: FrameExt, elems: Uint8Array): void {
       const cap = elems[p + 2 + len - 2] | (elems[p + 3 + len - 2] << 8);
       f.pmfCapable = !!(cap & 0x0080);
       f.pmfRequired = !!(cap & 0x0100);
+      sec = parseSecurityIe(id, elems.subarray(p + 2, p + 2 + len)) ?? sec;
+    } else if (id === 221) {
+      // WPA1 厂商私有 IE（00:50:F2 type 1）：只有它的时候加密体制是 WPA 而不是 WPA2/WEP
+      sec = parseSecurityIe(id, elems.subarray(p + 2, p + 2 + len)) ?? sec;
     }
     p += 2 + len;
+  }
+  if (sec) {
+    f.rsnCiphers = sec.ciphers.map(cipherName);
+    f.rsnAkms = sec.akms.map(akmName);
+    // 套件列表本身读不完整（长度标签越界）同样只降级：已解析出的部分仍用于判定
+    if (!sec.ciphers.length) f.malformed = true;
+    f.security = deriveSecurity(sec, !!f.privacy);
+  } else if (f.privacy !== undefined) {
+    f.security = deriveSecurity(undefined, f.privacy);
   }
   if (import.meta.env.DEV) console.log('[pcap-parser] mgmt IE ssid=' + (f.ssid ?? '-') + ' hidden=' + (f.hiddenSsid ?? false) + ' ch=' + (f.channel ?? '-') + ' pmf=' + (f.pmfCapable ?? false));
 }
@@ -369,6 +404,9 @@ function parse80211(f: FrameExt, d: Uint8Array) {
   if (f.retry && type === 2) f.status.push('retry-bit');
   const toDS = !!(fc & 0x0100), fromDS = !!(fc & 0x0200);
   f.addr1 = MAC(d, 4); f.addr2 = MAC(d, 10); f.addr3 = MAC(d, 16);
+  // Sequence Control 固定位于 offset 22..23（四地址帧的 A4 也在其后），序号 = 高 12 位。
+  // 伪 AP 常用极低/跳变的序列号，BSS 扫描判定需要它，与数据流无关，因此在这里统一取。
+  f.seq = ((d[22] | (d[23] << 8)) >> 4) & 0x0fff;
   let hdr = 24;
   if (toDS && !fromDS) {
     // 上行：addr1=BSSID addr2=SA(STA) addr3=DA(目的地址)
@@ -467,7 +505,7 @@ function parse80211(f: FrameExt, d: Uint8Array) {
     f.serviceHint = '802.11 Probe Response';
     // Probe Response 与 Beacon 的 IE 布局完全一致（SSID/DS/RSN）。此前只解 RSN，
     // 只在探测响应里出现的 BSS 在流列表里恒显示「ssid 缺失」。
-    if (d.length > hdr + 12) parseMgmtIes(f, d.subarray(hdr + 12));
+    if (d.length > hdr + 12) { parseMgmtFixed(f, d, hdr); parseMgmtIes(f, d.subarray(hdr + 12)); }
   }
   if (type === 0 && subtype === 13) { f.serviceHint = '802.11 Action'; }
   if (type === 0 && subtype === 6) { f.serviceHint = '802.11 PS-Poll'; } // A1=AP A2=STA，dir unknown 分支已按此映射 sta/ap
@@ -481,11 +519,23 @@ function parse80211(f: FrameExt, d: Uint8Array) {
     f.dir = 'dl';
   }
   if (type === 0 && subtype === 14) { f.actionCategory = d[hdr]; f.serviceHint = `802.11 Action · cat ${d[hdr]}`; }
-  if (type === 0 && ![0, 1, 2, 3, 4, 5, 8, 11, 12, 13, 14].includes(subtype)) f.status.push('unknown-mgmt');
+  // subtype 10 是 Disassociation（与 12/13 的 Deauth 连坐），旧白名单漏了它：
+  // 大量正常断连帧被打成 unknown-mgmt，管理帧分类统计失真。
+  if (type === 0 && subtype === 10) {
+    f.status.push('deauth');
+    if (d.length >= hdr + 2) f.statusReason = d[hdr] | (d[hdr + 1] << 8);
+    f.serviceHint = '802.11 Disassociation';
+  }
+  // 802.11w 管理帧保护（BIP）：Protected bit（FC bit14）置位说明该管理帧受 PMF 保护，
+  // 帧体是加密载荷 + 8B MIC，subtype 本身仍在规范定义内。
+  // 旧逻辑只看 subtype 白名单，保护帧体解析不出东西就退化成 unknown-mgmt，
+  // 把正常的 PMF 保护帧错报成「规范外 subtype」，掩盖真正的畸形帧。
+  if (type === 0 && (fc & 0x4000)) f.pmfProtected = true;
+  if (type === 0 && !f.pmfProtected && ![0, 1, 2, 3, 4, 5, 8, 10, 11, 12, 13, 14].includes(subtype)) f.status.push('unknown-mgmt');
   if (type === 0 && subtype === 8) {
     // Beacon：提取 SSID + DS Parameter Set(channel)，与 Probe Response 共用一套 IE 解析。
     // 旧实现在拿到非空 SSID 后直接 break，导致 SSID 之后的 DS 信道与 RSN 永远读不到。
-    if (d.length > hdr + 12) parseMgmtIes(f, d.subarray(hdr + 12));
+    if (d.length > hdr + 12) { parseMgmtFixed(f, d, hdr); parseMgmtIes(f, d.subarray(hdr + 12)); }
     f.serviceHint = '802.11 Beacon';
   }
   if (type === 2) {
