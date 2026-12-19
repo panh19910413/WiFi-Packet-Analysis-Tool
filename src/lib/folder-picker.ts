@@ -113,7 +113,11 @@ export async function pickPcapFolder(): Promise<FolderPickResult> {
   } catch (e) {
     const reason = blockedReasonOf(e);
     if (import.meta.env.DEV) {
-      console.info('[folder-picker] 目录选择未完成：', (e as Error)?.name, '→', reason ?? '用户取消');
+      // 上下文一并记下来：同样的异常名在「顶层标签页」与「嵌入式 iframe」里含义完全不同
+      console.info('[folder-picker] 目录选择未完成：', (e as Error)?.name, '→', reason ?? '用户取消', {
+        顶层页面: typeof window !== 'undefined' && window.top === window.self,
+        安全上下文: typeof window !== 'undefined' && window.isSecureContext,
+      });
     }
     return reason ? { status: 'blocked', reason } : { status: 'cancelled' };
   }
