@@ -1,10 +1,10 @@
 // ============ pcap 文件拖拽上传区（含解析动画/错误提示/演示数据/demo 场景库/大文件流式打开）============
 import { useRef, useState } from 'react';
-import { AlertTriangle, BookOpenCheck, Download, FileSearch, FolderOpen, HardDriveDownload, DatabaseZap, Server, UploadCloud, XCircle } from 'lucide-react';
+import { AlertTriangle, BookOpenCheck, Download, FileSearch, FolderOpen, HardDriveDownload, DatabaseZap, Info, Server, UploadCloud, XCircle } from 'lucide-react';
 import { parseFile, loadDemo, downloadDemoPcap, loadDemoScenario, downloadDemoScenarioPcap, loadGiantVirtual, loadFolder, useAnalysis } from '@/lib/analysis-store';
 import { supportsStreaming, STREAM_THRESHOLD } from '@/lib/pcap-index';
 import { parseFileStreaming } from '@/lib/analysis-store';
-import { pickPcapFolder } from '@/lib/folder-picker';
+import { folderNameFromFiles, pickPcapFolder } from '@/lib/folder-picker';
 import { DemoLibraryPanel } from './DemoLibraryPanel';
 import { RemoteSourcePanel } from './RemoteSourcePanel';
 import { ResumeBanner } from './ResumeBanner';
@@ -36,41 +36,59 @@ export function DropZone() {
   const [folder, setFolder] = useState<{ done: number; total: number; name: string; frames: number } | null>(null);
   // 系统目录选择框已弹出、等待用户决定
   const [picking, setPicking] = useState(false);
+  // 回退通道的说明：系统选择器被拦截时必须告诉用户「为什么改成了上传框」，否则像是按钮坏了
+  const [folderHint, setFolderHint] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
   /** 文件夹入口：把目录下所有 pcap 按时间线拼接成一个会话 */
   const handleFolder = (files: FileList | File[] | null, folderName = '') => {
     const list = files ? Array.from(files) : [];
-    if (import.meta.env.DEV) console.log('[DropZone] handleFolder 收到文件数=', list.length, '目录=', folderName, '首个=', list[0]?.name);
+    // input 回退通道拿不到目录名，从未展开的 webkitRelativePath 里补（"captures/sub/a.pcap" → captures）
+    const dirName = folderName || folderNameFromFiles(list);
+    if (import.meta.env.DEV) console.log('[DropZone] handleFolder 收到文件数=', list.length, '目录=', dirName, '首个=', list[0]?.name);
     if (!list.length) return;
     // 本会话是本地文件来源：清掉可能残留的远端直链标记，否则会话快照会记成「可重新拉取」的远端源
     setSessionRemoteUrl(null);
+    setFolderHint(null);
     const ac = new AbortController();
     abortRef.current = ac;
-    setFolder({ done: 0, total: list.length, name: folderName, frames: 0 });
-    void loadFolder(list, dispatch, (p) => setFolder({ ...p, name: folderName || p.name }), ac.signal)
+    setFolder({ done: 0, total: list.length, name: dirName, frames: 0 });
+    void loadFolder(list, dispatch, (p) => setFolder({ ...p, name: dirName || p.name }), ac.signal)
       .finally(() => { abortRef.current = null; setFolder(null); });
   };
 
   /**
    * 「选择文件夹」按钮：优先弹系统级目录选择框——选中目录即完成，不必进目录里逐个挑文件。
-   * 仅当浏览器不支持 showDirectoryPicker 时才回退到 webkitdirectory input。
+   * 系统拒绝（嵌入式预览的安全策略、权限被拒）或浏览器不支持时，自动回退到 webkitdirectory input，
+   * 并在按钮下方说明原因——否则点下去毫无反应，用户只会以为功能坏了。
    */
   const handlePickFolder = async () => {
     setPicking(true);
+    setFolderHint(null);
     try {
       const r = await pickPcapFolder();
       if (import.meta.env.DEV) console.log('[DropZone] 目录选择结果=', r.status, r.status === 'picked' ? `${r.name} / ${r.files.length} 个抓包` : '');
-      if (r.status === 'unsupported') {
-        dirRef.current?.click();
+      if (r.status === 'picked') {
+        if (!r.files.length) {
+          dispatch({ type: 'PARSE_ERROR', message: `文件夹「${r.name}」内没有 .pcap / .pcapng 抓包文件` });
+          return;
+        }
+        handleFolder(r.files, r.name);
         return;
       }
       if (r.status === 'cancelled') return;
-      if (!r.files.length) {
-        dispatch({ type: 'PARSE_ERROR', message: `文件夹「${r.name}」内没有 .pcap / .pcapng 抓包文件` });
-        return;
-      }
-      handleFolder(r.files, r.name);
+      // unsupported / blocked：都走 input 回退通道，并把原因写在按钮下方
+      setFolderHint(
+        r.status === 'unsupported'
+          ? '当前浏览器不支持系统目录选择框，已切换为「选择目录」上传方式：在弹框里选中文件夹即可（支持子目录）'
+          : `${r.reason}，已切换为「选择目录」上传方式：在弹框里选中文件夹即可`,
+      );
+      dirRef.current?.click();
+    } catch (e) {
+      // 选择器内部出现未预期异常（权限查询等）：必须让用户看到原因，不能像以前一样静默无反应
+      const msg = e instanceof Error ? e.message : String(e);
+      if (import.meta.env.DEV) console.warn('[DropZone] 目录选择失败', e);
+      dispatch({ type: 'PARSE_ERROR', message: `选择文件夹失败：${msg}` });
     } finally {
       setPicking(false);
     }
@@ -184,7 +202,12 @@ export function DropZone() {
             }}
             type="file"
             className="hidden"
-            onChange={(e) => handleFolder(e.target.files)}
+            onChange={(e) => {
+              // 同一个目录再选一次也必须触发 change：不清空 value 浏览器不会再派发事件
+              const picked = e.target.files ? Array.from(e.target.files) : [];
+              e.target.value = '';
+              handleFolder(picked);
+            }}
           />
           <div className="grid size-14 place-items-center rounded-md bg-primary/15 ring-1 ring-primary/40 transition-transform duration-200 group-hover:-translate-y-0.5">
             {busy ? (
@@ -319,6 +342,13 @@ export function DropZone() {
           </button>
           <span className="text-[11px] text-muted-foreground">暂无文件？先看示例效果</span>
         </div>
+        {/* 回退通道说明：系统目录选择器被拦截/浏览器不支持时，解释为什么改成了上传框 */}
+        {folderHint && (
+          <p className="mt-3 flex max-w-xl items-start gap-1.5 text-[11.5px] leading-relaxed text-amber-300/90">
+            <Info size={13} className="mt-0.5 shrink-0" />
+            <span>{folderHint}</span>
+          </p>
+        )}
         {supportsStreaming() && (
           <p className="mt-2 text-center text-[11px] leading-relaxed text-muted-foreground/80">
             大抓包文件将自动采用流式索引：分块扫描建立帧索引，原始数据不占内存，查看/导出时按需读盘
