@@ -4,7 +4,7 @@
 // → 帧数/流数统计正确」这条完整链路。
 // 关键点：文件名顺序与时间顺序故意相反（a_second 时间更晚），只有真的按 tsMs 归并才能通过。
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { File } from 'node:buffer';
@@ -87,19 +87,49 @@ beforeAll(async () => {
   await writeFile(join(dir, 'a_second.pcap'), second);
   await writeFile(join(dir, 'z_first.pcap'), first);
   await writeFile(join(dir, 'notes.txt'), 'not a capture');
+  // 子目录 + 子目录内混入非抓包文件：目录选择框递归枚举时同样要按扩展名过滤
+  const sub = join(dir, 'sub');
+  await mkdir(sub, { recursive: true });
+  const nested = buildPcap([
+    { tsMs: BASE_MS + 5000, bytes: dataFrame(true) },
+    { tsMs: BASE_MS + 5001, bytes: dataFrame(false) },
+    { tsMs: BASE_MS + 5002, bytes: dataFrame(true) },
+  ]);
+  await writeFile(join(sub, 'z_nested.pcap'), nested);
+  await writeFile(join(sub, 'readme.md'), '# not a capture');
 });
 
 afterAll(async () => {
   if (dir) await rm(dir, { recursive: true, force: true });
 });
 
-/** 按真实目录读取：readdir 列出 → readFile 读回 → 包成 File（与 input/webkitdirectory 一致） */
+/** 按真实目录读取（只含顶层文件）：readdir 列出 → readFile 读回 → 包成 File（与 input 一致） */
 async function filesInDir(path: string): Promise<File[]> {
-  const names = await readdir(path);
   const out: File[] = [];
-  for (const name of names) {
-    const bytes = await readFile(join(path, name));
-    out.push(new File([bytes], name));
+  for (const ent of await readdir(path, { withFileTypes: true })) {
+    if (!ent.isFile()) continue; // 子目录交给 filesRecursive，这里只取顶层文件
+    const bytes = await readFile(join(path, ent.name));
+    out.push(new File([bytes], ent.name));
+  }
+  return out;
+}
+
+/**
+ * 递归收集（含子目录），并写入 webkitRelativePath —— input 回退通道与目录选择框都是这个形态：
+ * 「目录名/子目录/x.pcap」，上层据此推导目录名、并按扩展名过滤非抓包文件。
+ */
+async function filesRecursive(path: string, rel = ''): Promise<File[]> {
+  const out: File[] = [];
+  for (const ent of await readdir(path, { withFileTypes: true })) {
+    const abs = join(path, ent.name);
+    const relPath = rel ? `${rel}/${ent.name}` : ent.name;
+    if (ent.isDirectory()) {
+      out.push(...(await filesRecursive(abs, relPath)));
+      continue;
+    }
+    const f = new File([await readFile(abs)], ent.name);
+    Object.defineProperty(f, 'webkitRelativePath', { value: `captures/${relPath}` });
+    out.push(f);
   }
   return out;
 }
@@ -147,6 +177,30 @@ describe('loadPcapFolder', () => {
     expect(flow.ssid).toBe('Lab-5G');
     expect(summary.captureStart).toBe(BASE_MS);
     expect(summary.warnings.some((w) => w.includes('2 个抓包按时间线拼接'))).toBe(true);
+  });
+
+  it('子目录里的抓包同样被收进来，子目录内非抓包文件被忽略', async () => {
+    const files = await filesRecursive(dir);
+    // 收集层拿到的是目录里的全部文件（含 txt/md），扩展名过滤由 loadPcapFolder 负责
+    expect(files.map((f) => f.name).sort()).toEqual([
+      'a_second.pcap',
+      'notes.txt',
+      'readme.md',
+      'z_first.pcap',
+      'z_nested.pcap',
+    ]);
+    const { summary, sources } = await loadPcapFolder(files);
+    // 顶层 notes.txt、子目录 readme.md 都必须被扩展名过滤掉
+    expect(sources.map((s) => s.name)).toEqual(['a_second.pcap', 'z_first.pcap', 'z_nested.pcap']);
+    // 4 + 3 + 3：子目录里的 3 帧按时间（更晚）排到全局末尾
+    expect(summary.frames).toHaveLength(10);
+    expect(summary.frames[9].sourceFileId).toContain('z_nested.pcap');
+    expect(summary.sources?.map((s) => s.name)).toContain('z_nested.pcap');
+    const flow = summary.flows[0];
+    expect(flow.frames).toHaveLength(9); // 10 帧去掉 Beacon
+    expect(flow.upFrames).toBe(5);
+    expect(flow.downFrames).toBe(4);
+    expect(flow.ssid).toBe('Lab-5G');
   });
 
   it('目录里没有抓包文件时抛出可读错误（由 UI 提示，不静默）', async () => {
