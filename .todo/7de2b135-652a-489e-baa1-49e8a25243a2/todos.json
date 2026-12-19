@@ -1,0 +1,44 @@
+[
+  {
+    "content": "诊断结论可信度：置信度、依据帧、误报风险字段与展示",
+    "id": "r1",
+    "priority": "high",
+    "skills": [],
+    "status": "completed"
+  },
+  {
+    "content": "完整诊断报告导出（结论+证据+时间线+建议的 HTML/文档）",
+    "id": "r2",
+    "priority": "high",
+    "skills": [],
+    "status": "completed"
+  },
+  {
+    "content": "抓包来源扩展：远程/链接直接拉取并纳入同一分析",
+    "id": "r3",
+    "priority": "medium",
+    "skills": [],
+    "status": "completed"
+  },
+  {
+    "content": "会话恢复：关闭重开接续上次分析",
+    "id": "r4",
+    "priority": "medium",
+    "skills": [],
+    "status": "completed"
+  },
+  {
+    "content": "多抓包对比：并排差异（改配置前后/不同时段）",
+    "id": "r5",
+    "priority": "low",
+    "skills": [],
+    "status": "completed"
+  },
+  {
+    "content": "真实抓包/构造用例验证 + 全量测试 + build + 推 GitHub",
+    "id": "r6",
+    "priority": "high",
+    "skills": [],
+    "status": "completed"
+  }
+]
