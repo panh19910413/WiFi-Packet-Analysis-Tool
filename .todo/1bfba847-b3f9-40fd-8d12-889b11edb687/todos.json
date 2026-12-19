@@ -1,0 +1,26 @@
+[
+  {
+    "content": "新增 AP 视角聚合模块：按 AP 汇总 STA 数、帧量、异常、健康分、公平性",
+    "id": "1",
+    "skills": [],
+    "status": "completed"
+  },
+  {
+    "content": "左栏改为「AP 网络总览 + 目标组 + 周期流 + 流列表」四段，支持按 AP 过滤",
+    "id": "2",
+    "skills": [],
+    "status": "completed"
+  },
+  {
+    "content": "打通 activeGroupId 到流列表/异常表/AP 利用率/周期流的联动过滤",
+    "id": "3",
+    "skills": [],
+    "status": "completed"
+  },
+  {
+    "content": "构建并截图复测多 STA 场景",
+    "id": "4",
+    "skills": [],
+    "status": "in_progress"
+  }
+]

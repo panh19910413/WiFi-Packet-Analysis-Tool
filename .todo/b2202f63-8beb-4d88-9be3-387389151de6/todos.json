@@ -1,0 +1,37 @@
+[
+  {
+    "id": "1",
+    "status": "completed",
+    "content": "SSID 解码修复：全 0 字节判隐藏网络、UTF-8→GB18030→回退，消除方块乱码",
+    "priority": "high",
+    "skills": []
+  },
+  {
+    "id": "2",
+    "status": "completed",
+    "content": "事件归属与归因引擎：flowId→STA/AP/SSID/BSSID/信道/频段，复用 utilization 邻区与 RSSI 出归因证据",
+    "priority": "high",
+    "skills": []
+  },
+  {
+    "id": "3",
+    "status": "completed",
+    "content": "峰值指标改为按类型取真实峰值，不再用持续时间顶替",
+    "priority": "high",
+    "skills": []
+  },
+  {
+    "id": "4",
+    "status": "completed",
+    "content": "事件时间线重构为事件卡（顶部总览 + AP/严重度/协议层过滤 + 下钻），无证据写「未发现」",
+    "priority": "high",
+    "skills": []
+  },
+  {
+    "id": "5",
+    "status": "in_progress",
+    "content": "归档 CSV/JSON 带上同一句归属结论，补单测并跑 build 与实测截图",
+    "priority": "medium",
+    "skills": []
+  }
+]

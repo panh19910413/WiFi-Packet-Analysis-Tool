@@ -1,0 +1,37 @@
+[
+  {
+    "content": "核实远端与当前工作区的实际差异（git 状态、5 项被指缺陷逐条验证）",
+    "id": "d1",
+    "priority": "high",
+    "skills": [],
+    "status": "completed"
+  },
+  {
+    "content": "密码学核心修正：PRF-X 标准公式、FIPS-197 S-box、CCMP nonce/AAD 规范、MIC 偏移 78",
+    "id": "d2",
+    "priority": "high",
+    "skills": [],
+    "status": "completed"
+  },
+  {
+    "content": "调用方与测试切到新契约（ccmp-run/decrypted-export/eapol-extract/demo 合成/单测）",
+    "id": "d3",
+    "priority": "high",
+    "skills": [],
+    "status": "completed"
+  },
+  {
+    "content": "补 pcapng SPB(Simple Packet Block) 处理与 encryptedTotal 口径",
+    "id": "d4",
+    "priority": "medium",
+    "skills": [],
+    "status": "completed"
+  },
+  {
+    "content": "全量测试 + build + 推送 GitHub 并核对远端 SHA",
+    "id": "d5",
+    "priority": "high",
+    "skills": [],
+    "status": "completed"
+  }
+]
