@@ -62,6 +62,12 @@ export async function buildDecryptedPcap(state: AppState): Promise<DecryptedExpo
       const raw = await m.readRawRange(fh, f.offset, end);
       return raw.length ? new Uint8Array(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength) as ArrayBuffer) : null;
     };
+  } else if (state.sourceFiles.length) {
+    // 多文件会话：小文件夹用内存字节，超大目录按 sourceFileId 切片现读（与解密侧同一套路由）
+    const m = await import('./multi-file');
+    readBytes = m.hasStreamFolder(state.sourceFiles)
+      ? m.makeMultiFileAsyncReader(state.sourceFiles)
+      : async (f) => m.makeMultiFileReader(state.sourceFiles)(f);
   }
   if (!readBytes) return null;
   const parts: { tsMs: number; eth: Uint8Array }[] = [];

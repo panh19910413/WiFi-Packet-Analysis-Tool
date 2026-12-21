@@ -33,7 +33,7 @@ export function DropZone() {
   // 流式扫描进度（bytesRead/totalBytes），非空即处于扫描中
   const [scan, setScan] = useState<{ name: string; bytesRead: number; totalBytes: number; frames: number } | null>(null);
   // 文件夹拼接进度（已解析 done/total 个文件）
-  const [folder, setFolder] = useState<{ done: number; total: number; name: string; frames: number } | null>(null);
+  const [folder, setFolder] = useState<{ done: number; total: number; name: string; frames: number; bytesRead?: number; totalBytes?: number } | null>(null);
   // 系统目录选择框已弹出、等待用户决定
   const [picking, setPicking] = useState(false);
   // 回退通道的说明：系统选择器被拦截时必须告诉用户「为什么改成了上传框」，否则像是按钮坏了
@@ -52,7 +52,8 @@ export function DropZone() {
     setFolderHint(null);
     const ac = new AbortController();
     abortRef.current = ac;
-    setFolder({ done: 0, total: list.length, name: dirName, frames: 0 });
+    // 超大目录会走字节级进度：先把总大小记下来，进度条才不会停在 0
+    setFolder({ done: 0, total: list.length, name: dirName, frames: 0, bytesRead: 0, totalBytes: list.reduce((a, f) => a + f.size, 0) });
     void loadFolder(list, dispatch, (p) => setFolder({ ...p, name: dirName || p.name }), ac.signal)
       .finally(() => { abortRef.current = null; setFolder(null); });
   };
@@ -147,7 +148,14 @@ export function DropZone() {
 
   const scanning = !!scan;
   const pct = scan && scan.totalBytes ? Math.min(100, Math.round((scan.bytesRead / scan.totalBytes) * 100)) : 0;
-  const folderPct = folder && folder.total ? Math.round((folder.done / folder.total) * 100) : 0;
+  // 有字节总量时按字节推进：34GB 目录里单个文件索引要几十秒，只看文件数进度条会长时间不动
+  const folderPct = folder
+    ? folder.totalBytes
+      ? Math.min(100, Math.round(((folder.bytesRead ?? 0) / folder.totalBytes) * 100))
+      : folder.total
+        ? Math.round((folder.done / folder.total) * 100)
+        : 0
+    : 0;
   const busy = state.parsing || scanning || !!folder || picking;
 
   return (
@@ -232,7 +240,10 @@ export function DropZone() {
             <div className="w-full max-w-sm">
               <div className="mb-1 flex items-center justify-between text-[11px] text-muted-foreground">
                 <span className="truncate pr-2">{folder.name || '读取目录…'}</span>
-                <span className="font-hex shrink-0">{folder.done} / {folder.total} 个文件 · {folder.frames.toLocaleString()} 帧</span>
+                <span className="font-hex shrink-0">
+                  {folder.totalBytes ? `${fmtBytes(folder.bytesRead ?? 0)} / ${fmtBytes(folder.totalBytes)} · ` : ''}
+                  {folder.done} / {folder.total} 个文件 · {folder.frames.toLocaleString()} 帧
+                </span>
               </div>
               <div className="h-1.5 overflow-hidden rounded-full bg-secondary">
                 <div className="h-full rounded-full bg-primary transition-[width] duration-200" style={{ width: `${folderPct}%` }} />

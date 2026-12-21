@@ -8,12 +8,46 @@ import type { PcapFrame, PcapSourceInfo, AnalysisSummary, StaApFlow } from '@/ty
 import { parsePcap } from './pcap-parser';
 import { detectAnomalies, type DetectionResult } from './diagnostics';
 
-/** 单个源文件：id 稳定（按文件名+大小+序号），bytes 常驻内存供按需回读 */
+/**
+ * 单个源文件：id 稳定（按文件名+大小+序号）。
+ * 小文件夹走内存模式（bytes 常驻）；超大目录走 streaming 模式（bytes 为空，只留 file 引用，
+ * 帧字节按 sourceFileId 现切）——两者共用同一套路由与导出逻辑，靠 hasSourceBytes 区分。
+ */
 export interface SourceFile {
   id: string;
   name: string;
   size: number;
   bytes: ArrayBuffer;
+  file?: File;
+}
+
+/** 该源是否持有内存字节（false 表示超大目录流式源，需异步切片读） */
+export function hasSourceBytes(f: SourceFile): boolean {
+  return f.bytes.byteLength > 0;
+}
+
+/** 会话是否含流式源（超大目录）：任一源无内存字节即需要异步读取链路 */
+export function hasStreamFolder(files: SourceFile[]): boolean {
+  return files.some((f) => !hasSourceBytes(f) && !!f.file);
+}
+
+/** 流式源文件的异步帧读取器：按 sourceFileId 路由到 File 后切片，不整份读入 */
+export function makeMultiFileAsyncReader(files: SourceFile[]) {
+  const byId = new Map(files.map((x) => [x.id, x.file ?? null]));
+  return async (f: PcapFrame): Promise<Uint8Array | null> => {
+    const file = byId.get(f.sourceFileId ?? '');
+    if (!file) return null;
+    const ngOff = (f as unknown as { _ngDataOff?: number })._ngDataOff;
+    const start = ngOff !== undefined ? ngOff : f.offset + 16;
+    if (start + f.capturedLen > file.size) return null;
+    try {
+      const buf = await file.slice(start, start + f.capturedLen).arrayBuffer();
+      return new Uint8Array(buf);
+    } catch (e) {
+      console.warn('[multi-file] 切片读取失败', f.index, e);
+      return null;
+    }
+  };
 }
 
 /** 多文件会话的字节读取器：按帧的 sourceFileId 路由到对应文件 */
@@ -30,7 +64,7 @@ export function makeMultiFileReader(files: SourceFile[]): (f: PcapFrame) => Uint
 }
 
 /** 单文件解析结果（含该文件自身的 linktype 与告警） */
-interface ParsedFile {
+export interface ParsedFile {
   file: SourceFile;
   frames: PcapFrame[];
   linktype: number;
@@ -104,7 +138,7 @@ export async function loadPcapFolder(
 }
 
 /** 多文件会话摘要：flows/anomalies 与单文件 analyzePcap 同口径，额外带 sources 清单 */
-function buildMultiSummary(
+export function buildMultiSummary(
   frames: PcapFrame[],
   sourceInfos: PcapSourceInfo[],
   parsed: ParsedFile[],

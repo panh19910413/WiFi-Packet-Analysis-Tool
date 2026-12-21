@@ -19,7 +19,8 @@ import { detectTargetGroups, pinTargetGroup } from './target-group';
 import { detectStreamPatterns } from './stream-pattern';
 import { buildEvents } from './event-engine';
 import { attributeEvents } from './event-attribution';
-import { loadPcapFolder, makeMultiFileReader, type SourceFile } from './multi-file';
+import { loadPcapFolder, makeMultiFileReader, makeMultiFileAsyncReader, hasStreamFolder, type SourceFile } from './multi-file';
+import { loadPcapFolderStreaming, FOLDER_STREAM_THRESHOLD } from './folder-stream';
 import { getSessionRemoteUrl, saveSession, setSessionRemoteUrl, updateSessionUi, type PersistableHandle, type SessionSourceRef } from './session-store';
 import { makeRemoteHandle, probeRemote, verifyRemotePcap } from './remote-fetch';
 
@@ -158,7 +159,7 @@ function reducer(s: AppState, a: Action): AppState {
     case 'MERGE_HANDSHAKES': {
       const merged = mergeHs(s.decryption.handshakes, a.extra);
       // 流式模式：握手合并后把暂存的口令全部重放一遍，触发异步 MIC 校验链路
-      if (a.extra.length && s.fileHandle && !s.source) {
+      if (a.extra.length && (s.fileHandle || hasStreamFolder(s.sourceFiles)) && !s.source) {
         let ns: AppState = { ...s, decryption: { ...s.decryption, handshakes: merged } };
         for (const k of s.decryption.keys) ns = reducer(ns, { type: 'ADD_KEY', key: k });
         return ns;
@@ -208,6 +209,26 @@ function reducer(s: AppState, a: Action): AppState {
             else if (decryptCursor < s.frames.length) pump({ type: 'DECRYPT_CONTINUE' });
           })
           .catch((e) => { decryptRunning = false; console.error('[decrypt] streaming pass failed', e); });
+        return s;
+      }
+      if (!s.source && s.sourceFiles.length && hasStreamFolder(s.sourceFiles)) {
+        // 超大目录：与单文件流式同一套分片泵与游标判据，只是帧字节按 sourceFileId 现切
+        if (decryptRunning) return s;
+        decryptRunning = true;
+        const from = decryptCursor;
+        void ccmpDecryptFramesAsync(s.frames, makeMultiFileAsyncReader(s.sourceFiles), s.decryption.installed, 1200, from)
+          .then((res) => {
+            decryptRunning = false;
+            decryptCursor = Math.max(decryptCursor, res.next);
+            if (import.meta.env.DEV) {
+              console.log(`[decrypt] 文件夹分片：游标 ${from}→${decryptCursor}/${s.frames.length}，本批候选 ${res.countInBatch} 帧，新增 ${res.added}，累计 ${res.done}`);
+            }
+            if (!pump) return;
+            if (res.countInBatch === 0) return;
+            if (res.added > 0) pump({ type: 'MERGE_DECRYPTED', added: res.added, done: res.done });
+            else if (decryptCursor < s.frames.length) pump({ type: 'DECRYPT_CONTINUE' });
+          })
+          .catch((e) => { decryptRunning = false; console.error('[decrypt] folder pass failed', e); });
         return s;
       }
       if (!s.source && s.sourceFiles.length) {
@@ -352,12 +373,26 @@ function withDerivedStream(s: AppState): AppState {
   return withP0Derived(base);
 }
 
-/** 多文件会话派生：字节分散在各源文件里，握手提取走同步读取器（按 sourceFileId 路由） */
+/** 多文件会话派生：字节分散在各源文件里，握手提取按 sourceFileId 路由到对应文件 */
 function withDerivedMulti(s: AppState): AppState {
   if (!s.summary || !s.sourceFiles.length) return s;
+  const encryptedTotal = decryptableTotal(s);
+  // 超大目录（流式源）：没有内存字节，握手提取与协议树补检都必须异步切片读
+  if (hasStreamFolder(s.sourceFiles)) {
+    const base: AppState = { ...s, decryption: { ...s.decryption, encryptedTotal } };
+    const read = makeMultiFileAsyncReader(s.sourceFiles);
+    void extractHandshakesAsync(s.frames, read)
+      .then((hs) => decryptPump?.({ type: 'MERGE_HANDSHAKES', extra: hs }))
+      .catch((e) => console.error('[analysis-store] folder handshake extraction failed', e));
+    void detectAnomaliesAsync(s.frames as never, s.summary.flows, s.byIdx as never, read)
+      .then((det) => {
+        if (det.points.length) decryptPump?.({ type: 'MERGE_ANOMALIES', anomalies: det.points, total: det.total, sampled: det.sampled });
+      })
+      .catch((e) => console.error('[analysis-store] folder anomaly detection failed', e));
+    return withP0Derived(base);
+  }
   const reader = makeMultiFileReader(s.sourceFiles);
   const hs = mergeHs(s.decryption.handshakes, extractHandshakes(s.frames, reader));
-  const encryptedTotal = decryptableTotal(s);
   const base = runKeys({ ...s, decryption: { ...s.decryption, handshakes: hs, encryptedTotal } });
   return withP0Derived(base);
 }
@@ -376,6 +411,14 @@ function runKeys(s: AppState): AppState {
       .then((r) => decryptPump?.({ type: 'APPLY_KEYS_STREAM', installed: r.installed, lastError: r.lastError }))
       .catch((e) => console.error('[analysis-store] runKeysStream failed', e));
     // 校验期间先摘掉旧密钥对，避免旧密钥继续解出帧、与新密钥结果混在一起
+    return { ...s, decryption: { ...s.decryption, installed: [], decryptedCount: 0 } };
+  }
+  // 超大目录：帧字节在各源文件里，MIC 校验与解密同样走异步切片读
+  if (hasStreamFolder(s.sourceFiles) && !s.source) {
+    const read = makeMultiFileAsyncReader(s.sourceFiles);
+    void runKeysStream(s, read)
+      .then((r) => decryptPump?.({ type: 'APPLY_KEYS_STREAM', installed: r.installed, lastError: r.lastError }))
+      .catch((e) => console.error('[analysis-store] runKeysStream (folder) failed', e));
     return { ...s, decryption: { ...s.decryption, installed: [], decryptedCount: 0 } };
   }
   const pairs: Array<{ staMac: string; apMac: string; via: 'passphrase' | 'pmk'; micOk: boolean }> = [];
@@ -663,13 +706,18 @@ export async function loadGiantVirtual(
 export async function loadFolder(
   files: File[],
   dispatch: (a: Action) => void,
-  onProgress?: (p: { done: number; total: number; name: string; frames: number }) => void,
+  onProgress?: (p: { done: number; total: number; name: string; frames: number; bytesRead?: number; totalBytes?: number }) => void,
   signal?: AbortSignal,
 ) {
   dispatch({ type: 'PARSE_START' });
   try {
-    const { summary, sources } = await loadPcapFolder(files, onProgress, signal);
-    dispatch({ type: 'PARSE_DONE_MULTI', summary, frames: summary.frames, sourceFiles: sources });
+    const totalBytes = files.reduce((a, f) => a + f.size, 0);
+    // 超大目录：旧链路对每个 File 整份 arrayBuffer()，几 GB 的文件在 Chromium 里直接抛
+    // NotReadableError、整个目录连一帧都出不来。超过阈值改走逐文件分块索引（不整份读入内存）。
+    const r = totalBytes > FOLDER_STREAM_THRESHOLD
+      ? await loadPcapFolderStreaming(files, onProgress, signal)
+      : await loadPcapFolder(files, onProgress, signal);
+    dispatch({ type: 'PARSE_DONE_MULTI', summary: r.summary, frames: r.summary.frames, sourceFiles: r.sources });
   } catch (e) {
     if (e instanceof DOMException && e.name === 'AbortError') {
       dispatch({ type: 'PARSE_ERROR', message: '已取消拼接' });
@@ -824,6 +872,36 @@ export function frameReader(source: ArrayBuffer | null) {
   return (f: PcapFrame) => (source ? getFrameBytes(source, f) : null);
 }
 
+/** 超大目录的上下文导出：逐文件现读连续区间再拼，避免整份文件进内存 */
+async function buildMultiContextPcapStreaming(files: SourceFile[], linktype: number, list: PcapFrame[]): Promise<Blob | null> {
+  const byFile = new Map<string, PcapFrame[]>();
+  for (const f of list) {
+    const id = f.sourceFileId ?? '';
+    if (!byFile.has(id)) byFile.set(id, []);
+    byFile.get(id)!.push(f);
+  }
+  const blobs: Blob[] = [];
+  let headerDone = false;
+  for (const [id, frames] of byFile) {
+    const src = files.find((x) => x.id === id);
+    if (!src?.file) continue;
+    const first = frames[0];
+    const last = frames[frames.length - 1];
+    const isNg = (last as unknown as { _ngDataOff?: number })._ngDataOff !== undefined;
+    const start = first.offset;
+    const end = isNg
+      ? last.offset + ((last as unknown as { _ngBlockLen?: number })._ngBlockLen ?? last.capturedLen + 40)
+      : last.offset + 16 + last.capturedLen;
+    const raw = await src.file.slice(start, Math.min(end, src.file.size)).arrayBuffer();
+    if (!raw.byteLength) continue;
+    // 只让第一个分片写全局头：多次拼全局头会得到结构非法的 pcap
+    blobs.push(buildSubPcapFromSegments(raw, linktype, frames, start, !headerDone));
+    headerDone = true;
+  }
+  if (!blobs.length) return null;
+  return new Blob(blobs, { type: 'application/vnd.tcpdump.pcap' });
+}
+
 /** 多文件会话的帧读取器：按 sourceFileId 路由到对应源文件 */
 export function frameReaderMulti(files: SourceFile[]) {
   return makeMultiFileReader(files);
@@ -831,7 +909,10 @@ export function frameReaderMulti(files: SourceFile[]) {
 
 /** 流式模式异步帧读取器（供 ContextInspector 等按需读盘解码）；非流式会话返回 null */
 export function frameReaderAsync(state: AppState): ((f: PcapFrame) => Promise<Uint8Array | null>) | null {
-  return state.fileHandle ? makeAsyncFrameReader(state.fileHandle) : null;
+  if (state.fileHandle) return makeAsyncFrameReader(state.fileHandle);
+  // 超大目录：没有单一句柄，按帧的 sourceFileId 路由到对应 File 切片
+  if (state.sourceFiles.length && hasStreamFolder(state.sourceFiles)) return makeMultiFileAsyncReader(state.sourceFiles);
+  return null;
 }
 
 /** 上下文窗口 → 小 pcap：内存模式直接切片；流式模式一次读盘取连续区间后按帧偏移重建 */
@@ -840,7 +921,10 @@ export async function buildContextPcap(state: AppState, list: PcapFrame[]): Prom
   const linktype = state.summary.linktype;
   if (state.source) return buildSubPcapFromSegments(state.source, linktype, list);
   // 多文件会话：按 sourceFileId 分组，逐文件切片后合并成一个 pcap
-  if (state.sourceFiles.length) return buildMultiContextPcap(state.sourceFiles, linktype, list);
+  if (state.sourceFiles.length) {
+    if (hasStreamFolder(state.sourceFiles)) return buildMultiContextPcapStreaming(state.sourceFiles, linktype, list);
+    return buildMultiContextPcap(state.sourceFiles, linktype, list);
+  }
   if (!state.fileHandle) return null;
   const first = list[0];
   const last = list[list.length - 1];
