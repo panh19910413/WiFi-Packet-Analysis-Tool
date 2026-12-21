@@ -5,6 +5,7 @@ import { Activity, ArrowLeftRight, Radio, Waves } from 'lucide-react';
 import { useAnalysis } from '@/lib/analysis-store';
 import { computeDeltaMetrics, gradeDelta } from '@/lib/metrics';
 import { CollapsibleSection } from './CollapsibleSection';
+import { useLeftPanel } from '@/lib/left-layout';
 
 const CONF_TONE: Record<string, string> = {
   high: 'text-emerald-400 ring-emerald-400/40 bg-emerald-400/10',
@@ -15,6 +16,7 @@ const CONF_TONE: Record<string, string> = {
 export function StreamPatternPanel() {
   const { state } = useAnalysis();
   const [selId, setSelId] = useState<string | null>(null);
+  const layout = useLeftPanel('stream-pattern');
 
   // 当前选中的目标 AP（activeGroupId 形如 tg_<bssid 去冒号>）
   const activeAp = useMemo(() => {
@@ -61,6 +63,7 @@ export function StreamPatternPanel() {
     // 空态也走折叠壳：保持左栏各区块标题行对齐、空态占位可收起
     return (
       <CollapsibleSection
+        {...layout}
         storageKey="stream-pattern"
         title="周期流识别"
         icon={<Waves size={12} className="shrink-0 text-primary" />}
@@ -77,6 +80,7 @@ export function StreamPatternPanel() {
 
   return (
     <CollapsibleSection
+      {...layout}
       storageKey="stream-pattern"
       title="周期流识别"
       icon={<Waves size={12} className="shrink-0 text-primary" />}

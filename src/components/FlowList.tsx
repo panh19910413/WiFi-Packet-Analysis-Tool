@@ -157,7 +157,8 @@ export function FlowList() {
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-background">
-      <div className="flex shrink-0 items-center gap-2 border-b border-border/60 px-3 py-2">
+      {/* 标题行 sticky：左栏内容超出、整列滚动时，「STA-AP 流」仍钉在顶部可见 */}
+      <div className="sticky top-0 z-10 flex shrink-0 items-center gap-2 border-b border-border/60 bg-background px-3 py-2">
         <h2 className="text-[12px] font-bold tracking-wide">STA-AP 流</h2>
         <span className="font-hex ml-auto rounded bg-muted/70 px-1.5 py-0.5 text-[10px] text-muted-foreground">
           {scoped.length} 条 · {totalAnomalies} 异常

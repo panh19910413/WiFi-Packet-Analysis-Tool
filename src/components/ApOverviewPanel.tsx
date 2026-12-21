@@ -6,6 +6,7 @@ import { ChevronDown, ChevronRight, Network, RadioTower, TriangleAlert } from 'l
 import { useAnalysis } from '@/lib/analysis-store';
 import { buildApOverview, overviewTotals, type ApOverview } from '@/lib/ap-overview';
 import { CollapsibleSection } from './CollapsibleSection';
+import { useLeftPanel } from '@/lib/left-layout';
 import { onClickUnlessSelecting } from '@/lib/text-selection';
 
 const BAND_TONE: Record<string, string> = {
@@ -97,11 +98,14 @@ export function ApOverviewPanel() {
     [state.summary, state.utilization],
   );
   const totals = useMemo(() => overviewTotals(list), [list]);
+  // 左栏互斥手风琴：同一时刻只允许一个面板展开，避免多个 max-h 叠加把流列表挤出可视区
+  const layout = useLeftPanel('ap-overview');
 
   if (!list.length) {
     // 空态也走折叠壳：否则左栏各区块标题行不齐，且空态占位无法收起
     return (
       <CollapsibleSection
+        {...layout}
         storageKey="ap-overview"
         title="AP 网络总览"
         icon={<Network size={12} className="shrink-0 text-primary" />}
@@ -116,6 +120,7 @@ export function ApOverviewPanel() {
 
   return (
     <CollapsibleSection
+      {...layout}
       storageKey="ap-overview"
       title="AP 网络总览"
       icon={<Network size={12} className="shrink-0 text-primary" />}

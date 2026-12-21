@@ -5,7 +5,6 @@ import { Activity, FileDiff, GaugeCircle, GitBranch, GitCommitHorizontal, KeyRou
 import { AnalysisProvider, useAnalysis, loadDemo, loadDemoScenario, loadGiantVirtual, loadFolder, loadPcapUrl } from '@/lib/analysis-store';
 import { buildSamplePcap } from '@/lib/sample-data';
 import { DropZone } from '@/components/DropZone';
-import { FlowList } from '@/components/FlowList';
 import { AnomalyTable } from '@/components/AnomalyTable';
 import { ContextInspector } from '@/components/ContextInspector';
 import { BatchExportBar } from '@/components/BatchExportBar';
@@ -16,12 +15,8 @@ import { DecryptedViewer } from '@/components/DecryptedViewer';
 import { ParseDiagnostics } from '@/components/ParseDiagnostics';
 import { ParseErrorBanner } from '@/components/ParseErrorBanner';
 import { TimeSequenceView } from '@/components/TimeSequenceView';
-import { ApOverviewPanel } from '@/components/ApOverviewPanel';
-import { TargetGroupPanel } from '@/components/TargetGroupPanel';
-import { StreamPatternPanel } from '@/components/StreamPatternPanel';
-import { SourceFilesPanel } from '@/components/SourceFilesPanel';
 import { EventTimeline } from '@/components/EventTimeline';
-import { ResizablePane } from '@/components/ResizablePane';
+import { LeftColumn } from '@/components/LeftColumn';
 import { ComparePanel } from '@/components/ComparePanel';
 import { BssScanPanel } from '@/components/BssScanPanel';
 
@@ -196,35 +191,9 @@ function WorkbenchInner() {
           <DropZone />
         ) : (
           <div className="grid min-h-full grid-cols-1 gap-px bg-border/40 xl:h-full xl:min-h-0 xl:grid-cols-[auto_minmax(0,1fr)_420px] xl:overflow-hidden">
-            {/* 左列：AP 网络总览 → 目标组 → 周期流 → 流列表（宽度可拖拽调整，双击复位）；密钥配置已移至顶栏 */}
-            <ResizablePane storageKey="packetscope-left-col" initial={300} min={220} max={560} className="flex-col bg-background xl:overflow-hidden">
-              {/* 窄屏（<xl）下整列按内容自然高度展开并随外层滚动，避免固定 max-height 把流列表挤出可视区；
-                  xl 及以上左列锁定视口高度，流列表吃掉剩余空间 */}
-              {/* xl 下必须显式 h-full：父级 overflow-hidden 的包裹层是块级 div 不是 flex 容器，
-                  原先的 xl:flex-1 不生效，导致 section 只按内容收缩、流列表吃不到剩余高度 */}
-              <section className="flex min-h-0 flex-col xl:h-full">
-                {/* 上方四个区块统一走 CollapsibleSection：标题行常驻、内容默认收起（状态持久化），
-                    多 STA 时不再把下方流列表挤出可视区；展开时各自限高内部滚动 */}
-                <div className="shrink-0 border-b border-border/60">
-                  <ApOverviewPanel />
-                </div>
-                <div className="shrink-0 border-b border-border/60">
-                  <TargetGroupPanel />
-                </div>
-                {/* 多文件会话才渲染：组件在单文件会话下返回 null，包裹层若常驻会留下一条悬空分割线 */}
-                {(state.summary?.sources?.length ?? 0) > 0 && (
-                  <div className="shrink-0 border-b border-border/60">
-                    <SourceFilesPanel />
-                  </div>
-                )}
-                <div className="shrink-0 border-b border-border/60">
-                  <StreamPatternPanel />
-                </div>
-                <div className="min-h-[320px] xl:min-h-[180px] xl:flex-1">
-                  <FlowList />
-                </div>
-              </section>
-            </ResizablePane>
+            {/* 左列：AP 总览 / 目标组 / 源文件 / 周期流 面板 + STA-AP 流列表（宽度可拖拽调整，双击复位）
+                面板互斥展开、流列表保底高度、左栏可纵向滚动的布局契约见 components/LeftColumn.tsx */}
+            <LeftColumn />
             {/* 中列：异常表 / 事件时间线 / 资源利用率 / 解密明文 / 时序图 五视图
                 xl 及以上必须给确定高度（h-full）：否则 flex 子项按内容收缩，
                 异常表滚动容器会被压到几十像素高、行溢出到批量导出条上 */}

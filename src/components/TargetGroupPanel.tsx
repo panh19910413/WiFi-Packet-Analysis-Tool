@@ -5,12 +5,14 @@ import { useAnalysis } from '@/lib/analysis-store';
 import { groupSummary } from '@/lib/target-group';
 import { checkUpgradeReadiness } from '@/lib/upgrade';
 import { CollapsibleSection } from './CollapsibleSection';
+import { useLeftPanel } from '@/lib/left-layout';
 import { onClickUnlessSelecting } from '@/lib/text-selection';
 
 export function TargetGroupPanel() {
   const { state, dispatch } = useAnalysis();
   const [openId, setOpenId] = useState<string | null>(null);
   const groups = state.targetGroups;
+  const layout = useLeftPanel('target-group');
 
   const readiness = useMemo(() => {
     if (!openId) return null;
@@ -23,6 +25,7 @@ export function TargetGroupPanel() {
     // 空态也走折叠壳：保持左栏各区块标题行对齐、空态占位可收起
     return (
       <CollapsibleSection
+        {...layout}
         storageKey="target-group"
         title="目标组候选"
         icon={<Crosshair size={12} className="shrink-0 text-primary" />}
@@ -37,6 +40,7 @@ export function TargetGroupPanel() {
 
   return (
     <CollapsibleSection
+      {...layout}
       storageKey="target-group"
       title="目标组候选"
       icon={<Crosshair size={12} className="shrink-0 text-primary" />}

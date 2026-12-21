@@ -3,6 +3,7 @@
 import { Files, TriangleAlert } from 'lucide-react';
 import { useAnalysis } from '@/lib/analysis-store';
 import { CollapsibleSection } from './CollapsibleSection';
+import { useLeftPanel } from '@/lib/left-layout';
 
 function fmtBytes(n: number): string {
   if (n >= 1073741824) return (n / 1073741824).toFixed(2) + ' GB';
@@ -20,6 +21,8 @@ function fmtClock(ms: number): string {
 
 export function SourceFilesPanel() {
   const { state } = useAnalysis();
+  // hook 必须在任何提前 return 之前调用
+  const layout = useLeftPanel('source-files');
   const sources = state.summary?.sources ?? [];
   if (!sources.length) return null;
 
@@ -33,6 +36,7 @@ export function SourceFilesPanel() {
 
   return (
     <CollapsibleSection
+      {...layout}
       storageKey="source-files"
       title="源文件时间线"
       icon={<Files size={12} className="shrink-0 text-sky-400" />}
