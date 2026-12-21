@@ -49,7 +49,7 @@ function run(frames: PcapFrame[]) {
       retransmits: 0, anomalyCount: 0, healthScore: 100,
     } as StaApFlow;
   });
-  const anomalies = detectAnomalies(frames as never, flows, byIdx as never, null);
+  const anomalies = detectAnomalies(frames as never, flows, byIdx as never, null).points;
   return { anomalies, flows, frames };
 }
 

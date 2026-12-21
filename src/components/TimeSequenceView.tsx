@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { GitCommitHorizontal, Radio } from 'lucide-react';
 import { useAnalysis } from '@/lib/analysis-store';
 import { FRAME_STATUS_META, type AnomalyPoint } from '@/types/pcap';
+import { sequenceRange } from '@/lib/sequence-range';
 import { StatusBadge } from './StatusBadge';
 
 const SEV_COLOR = { critical: '#ef4444', warning: '#fbbf24', info: '#94a3b8' } as const;
@@ -139,16 +140,13 @@ export function TimeSequenceView() {
 
   const laneCount = useMemo(() => groups.reduce((n, g) => n + g.lanes.length, 0), [groups]);
 
+  // 时间轴必须覆盖整份抓包，不能由「可见异常点」反推（详见 sequence-range.ts）
   const range = useMemo(() => {
-    if (!groups.length) return { t0: 0, span: 1 };
-    let t0 = Infinity;
-    let t1 = -Infinity;
-    for (const g of groups) for (const l of g.lanes) for (const a of l.list) {
-      t0 = Math.min(t0, a.tsMs);
-      t1 = Math.max(t1, a.tsMs);
-    }
-    return { t0, span: Math.max(1, t1 - t0) };
-  }, [groups]);
+    if (!s) return { t0: 0, span: 1 };
+    const visible: AnomalyPoint[] = [];
+    for (const g of groups) for (const l of g.lanes) visible.push(...l.list);
+    return sequenceRange(s.captureStart, s.captureEnd, s.frames, visible);
+  }, [s, groups]);
 
   // 多文件会话：把每个源文件的时间区间映射到时间轴，画出文件边界
   const fileBands = useMemo(() => {
@@ -180,7 +178,11 @@ export function TimeSequenceView() {
         <GitCommitHorizontal size={14} className="text-primary" />
         <h2 className="text-[12px] font-bold tracking-wide">异常时序分布</h2>
         <span className="font-hex text-[10.5px] text-muted-foreground">
-          · {groups.length} 个 AP / {laneCount} 条 STA 泳道 / {s.anomalies.length} 个异常点 / 跨度 {Math.round(range.span)}ms
+          · {groups.length} 个 AP / {laneCount} 条 STA 泳道 /{' '}
+          {s.anomalySampled
+            ? `${s.anomalies.length} / ${s.anomalyTotal ?? s.anomalies.length} 个异常点（全时段抽样）`
+            : `${s.anomalies.length} 个异常点`}
+          {' '}/ 跨度 {Math.round(range.span)}ms
           {fileBands.length > 0 && ` / ${fileBands.length} 个文件拼接`}
         </span>
         <div className="ml-auto flex items-center gap-2 text-[10px] text-muted-foreground">
@@ -193,6 +195,13 @@ export function TimeSequenceView() {
         </div>
       </div>
 
+      {s.anomalySampled && (
+        <p className="shrink-0 border-b border-amber-500/25 bg-amber-500/5 px-3 py-1 text-[10px] leading-relaxed text-amber-300/90">
+          异常点共 {s.anomalyTotal ?? 0} 条，超出单次展示上限，已按时间等分抽样保留 {s.anomalies.length} 条；
+          异常表、批量导出与诊断报告同此范围，时间轴仍覆盖整份抓包。
+        </p>
+      )}
+
       {!groups.length ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-2 text-muted-foreground">
           <p className="text-[12px]">当前抓包未检测到异常点</p>
@@ -201,11 +210,11 @@ export function TimeSequenceView() {
         <div ref={wrapRef} className="thin-scroll relative min-h-0 flex-1 overflow-y-auto px-3 py-2" onMouseLeave={() => setHover(null)}>
           {/* 时间刻度：左侧留出 MAC 栏宽度 + 右侧计数列，与泳道对齐 */}
           <div
-            className="mb-1 grid grid-cols-4 font-hex text-[9.5px] text-muted-foreground"
+            className="mb-1 grid grid-cols-5 font-hex text-[9.5px] text-muted-foreground"
             style={{ marginLeft: macCol + 8, marginRight: 64 }}
           >
-            {[0, 0.25, 0.5, 0.75].map((p) => (
-              <span key={p}>{fmtClock(range.t0 + range.span * p)}</span>
+            {[0, 0.25, 0.5, 0.75, 1].map((p) => (
+              <span key={p} className={p === 1 ? 'text-right' : undefined}>{fmtClock(range.t0 + range.span * p)}</span>
             ))}
           </div>
 

@@ -447,6 +447,10 @@ export interface AnalysisSummary {
   frames: PcapFrame[];      // 检测标注后的帧（含 status/dissect）
   flows: StaApFlow[];
   anomalies: AnomalyPoint[];
+  /** 抽样前的异常点真实总数（未抽样时等于 anomalies.length）；超过上限时 anomalies 是按时间桶抽样后的结果 */
+  anomalyTotal?: number;
+  /** anomalies 是否为按时间桶抽样后的结果（界面必须明示，不能把抽样当全量） */
+  anomalySampled?: boolean;
   warnings: string[];
   /** 逐帧容错：处理失败被跳过的统计单元数 */
   skippedFrames?: number;

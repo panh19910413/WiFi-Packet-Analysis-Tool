@@ -4,9 +4,9 @@
 // 2) 排序后重排全局 index（1..N），并回写每帧的 sourceFileId，供字节回读路由；
 // 3) 原始字节仍留在各自 File 对象里（不复制），查看协议树/解密/导出时按 sourceFileId 定位文件再切片；
 // 4) 跨文件时间重叠时按 tsMs 稳定排序（同 tsMs 保持文件顺序），不丢帧也不重复。
-import type { PcapFrame, PcapSourceInfo, AnalysisSummary, StaApFlow, AnomalyPoint } from '@/types/pcap';
+import type { PcapFrame, PcapSourceInfo, AnalysisSummary, StaApFlow } from '@/types/pcap';
 import { parsePcap } from './pcap-parser';
-import { detectAnomalies } from './diagnostics';
+import { detectAnomalies, type DetectionResult } from './diagnostics';
 
 /** 单个源文件：id 稳定（按文件名+大小+序号），bytes 常驻内存供按需回读 */
 export interface SourceFile {
@@ -165,9 +165,9 @@ function buildMultiSummary(
   flows.sort((a, b) => b.frames.length - a.frames.length);
 
   // 多文件无单一 ArrayBuffer：传 null → 依赖 dissect 的深度标注跳过（与流式模式同口径）
-  let anomalies: AnomalyPoint[] = [];
+  let det: DetectionResult = { points: [], total: 0, sampled: false };
   try {
-    anomalies = detectAnomalies(frames as never, flows, byIdx as never, null);
+    det = detectAnomalies(frames as never, flows, byIdx as never, null);
   } catch (e) {
     console.error('[multi-file] anomaly detection failed', e);
   }
@@ -186,7 +186,7 @@ function buildMultiSummary(
     captureStart: frames[0]?.tsMs ?? 0,
     captureEnd: frames[frames.length - 1]?.tsMs ?? 0,
     totalFrames: frames.length, parsedFrames: frames.length,
-    frames, flows, anomalies, warnings,
+    frames, flows, anomalies: det.points, anomalyTotal: det.total, anomalySampled: det.sampled, warnings,
     skippedFrames: 0, parseErrors: [],
     sources: sourceInfos,
   };

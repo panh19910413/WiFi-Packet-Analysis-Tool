@@ -734,14 +734,14 @@ export function analyzePcap(buf: ArrayBuffer, fileName: string, fileSize: number
     });
   }
   flows.sort((a, b) => b.frames.length - a.frames.length);
-  const anomalies = safe(() => detectAnomalies(frames, flows, byIdx, buf), []);
+  const det = safe(() => detectAnomalies(frames, flows, byIdx, buf), { points: [], total: 0, sampled: false });
   if (skipped) warnings.push(`已跳过 ${skipped} 个处理异常的统计单元（详见解析诊断）`);
   return {
     fileName, fileSize, linktype,
     captureStart: frames[0]?.tsMs ?? 0,
     captureEnd: frames[frames.length - 1]?.tsMs ?? 0,
     totalFrames: frames.length, parsedFrames: frames.length,
-    frames, flows, anomalies, warnings,
+    frames, flows, anomalies: det.points, anomalyTotal: det.total, anomalySampled: det.sampled, warnings,
     skippedFrames: skipped,
     parseErrors: [...errAgg.entries()].map(([message, count]) => ({ message, count })).sort((a, b) => b.count - a.count).slice(0, 10),
   };

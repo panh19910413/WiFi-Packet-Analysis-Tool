@@ -145,7 +145,7 @@ describe('WiFi 音频设备数据集：端到端链路', () => {
   });
 
   it('事件状态机：异常点聚合为带生命周期的事件', () => {
-    const anomalies = detectAnomalies(summary.frames, summary.flows, new Map(summary.frames.map((f) => [f.index, f])), buf);
+    const anomalies = detectAnomalies(summary.frames, summary.flows, new Map(summary.frames.map((f) => [f.index, f])), buf).points;
     expect(anomalies.length).toBeGreaterThan(0);
     const events = buildEvents(anomalies);
     expect(events.length).toBeGreaterThan(0);
@@ -158,7 +158,7 @@ describe('WiFi 音频设备数据集：端到端链路', () => {
   });
 
   it('事件切片：窗口最短 1s 且帧索引有效', () => {
-    const anomalies = detectAnomalies(summary.frames, summary.flows, new Map(summary.frames.map((f) => [f.index, f])), buf);
+    const anomalies = detectAnomalies(summary.frames, summary.flows, new Map(summary.frames.map((f) => [f.index, f])), buf).points;
     const events = buildEvents(anomalies);
     const windows = buildSliceWindows(events, summary.frames);
     expect(windows.length).toBeGreaterThan(0);
@@ -181,7 +181,7 @@ describe('WiFi 音频设备数据集：端到端链路', () => {
   });
 
   it('verify 五项门禁：完整数据集全部通过', () => {
-    const anomalies = detectAnomalies(summary.frames, summary.flows, new Map(summary.frames.map((f) => [f.index, f])), buf);
+    const anomalies = detectAnomalies(summary.frames, summary.flows, new Map(summary.frames.map((f) => [f.index, f])), buf).points;
     const events = buildEvents(anomalies);
     const windows = buildSliceWindows(events, summary.frames);
     const r = verifyArchive({
@@ -208,7 +208,7 @@ describe('WiFi 音频设备数据集：边界与鲁棒性', () => {
     expect(s.totalFrames).toBe(0);
     expect(detectTargetGroups(s.frames)).toHaveLength(0);
     expect(detectStreamPatterns(s.frames)).toHaveLength(0);
-    expect(buildEvents(detectAnomalies(s.frames, s.flows, new Map(s.frames.map((f) => [f.index, f])), empty))).toHaveLength(0);
+    expect(buildEvents(detectAnomalies(s.frames, s.flows, new Map(s.frames.map((f) => [f.index, f])), empty).points)).toHaveLength(0);
   });
 
   it('单帧不误判为周期流', () => {

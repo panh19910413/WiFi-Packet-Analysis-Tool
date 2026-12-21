@@ -2,7 +2,7 @@
 import { createContext, useContext, useEffect, useMemo, useReducer, type ReactNode } from 'react';
 import type { AnalysisSummary, PcapFrame, AnomalyPoint, DecryptionState, HandshakeRecord, KeyInput, ApUtilization, StaApFlow, TargetGroup, StreamPattern, StreamEvent } from '@/types/pcap';
 import { parsePcap, getFrameBytes } from './pcap-parser';
-import { detectAnomalies, detectAnomaliesAsync } from './diagnostics';
+import { detectAnomalies, detectAnomaliesAsync, type DetectionResult } from './diagnostics';
 import { analyzePcapAsync } from './analyze-worker';
 import { buildSubPcapFromSegments } from './pcap-export';
 import { outputArtifact } from './output-store';
@@ -70,7 +70,7 @@ type Action =
   | { type: 'SELECT_FLOW'; id: string | null }
   | { type: 'SELECT_ANOMALY'; id: string | null }
   | { type: 'SELECT_FRAME'; index: number | null }
-  | { type: 'MERGE_ANOMALIES'; anomalies: AnomalyPoint[] }
+  | { type: 'MERGE_ANOMALIES'; anomalies: AnomalyPoint[]; total: number; sampled: boolean }
   | { type: 'ADD_KEY'; key: KeyInput }
   | { type: 'REMOVE_KEY'; index: number }
   | { type: 'MERGE_HANDSHAKES'; extra: HandshakeRecord[] }
@@ -152,7 +152,7 @@ function reducer(s: AppState, a: Action): AppState {
       for (const ap of a.anomalies) counts.set(ap.flowId, (counts.get(ap.flowId) ?? 0) + 1);
       const flows = s.summary.flows.map((fl) => ({ ...fl, anomalyCount: counts.get(fl.id) ?? 0 }));
       // 异常点变化后事件状态机需重算（归属/归因依赖最新的流与利用率）
-      const next: AppState = { ...s, summary: { ...s.summary, anomalies: a.anomalies, flows } };
+      const next: AppState = { ...s, summary: { ...s.summary, anomalies: a.anomalies, anomalyTotal: a.total, anomalySampled: a.sampled, flows } };
       return { ...next, events: withEvents(next, a.anomalies) };
     }
     case 'MERGE_HANDSHAKES': {
@@ -345,8 +345,8 @@ function withDerivedStream(s: AppState): AppState {
     .catch((e) => console.error('[analysis-store] stream handshake extraction failed', e));
   // 应用层异常补检：按需读盘补齐 dissect 后回写 anomalies（DNS/HTTP/TLS/RADIUS/ICMP/无响应）
   void detectStreamingAsync(s.frames, s.summary.flows, s.byIdx, handle)
-    .then((anomalies) => {
-      if (anomalies.length) decryptPump?.({ type: 'MERGE_ANOMALIES', anomalies });
+    .then((det) => {
+      if (det.points.length) decryptPump?.({ type: 'MERGE_ANOMALIES', anomalies: det.points, total: det.total, sampled: det.sampled });
     })
     .catch((e) => console.error('[analysis-store] stream anomaly detection failed', e));
   return withP0Derived(base);
@@ -574,24 +574,24 @@ function buildStreamSummary(frames: PcapFrame[], linktype: number, fileName: str
     });
   }
   flows.sort((a, b) => b.frames.length - a.frames.length);
-  const anomalies = frames.length ? safeDetect(frames, flows, byIdx) : [];
+  const det: DetectionResult = frames.length ? safeDetect(frames, flows, byIdx) : { points: [], total: 0, sampled: false };
   return {
     fileName, fileSize, linktype,
     captureStart: frames[0]?.tsMs ?? 0,
     captureEnd: frames[frames.length - 1]?.tsMs ?? 0,
     totalFrames: frames.length, parsedFrames: frames.length,
-    frames, flows, anomalies, warnings: scanWarnings,
+    frames, flows, anomalies: det.points, anomalyTotal: det.total, anomalySampled: det.sampled, warnings: scanWarnings,
     skippedFrames: 0, parseErrors: [],
   };
 }
 
-function safeDetect(frames: PcapFrame[], flows: StaApFlow[], byIdx: Map<number, PcapFrame>) {
+function safeDetect(frames: PcapFrame[], flows: StaApFlow[], byIdx: Map<number, PcapFrame>): DetectionResult {
   try {
     // 流式模式无整内存 buffer：传 null → diagnostics 中依赖 dissect 的深度标注自动跳过
     return detectAnomalies(frames as never, flows, byIdx as never, null);
   } catch (e) {
     console.error('[pcap-index] anomaly detection failed', e);
-    return [];
+    return { points: [], total: 0, sampled: false };
   }
 }
 
@@ -604,7 +604,7 @@ async function detectStreamingAsync(
   flows: StaApFlow[],
   byIdx: Map<number, PcapFrame>,
   handle: FsaFileHandle,
-): Promise<AnomalyPoint[]> {
+): Promise<DetectionResult> {
   try {
     const read = makeAsyncFrameReader(handle);
     return await detectAnomaliesAsync(
@@ -613,7 +613,7 @@ async function detectStreamingAsync(
     );
   } catch (e) {
     console.error('[pcap-index] streaming anomaly detection failed', e);
-    return [];
+    return { points: [], total: 0, sampled: false };
   }
 }
 

@@ -44,7 +44,7 @@ function run(frames: PcapFrame[]) {
       retransmits: 0, anomalyCount: 0, healthScore: 100,
     } as StaApFlow;
   });
-  const anomalies = detectAnomalies(frames as never, flows, byIdx as never, null);
+  const anomalies = detectAnomalies(frames as never, flows, byIdx as never, null).points;
   const flowOf = (ap: string) => flows.find((f) => f.apMac === ap)!.id;
   return { anomalies, flowOf };
 }

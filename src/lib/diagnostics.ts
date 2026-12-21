@@ -12,6 +12,19 @@ type Ext = PcapFrame & { staMac?: string; apMac?: string; ssid?: string };
 /** 异常点输出上限：大 PCAP 全量备份场景可调高（每点约 ±10 帧窗口，内存与 UI 列表渲染随之增长） */
 export const ANOMALY_CAP = 5000;
 
+/** 抽样时把整段抓包时间等分成多少个时间桶（逐桶限额保留，保证全时段都有代表点） */
+const SAMPLE_BUCKETS = 64;
+
+/**
+ * 检测结果。points 可能已被抽样（大抓包异常点动辄几十万），total 是抽样前的真实条数：
+ * 界面与导出必须把二者一起展示，绝不能把抽样后的长度当成「抓包只有这么多异常」。
+ */
+export interface DetectionResult {
+  points: AnomalyPoint[];
+  total: number;
+  sampled: boolean;
+}
+
 const TCP_FLAG = { FIN: 0x01, SYN: 0x02, RST: 0x04, PSH: 0x08, ACK: 0x10 };
 
 /** 基于 seq/ack 的 TCP 重传、乱序、快重传、窗口停滞、keepalive、挥手异常标注（就地修改 frames） */
@@ -360,7 +373,7 @@ export function annotateSae(frames: Ext[]): void {
   }
 }
 
-export function detectAnomalies(frames: Ext[], flows: StaApFlow[], byIdx: Map<number, Ext>, source?: ArrayBuffer | null): AnomalyPoint[] {
+export function detectAnomalies(frames: Ext[], flows: StaApFlow[], byIdx: Map<number, Ext>, source?: ArrayBuffer | null): DetectionResult {
   if (source) {
     const read = (f: PcapFrame) => getFrameBytes(source, f);
     for (const f of frames) if (f.fcType === 2 && !f.dissect) ensureDissect(f, read);
@@ -378,7 +391,7 @@ export async function detectAnomaliesAsync(
   byIdx: Map<number, Ext>,
   readBytes: (f: PcapFrame) => Promise<Uint8Array | null>,
   onProgress?: (done: number, total: number) => void,
-): Promise<AnomalyPoint[]> {
+): Promise<DetectionResult> {
   // 只补检「已具备 L3 信息」或 ARP 的帧。加密帧在解密前没有 ipProto，
   // 旧条件里的 fcType===2 会把它也算进来：数百万加密帧的大抓包会变成数百万次异步读盘，
   // 扫描结束后长时间停在「分析中」，而这些密文帧根本给不出应用层结论。
@@ -398,7 +411,7 @@ export async function detectAnomaliesAsync(
   return detectCore(frames, flows, byIdx);
 }
 
-function detectCore(frames: Ext[], flows: StaApFlow[], byIdx: Map<number, Ext>): AnomalyPoint[] {
+function detectCore(frames: Ext[], flows: StaApFlow[], byIdx: Map<number, Ext>): DetectionResult {
   annotateTcp(frames);
   annotateIcmpRadius(frames);
   annotatePsPoll(frames);
@@ -467,10 +480,49 @@ function detectCore(frames: Ext[], flows: StaApFlow[], byIdx: Map<number, Ext>):
         evidenceFrames: [f.index, ...related.map((x) => x.index)].slice(0, 6),
         riskNote: riskOf(st),
       });
-      if (out.length > ANOMALY_CAP) return out; // 上限保护（大 PCAP 全量备份可调高，见 AGENTS.md）
     }
   }
-  return out.sort((a, b) => a.tsMs - b.tsMs);
+  out.sort((a, b) => a.tsMs - b.tsMs);
+  // 上限保护改为「全时段抽样」，不再按帧序硬截断：
+  // 旧实现 out.length > ANOMALY_CAP 直接 return，保留的全是抓包开头的点，
+  // 时序视图的时间轴随之被压成前几秒（1.88M 帧 / 600s 的抓包只显示 5s、跨度 5037ms），
+  // 后半段异常在异常表、批量导出、诊断报告里一起消失，且界面上没有任何提示。
+  return stratifyAnomalies(out, ANOMALY_CAP);
+}
+
+/**
+ * 按时间等分桶抽样：把全时段切成 SAMPLE_BUCKETS 段，每桶限额 = 上限 / 桶数，
+ * 剩余名额按严重级从高到低补满。抽样结果覆盖整段抓包，而不是只留下开头。
+ */
+export function stratifyAnomalies(all: AnomalyPoint[], cap: number): DetectionResult {
+  if (all.length <= cap) return { points: all, total: all.length, sampled: false };
+  const t0 = all[0].tsMs;
+  const span = Math.max(1, all[all.length - 1].tsMs - t0);
+  const quota = Math.max(1, Math.floor(cap / SAMPLE_BUCKETS));
+  const buckets: AnomalyPoint[][] = Array.from({ length: SAMPLE_BUCKETS }, () => []);
+  for (const p of all) {
+    const b = Math.min(SAMPLE_BUCKETS - 1, Math.max(0, Math.floor(((p.tsMs - t0) / span) * SAMPLE_BUCKETS)));
+    buckets[b].push(p);
+  }
+  const rank = { critical: 0, warning: 1, info: 2 } as const;
+  const picked: AnomalyPoint[] = [];
+  const leftover: AnomalyPoint[] = [];
+  for (const b of buckets) {
+    b.sort((x, y) => rank[x.severity] - rank[y.severity] || x.frameIndex - y.frameIndex);
+    picked.push(...b.slice(0, quota));
+    leftover.push(...b.slice(quota));
+  }
+  if (picked.length < cap) {
+    leftover.sort((x, y) => rank[x.severity] - rank[y.severity] || x.tsMs - y.tsMs);
+    picked.push(...leftover.slice(0, cap - picked.length));
+  }
+  picked.sort((a, b) => a.tsMs - b.tsMs);
+  // 抽样后重排编号，避免界面出现 A1、A7、A93… 这类跳号
+  picked.forEach((p, i) => { p.id = `A${i + 1}`; });
+  if (import.meta.env.DEV) {
+    console.log(`[diagnostics] 异常点 ${all.length} 条超过上限 ${cap}，按 ${SAMPLE_BUCKETS} 个时间桶抽样保留 ${picked.length} 条（覆盖全时段）`);
+  }
+  return { points: picked, total: all.length, sampled: true };
 }
 
 /** 结论可信度：quantified 是流级/AP 级的量化结论（带数字），related 是同流旁证帧数 */
