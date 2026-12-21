@@ -117,3 +117,4 @@ obj/
 
 # 检索临时缓存
 .websearch/
+.todo/

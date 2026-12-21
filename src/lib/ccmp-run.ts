@@ -244,14 +244,21 @@ export async function ccmpDecryptFramesAsync(
   readFrame: (f: PcapFrame) => Promise<Uint8Array | null>,
   pairs: InstalledPair[],
   limit = 0,
-): Promise<{ added: number; done: number }> {
+  from = 0,
+): Promise<{ added: number; done: number; next: number; countInBatch: number }> {
   let n = 0;
   let scanned = 0;
+  let countInBatch = 0;
   let groupDecrypted = 0;
-  for (const f of frames) {
+  const start = Math.max(0, from);
+  let lastIdx = start - 1;
+  for (let i = start; i < frames.length; i++) {
     if (limit > 0 && n >= limit) break;
+    const f = frames[i];
     if (!isCandidate(f, pairs)) continue;
     scanned++;
+    countInBatch++;
+    lastIdx = i;
     const bytes = await readFrame(f);
     if (!bytes) continue;
     if (decryptOneFrame(f, bytes, pairs)) {
@@ -259,11 +266,14 @@ export async function ccmpDecryptFramesAsync(
       if (f.decKeySource === 'gtk') groupDecrypted++;
     }
   }
+  // next = 本批扫描到的最后一个候选帧的下一位；调用方据此推进游标，
+  // 不再用「本批新增 0 帧」判断结束（某一批恰好全解不开时会误判为已完成）
+  const next = Math.min(frames.length, lastIdx + 1);
   const done = frames.filter((f) => f.decrypted).length;
   if (import.meta.env.DEV) {
-    console.log(`[ccmp-run] 流式模式：扫描 ${scanned} 帧，本轮解密 ${n} 帧（GTK ${groupDecrypted}），累计 ${done} 帧`);
+    console.log(`[ccmp-run] 流式模式：游标 ${start}→${next}/${frames.length}，本批候选 ${countInBatch} 帧，解密 ${n} 帧（GTK ${groupDecrypted}），累计 ${done} 帧`);
   }
-  return { added: n, done };
+  return { added: n, done, next, countInBatch };
 }
 
 // 复用 wpa-crypto 的 CCMP（内部 AES-CTR + CBC-MAC），MIC 不符或参数非法时返回 null

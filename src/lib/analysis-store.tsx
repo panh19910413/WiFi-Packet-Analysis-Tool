@@ -57,6 +57,8 @@ let decryptPump: ((a: Action) => void) | null = null;
 export function setDecryptPump(d: ((a: Action) => void) | null) { decryptPump = null; decryptPump = d; }
 // 流式解密批次互斥标志（异步读盘期间不重复起批）
 let decryptRunning = false;
+// 流式解密游标：分片泵从上次扫到的位置继续，单批全解不开时也能继续推进
+let decryptCursor = 0;
 
 type Action =
   | { type: 'PARSE_START' }
@@ -107,6 +109,8 @@ function reducer(s: AppState, a: Action): AppState {
     case 'PARSE_DONE_MULTI': {
       const byIdx = new Map(a.frames.map((f) => [f.index, f]));
       clearTkCache();
+      // 新会话的帧列表整体换掉，流式解密游标必须归零，否则会从旧文件的帧号继续，跳过新帧头部
+      decryptCursor = 0;
       const ns: AppState = {
         ...s, parsing: false, summary: a.summary, frames: a.frames, byIdx,
         source: a.type === 'PARSE_DONE' ? a.source : null,
@@ -184,13 +188,24 @@ function reducer(s: AppState, a: Action): AppState {
         // 流式模式：帧字节按需读盘，整批完成后合并进 state（reducer 保持纯函数）
         if (decryptRunning) return s;
         decryptRunning = true;
-        void ccmpDecryptFramesAsync(s.frames, makeAsyncFrameReader(s.fileHandle), s.decryption.installed, 1200)
+        const from = decryptCursor;
+        void ccmpDecryptFramesAsync(s.frames, makeAsyncFrameReader(s.fileHandle), s.decryption.installed, 1200, from)
           .then((res) => {
             decryptRunning = false;
-            if (!pump || res.done >= s.decryption.encryptedTotal || res.added === 0) {
+            // 收敛由「游标是否推进」决定。旧判据是 added===0 就收工：
+            // 某一批候选帧若恰好全部解不开（缺 GTK、KeyID 不匹配等），泵会误判为已完成，
+            // 其后的可解帧再也不被扫描，大文件解密结果总是缺一块。
+            decryptCursor = Math.max(decryptCursor, res.next);
+            if (import.meta.env.DEV) {
+              console.log(`[decrypt] 流式分片：游标 ${from}→${decryptCursor}/${s.frames.length}，本批候选 ${res.countInBatch} 帧，新增 ${res.added}，累计 ${res.done}`);
+            }
+            if (!pump) return;
+            if (res.countInBatch === 0) {
+              if (import.meta.env.DEV) console.log('[decrypt] 游标之后已无候选帧，流式解密结束');
               return;
             }
-            pump({ type: 'MERGE_DECRYPTED', added: res.added, done: res.done });
+            if (res.added > 0) pump({ type: 'MERGE_DECRYPTED', added: res.added, done: res.done });
+            else if (decryptCursor < s.frames.length) pump({ type: 'DECRYPT_CONTINUE' });
           })
           .catch((e) => { decryptRunning = false; console.error('[decrypt] streaming pass failed', e); });
         return s;
@@ -215,6 +230,9 @@ function reducer(s: AppState, a: Action): AppState {
       // 流式解密批次回写：仅更新计数与 flow 统计（帧对象已就地标注）
       const next = { ...s, decryption: { ...s.decryption, decryptedCount: a.done } };
       if (s.summary) for (const fl of s.summary.flows) fl.decryptedFrames = fl.frames.filter((i) => s.byIdx.get(i)?.decrypted).length;
+      // 回写后按游标继续下一批（是否收工由 DECRYPT_CONTINUE 的游标判定，不在这里猜）
+      const pump = decryptPump;
+      if (pump && decryptCursor < s.frames.length) queueMicrotask(() => pump({ type: 'DECRYPT_CONTINUE' }));
       return next;
     }
     case 'REMOVE_KEY': {
@@ -241,6 +259,34 @@ function mergeHs(base: HandshakeRecord[], extra: HandshakeRecord[]): HandshakeRe
  */
 function decryptableTotal(s: AppState): number {
   return s.frames.filter((f) => f.encrypted && !f.eapol && f.fcType === 2 && f.staMac && f.apMac).length;
+}
+
+/**
+ * 清空上一轮的全部明文与解密标记，并把流式游标归零。
+ * 换口令 / 移除密钥 / 重新安装密钥后必须从零重解：否则旧密钥解出的明文与「已解密」标记原地保留，
+ * 界面继续展示上一套密钥的结果，流统计与导出也跟着虚高。
+ */
+function resetDecrypted(s: AppState): void {
+  let cleared = 0;
+  for (const f of s.frames) {
+    if (!f.encrypted) continue;
+    if (f.decrypted) cleared++;
+    f.decrypted = false;
+    f.decKeySource = undefined;
+    f.decKeyId = undefined;
+    f.decSummary = undefined;
+    f.decHex = undefined;
+    f.decAscii = undefined;
+    f.amsduSubframes = undefined;
+    // 明文回填过的 L3/L4 字段同样属于旧结果，重解成功后会由 summarizePlain 写回
+    if (f.decKeySource === undefined && f.decrypted === false) {
+      f.srcIP = undefined; f.dstIP = undefined; f.ipProto = undefined;
+      f.srcPort = undefined; f.dstPort = undefined; f.tcpFlags = undefined; f.icmpType = undefined;
+    }
+  }
+  if (s.summary) for (const fl of s.summary.flows) fl.decryptedFrames = 0;
+  decryptCursor = 0;
+  if (import.meta.env.DEV) console.log(`[analysis-store] 已清空上一轮解密结果（${cleared} 帧），流式游标归零`);
 }
 
 /** 握手列表变化后重新计算加密帧总数 */
@@ -319,13 +365,18 @@ function withDerivedMulti(s: AppState): AppState {
 /** 用每个 passphrase/pmk × 每个完整握手派生 PTK 校验 MIC；成功则缓存 TK 并批量解密 */
 function runKeys(s: AppState): AppState {
   if ((!s.source && !s.fileHandle && !s.sourceFiles.length) || !s.frames.length) return s;
+  // 明文与解密游标必须在两条分支之前统一清空：旧实现的清理写在同步分支末尾，
+  // 流式分支在那之前就 return 了 —— 换口令/重装密钥后，旧明文与「已解密」标记原地保留，
+  // 界面继续展示上一套密钥解出来的内容，流统计也跟着虚高。
+  resetDecrypted(s);
   // 流式模式：MIC 校验需读盘 → 异步完成后经 APPLY_KEYS_STREAM 回写
   if (s.fileHandle && !s.source) {
     const handle = s.fileHandle;
     void runKeysStream(s, makeAsyncFrameReader(handle))
       .then((r) => decryptPump?.({ type: 'APPLY_KEYS_STREAM', installed: r.installed, lastError: r.lastError }))
       .catch((e) => console.error('[analysis-store] runKeysStream failed', e));
-    return s;
+    // 校验期间先摘掉旧密钥对，避免旧密钥继续解出帧、与新密钥结果混在一起
+    return { ...s, decryption: { ...s.decryption, installed: [], decryptedCount: 0 } };
   }
   const pairs: Array<{ staMac: string; apMac: string; via: 'passphrase' | 'pmk'; micOk: boolean }> = [];
   let lastErr: string | undefined;
@@ -357,8 +408,7 @@ function runKeys(s: AppState): AppState {
       }
     }
   }
-  // 清空旧解密标记后重新解密（首轮同步解前 800 帧保证即时反馈，其余分片续跑）
-  for (const f of s.frames) { if (f.encrypted) { f.decrypted = false; f.decSummary = undefined; f.decHex = undefined; f.decAscii = undefined; } }
+  // 明文已在函数入口统一清空（resetDecrypted），这里只负责装密钥后启动分片泵
   const firstPass = 0; // 首轮不阻塞：统一交给 DECRYPT_CONTINUE 分片泵
   let decryptedCount = firstPass;
   const pump = decryptPump;

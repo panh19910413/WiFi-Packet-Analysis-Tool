@@ -207,10 +207,14 @@ export function annotateIcmpRadius(frames: Ext[]): void {
   }
 }
 
-/** PS-Poll 超时：STA 发出 PS-Poll（subtype 6）后 1s 内 AP 无任何下行帧响应 */
+/**
+ * PS-Poll 超时：STA 发出 PS-Poll 后 1s 内 AP 无任何下行帧响应。
+ * PS-Poll 是控制帧 type=1/subtype=10（FC=0xA4）。旧条件写的是管理帧 type=0/subtype=6，
+ * 真实抓包里恒不命中，只有「合成侧同样写错」的演示场景能自证，属于规则与数据一起失真。
+ */
 export function annotatePsPoll(frames: Ext[]): void {
   for (const f of frames) {
-    if (f.fcType !== 0 || f.subtype !== 6 || !f.staMac || !f.apMac) continue;
+    if (f.fcType !== 1 || f.subtype !== 10 || !f.staMac || !f.apMac) continue;
     const resp = frames.find((x) => x.index > f.index && x.dir === 'dl' && x.apMac === f.apMac && x.tsMs - f.tsMs <= 1000);
     if (!resp) f.status.push('ps-poll-timeout');
   }
@@ -375,8 +379,12 @@ export async function detectAnomaliesAsync(
   readBytes: (f: PcapFrame) => Promise<Uint8Array | null>,
   onProgress?: (done: number, total: number) => void,
 ): Promise<AnomalyPoint[]> {
+  // 只补检「已具备 L3 信息」或 ARP 的帧。加密帧在解密前没有 ipProto，
+  // 旧条件里的 fcType===2 会把它也算进来：数百万加密帧的大抓包会变成数百万次异步读盘，
+  // 扫描结束后长时间停在「分析中」，而这些密文帧根本给不出应用层结论。
+  // 已解密的帧由 summarizePlain 回填 ipProto，届时仍会正常补检。
   const need = frames.filter(
-    (f) => !f.dissect && (f.ipProto !== undefined || f.ethertype === 0x0806 || f.fcType === 2),
+    (f) => !f.dissect && (f.ipProto !== undefined || f.ethertype === 0x0806),
   );
   const total = need.length;
   let done = 0;

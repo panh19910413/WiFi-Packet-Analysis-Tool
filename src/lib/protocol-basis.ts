@@ -71,7 +71,7 @@ export const PROTOCOL_BASIS: Record<FrameStatus, ProtocolBasis> = {
   'ps-poll-timeout': {
     spec: 'IEEE 802.11-2020 §11.2.1.2（PS-Poll 过程）+ §9.3.1.8（TIM 字段）',
     mechanism: 'STA 以 PS-Poll 索取 AP 缓存帧，AP 应在 SIFS 后立即回送缓存数据。',
-    criterion: 'PS-Poll（subtype 6）后 1s 内同 BSS 无任何下行帧，判为超时。',
+    criterion: 'PS-Poll（控制帧 type=1/subtype=10，FC=0xA4）后 1s 内同 BSS 无任何下行帧，判为超时。',
   },
   'unknown-mgmt': {
     spec: 'IEEE 802.11-2020 §9.2.4.1.3（Type/Subtype 编码表）',

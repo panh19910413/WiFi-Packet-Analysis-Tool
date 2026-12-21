@@ -2,7 +2,7 @@
 import { useRef, useState } from 'react';
 import { AlertTriangle, BookOpenCheck, Download, FileSearch, FolderOpen, HardDriveDownload, DatabaseZap, Info, Server, UploadCloud, XCircle } from 'lucide-react';
 import { parseFile, loadDemo, downloadDemoPcap, loadDemoScenario, downloadDemoScenarioPcap, loadGiantVirtual, loadFolder, useAnalysis } from '@/lib/analysis-store';
-import { supportsStreaming, STREAM_THRESHOLD } from '@/lib/pcap-index';
+import { STREAM_THRESHOLD } from '@/lib/pcap-index';
 import { parseFileStreaming } from '@/lib/analysis-store';
 import { folderNameFromFiles, pickPcapFolder } from '@/lib/folder-picker';
 import { DemoLibraryPanel } from './DemoLibraryPanel';
@@ -108,19 +108,22 @@ export function DropZone() {
       return;
     }
     setSessionRemoteUrl(null);
-    // 超过阈值：整文件进内存必崩，自动改走流式句柄扫描
-    if (file.size > STREAM_THRESHOLD && supportsStreaming()) {
+    // 超过阈值：整文件进内存必崩，自动改走流式索引。
+    // 这里把 File 本身包成只读句柄即可：File.slice 在任意浏览器都支持随机读取，
+    // 不必依赖 File System Access API。旧实现用 supportsStreaming()（showOpenFilePicker 存在性）
+    // 当门槛，非 Chromium 或 http://<IP> 非安全上下文下整条流式入口被静默关闭，
+    // 512MB 以上文件退回整载内存，直接卡死或 OOM。
+    if (file.size > STREAM_THRESHOLD) {
       const ac = new AbortController();
       abortRef.current = ac;
+      if (import.meta.env.DEV) {
+        console.log('[DropZone] 大文件走流式索引', file.name, (file.size / 1073741824).toFixed(2) + ' GB');
+      }
       setScan({ name: file.name, bytesRead: 0, totalBytes: file.size, frames: 0 });
       void parseFileStreaming({ getFile: async () => file }, file.name, file.size, dispatch, (p) => {
         setScan({ name: file.name, ...p });
       }, ac.signal).finally(() => { abortRef.current = null; setScan(null); });
       return;
-    }
-    // 非 Chromium 无 FSA：大文件只能整内存载入，明确告知风险后仍尝试
-    if (file.size > STREAM_THRESHOLD) {
-      dispatch({ type: 'PARSE_ERROR', message: `该浏览器不支持流式索引，${(file.size / 1073741824).toFixed(1)} GB 文件将尝试整载内存（可能失败），建议使用 Chrome/Edge` });
     }
     void parseFile(file, dispatch);
   };
@@ -349,11 +352,9 @@ export function DropZone() {
             <span>{folderHint}</span>
           </p>
         )}
-        {supportsStreaming() && (
-          <p className="mt-2 text-center text-[11px] leading-relaxed text-muted-foreground/80">
-            大抓包文件将自动采用流式索引：分块扫描建立帧索引，原始数据不占内存，查看/导出时按需读盘
-          </p>
-        )}
+        <p className="mt-2 text-center text-[11px] leading-relaxed text-muted-foreground/80">
+          大抓包文件将自动采用流式索引：分块扫描建立帧索引，原始数据不占内存，查看/导出时按需读取
+        </p>
 
         {/* demo 场景库面板 */}
         {showLib && (

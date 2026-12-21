@@ -17,9 +17,10 @@ export const builders: ScenarioBuilders = {
   'ps-poll-stall': () => {
     const fr: FSeq = [];
     fr.push(...normalTraffic(4, 443));
-    // PS-Poll（type0/subtype6 → fc = 6<<4 | 0<<2 = 0x60；0xa4 实为 ACK）后 1s 内无下行响应 → ps-poll-timeout
-    fr.push({ dt: 0.5, f: { fc: 0x60, dir: 'ul', sta: STA1, ap: AP } });
-    fr.push({ dt: 2.0, f: { fc: 0x60, dir: 'ul', sta: STA1, ap: AP } });
+    // PS-Poll 是控制帧 type=1/subtype=10 → fc = (10<<4) | (1<<2) = 0xA4，后 1s 内无下行响应 → ps-poll-timeout
+    // 旧合成侧写 0x60（管理帧 type0/subtype6），与解析/检测是同口径错误，真实抓包无法复现该场景
+    fr.push({ dt: 0.5, f: { fc: 0xa4, dir: 'ul', sta: STA1, ap: AP } });
+    fr.push({ dt: 2.0, f: { fc: 0xa4, dir: 'ul', sta: STA1, ap: AP } });
     // 未知管理子类型 subtype 7 → fc = 7<<4 | 0<<2 = 0x70 → unknown-mgmt
     // 注意：parser 中 subtype 13 也映射 Action，但 13 已在已知列表内；7 不在 [0,1,2,3,4,5,8,11,12,13,14] → unknown-mgmt
     fr.push({ dt: 0.3, f: { fc: 0x70, dir: 'dl', sta: STA1, ap: AP, mgmtBody: [1, 2, 3, 4] } });

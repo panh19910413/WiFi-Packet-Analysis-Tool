@@ -62,7 +62,13 @@ export function dissectFrame(f: PcapFrame, bytes: Uint8Array): DissectInfo {
 }
 
 const SUBTYPE_MGMT = ['Association Req', 'Association Resp', 'Reassociation Req', 'Reassociation Resp', 'Probe Req', 'Probe Resp', 'Beamforming Report', 'ATIM', 'Disassociation', 'Action', 'Action No Ack'];
-const SUBTYPE_CTRL = ['BlockAckReq', 'BlockAck', 'PS-Poll', 'RTS', 'CTS', 'ACK', 'CF-End'];
+// 控制帧 subtype 从 4 起才有定义，数组下标按 st-4 对齐：
+// 4=Beamforming Report Poll、8=BlockAckReq、10=PS-Poll、11=RTS、13=ACK、14=CF-End。
+// 旧数组把 BlockAckReq 放在下标 0 却仍按 st-4 取值，subtype 10(PS-Poll) 会被解成 CF-End。
+const SUBTYPE_CTRL = [
+  'Beamforming Report Poll', 'VHT NDP Announcement', 'Control Frame Extension', 'Control Wrapper',
+  'BlockAckReq', 'BlockAck', 'PS-Poll', 'RTS', 'CTS', 'ACK', 'CF-End',
+];
 
 function dissect80211(f: PcapFrame, d: Uint8Array, o: number, layers: string[], fields: Fields) {
   const fc = d[o] | (d[o + 1] << 8);

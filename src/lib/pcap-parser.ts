@@ -308,7 +308,9 @@ export function decodeFrame(data: Uint8Array, origLen: number, index: number, ts
         }
       }
       void ext;
-      if (f.channel && f.channel >= 5000) f.channelFreqMHz = f.channel, f.channel = channelToFreq(f.channel);
+      // Radiotap 的 Channel 字段存的是中心频点(MHz)，2.4G 的 2412 同样 >= 5000 之外的合法频点。
+      // 旧判断只认 >=5000，2.4G 抓包会把 2412 当成信道号去反查频点，频点/频段恒为空。
+      if (f.channel && f.channel >= 2400) f.channelFreqMHz = f.channel, f.channel = channelToFreq(f.channel);
       if (f.channelFreqMHz) f.band = freqToBand(f.channelFreqMHz);
       else if (f.channel) { const fq = freqOfChannel(f.channel, f); if (fq) { f.channelFreqMHz = fq; f.band = freqToBand(fq); } }
       if (itLen >= 8 && itLen <= data.length) { payload = data.subarray(itLen); lt = 0; }
@@ -376,7 +378,7 @@ function parsePrismMeta(f: FrameExt, d: Uint8Array, hdrLen: number) {
     if (ch > 0 && ch <= 233) channel = ch;
   }
   if (channel !== undefined) {
-    if (channel >= 5000) { f.channelFreqMHz = channel; f.channel = channelToFreq(channel); }
+    if (channel >= 2400) { f.channelFreqMHz = channel; f.channel = channelToFreq(channel); }
     else if (channel > 0 && channel <= 233) {
       f.channel = channel;
       const fq = freqOfChannel(channel, f);
@@ -508,7 +510,16 @@ function parse80211(f: FrameExt, d: Uint8Array) {
     if (d.length > hdr + 12) { parseMgmtFixed(f, d, hdr); parseMgmtIes(f, d.subarray(hdr + 12)); }
   }
   if (type === 0 && subtype === 13) { f.serviceHint = '802.11 Action'; }
-  if (type === 0 && subtype === 6) { f.serviceHint = '802.11 PS-Poll'; } // A1=AP A2=STA，dir unknown 分支已按此映射 sta/ap
+  // PS-Poll 是控制帧（type=1/subtype=10，FC=0xA4），不是管理帧 subtype 6：
+  // 按 type0/subtype6 识别时真实抓包永远不命中，而规范里已废弃的管理 subtype 6
+  // 反而会被错标成 PS-Poll，省电轮询相关结论全部建立在错误帧上。
+  if (type === 1 && subtype === 10) {
+    f.serviceHint = '802.11 PS-Poll';
+    // PS-Poll 只有一个地址对：A1=AP(BSSID)、A2=STA，无 addr3
+    if (!isGroupMac(f.addr1)) f.apMac = f.addr1;
+    if (!isGroupMac(f.addr2)) f.staMac = f.addr2;
+    f.dir = 'ul';
+  }
   if (type === 1 && subtype === 9) {
     // BlockAck：addr1=RA(接收方) addr2=TA(发送方)，无 addr3。
     // 旧代码走 dir unknown 分支把 apMac=addr1、staMac=addr2，方向反了：
