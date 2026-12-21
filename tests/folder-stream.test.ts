@@ -3,7 +3,7 @@
 // 只覆盖到前 3 个文件（约 9.1GB），后面 10 个文件一帧都没进来，时间轴与异常表只剩开头一段。
 import { describe, expect, it } from 'vitest';
 import { allocateFrameBudget, loadPcapFolderStreaming, pickFolderFiles, FOLDER_FRAME_BUDGET } from '../src/lib/folder-stream';
-import { hasStreamFolder, hasSourceBytes } from '../src/lib/multi-file';
+import { hasStreamFolder, hasSourceBytes, isStreamingSession, type SourceFile } from '../src/lib/multi-file';
 
 /** 构造一份最小经典 pcap：n 帧，每帧体 20 字节（以太网头 + 填充），起始时间可指定 */
 function makePcap(n: number, startSec: number): ArrayBuffer {
@@ -114,5 +114,30 @@ describe('loadPcapFolderStreaming 全目录覆盖', () => {
 
   it('目录里没有抓包文件时明确报错，不产出空会话', async () => {
     await expect(loadPcapFolderStreaming([new File([new Uint8Array(4)], 'a.txt')])).rejects.toThrow(/没有 .pcap/);
+  });
+});
+
+describe('isStreamingSession 流式会话判定', () => {
+  const streamSrc = (): SourceFile => ({
+    id: 's1', name: 's1.pcap', size: 8,
+    bytes: new ArrayBuffer(0),
+    file: new File([new Uint8Array(8)], 's1.pcap'),
+  });
+  const memSrc = (): SourceFile => ({ id: 'm1', name: 'm1.pcap', size: 8, bytes: new ArrayBuffer(8) });
+
+  it('内存单文件会话不是流式（协议树可同步解码）', () => {
+    expect(isStreamingSession({ source: new ArrayBuffer(16), sourceFiles: [] })).toBe(false);
+  });
+
+  it('单文件句柄会话是流式', () => {
+    expect(isStreamingSession({ source: null, fileHandle: {}, sourceFiles: [] })).toBe(true);
+  });
+
+  it('超大文件夹（无内存字节的 File 源）是流式——检查器与导出条据此走异步切片', () => {
+    expect(isStreamingSession({ source: null, sourceFiles: [streamSrc()] })).toBe(true);
+  });
+
+  it('小文件夹（持有内存字节）不是流式，避免多走一次异步读', () => {
+    expect(isStreamingSession({ source: null, sourceFiles: [memSrc()] })).toBe(false);
   });
 });

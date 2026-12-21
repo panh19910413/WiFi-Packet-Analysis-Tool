@@ -3,6 +3,7 @@ import { useMemo, useRef, useState } from 'react';
 import { Archive, Braces, CheckCircle2, FileSpreadsheet, FileText, Loader2, PackageOpen, Table2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAnalysis, buildContextPcap } from '@/lib/analysis-store';
+import { isStreamingSession } from '@/lib/multi-file';
 import { ZipBuilder } from '@/lib/pcap-export';
 import { outputArtifact } from '@/lib/output-store';
 import { buildAnomalyCsv } from '@/lib/report-export';
@@ -187,7 +188,7 @@ export function BatchExportBar() {
         ) : (
           <p className="text-[10.5px] leading-tight text-muted-foreground">
             共 {anomalies.length} 个异常点 · 已选 {selected.length} 个生成 ±{Math.max(1, windowHalf)} 帧窗口的小 pcap，打包 ZIP
-            {state.fileHandle ? '（流式模式：按需读盘）' : ''}
+            {isStreamingSession(state) ? '（流式模式：按需读盘）' : ''}
           </p>
         )}
       </div>

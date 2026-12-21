@@ -31,10 +31,31 @@ export function hasStreamFolder(files: SourceFile[]): boolean {
   return files.some((f) => !hasSourceBytes(f) && !!f.file);
 }
 
+/**
+ * 会话是否走「按需读盘」的流式链路（协议树、批量导出提示共用这一个判据）。
+ * 检查器与导出条曾各自写 `!!state.fileHandle && !state.source`：超大文件夹会话没有单一 fileHandle，
+ * 只有一批无内存字节的 File 源，于是被判成内存模式——协议树拿空字节解码恒为空，
+ * 界面上看着像「这一帧没有协议信息」，实际是判定漏了一类会话。
+ */
+export function isStreamingSession(src: {
+  source: ArrayBuffer | null;
+  fileHandle?: unknown;
+  sourceFiles: SourceFile[];
+}): boolean {
+  if (src.source) return false;
+  if (src.fileHandle) return true;
+  return hasStreamFolder(src.sourceFiles);
+}
+
 /** 流式源文件的异步帧读取器：按 sourceFileId 路由到 File 后切片，不整份读入 */
 export function makeMultiFileAsyncReader(files: SourceFile[]) {
   const byId = new Map(files.map((x) => [x.id, x.file ?? null]));
+  let logged = false;
   return async (f: PcapFrame): Promise<Uint8Array | null> => {
+    if (!logged) {
+      logged = true;
+      if (import.meta.env.DEV) console.log('[multi-file] 文件夹流式读取器启用：按 sourceFileId 切片', byId.size, '个源');
+    }
     const file = byId.get(f.sourceFileId ?? '');
     if (!file) return null;
     const ngOff = (f as unknown as { _ngDataOff?: number })._ngDataOff;

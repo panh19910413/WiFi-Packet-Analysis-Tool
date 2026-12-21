@@ -5,9 +5,10 @@
 //
 // 硬口径：所有归因结论必须有可核对的数据来源；取不到数据就写「未发现」，绝不用猜测填空。
 import type {
-  AnomalyPoint, ApUtilization, FrameStatus, PcapFrame, StaApFlow, StreamEvent,
+  AnomalyPoint, ApUtilization, ContentionNarrative, FrameStatus, PcapFrame, StaApFlow, StreamEvent,
 } from '@/types/pcap';
 import { FRAME_STATUS_META, STATUS_LAYER_OF } from '@/types/pcap';
+import { computeContentionNarrative } from './contention-narrative';
 import { ssidLabel } from './ssid';
 
 export interface EventAttributionContext {
@@ -35,6 +36,8 @@ export interface EventAttribution {
   evidence: string[];
   /** 峰值指标（按类型取真实值，不再用持续时间顶替） */
   peak: { value: number; unit: string; label: string; atMs: number };
+  /** 事件级抢占叙事：只有空口竞争类事件才有；取不到证据时为空 */
+  contention?: ContentionNarrative;
 }
 
 /** 无归因证据时的统一文案 */
@@ -46,6 +49,20 @@ const RADIO_TYPES = new Set<FrameStatus>([
 ]);
 
 const SEV_RANK = { info: 0, warning: 1, critical: 2 } as const;
+
+/**
+ * 需要「本次窗口叙事」的事件类型：只有这三类才谈得上「谁抢占、谁重传」。
+ * 其余 radio 类型（弱信号/A-MPDU/坏 FCS）不需要算段，省掉一次窗口扫描。
+ */
+const CONTENTION_TYPES = new Set<FrameStatus>(['retry-bit', 'co-channel-contention', 'medium-saturated']);
+
+/** 释放判定依据的中文说明：结论必须能落到「凭什么说它释放了」 */
+const RELEASE_EVIDENCE: Record<string, string> = {
+  'target-resumed': '目标流随后成功发送，视为已释放',
+  'busy-ended': '该方确已停发，但窗口内未见目标流成功帧',
+  'not-released': '一直发送到窗口结束仍未释放',
+  unknown: '窗口内帧不足以判定释放时刻',
+};
 
 function macs(flowId: string): { staMac?: string; apMac?: string } {
   const [staMac, apMac] = flowId.split('>');
@@ -98,27 +115,57 @@ function attributeOne(
   const evidence: string[] = [];
   let attribution: string | undefined;
 
-  // ---------- 归因：空口层看邻区 / 同 AP 其他 STA / 自身弱信号 ----------
+  // ---------- 事件级抢占叙事：必须在归因之前算 ----------
+  // 它是「谁抢占 / 谁重传 / 何时释放 / 谁接力」四问答的唯一结论来源。
+  // 只扫本次事件的帧窗口（向前回溯看首传帧），AP 级 neighbors / fairnessBasis 是全抓包统计，
+  // 回答不了「刚才这一次是谁抢的」，只能作为背景写进 evidence。
+  const narrative = CONTENTION_TYPES.has(e.type)
+    ? computeContentionNarrative({
+      event: {
+        startMs: e.startMs, endMs: e.endMs,
+        frameStart: e.frameStart, frameEnd: e.frameEnd,
+        flowId: e.flowId,
+      },
+      flows: ctx.flows,
+      frames: ctx.frames,
+      byIdx,
+    })
+    : undefined;
+
+  // ---------- 归因：空口竞争类先看本次窗口叙事，取不到就写「未发现」 ----------
   if (RADIO_TYPES.has(e.type)) {
-    if (neighbor && (e.type === 'co-channel-contention' || e.type === 'medium-saturated' || e.type === 'retry-bit')) {
-      attribution = `受同信道邻区抢占：${ssidLabel(neighbor.ssid, false, '未知 SSID')}（${neighbor.bssid}）ch${neighbor.channel ?? '?'}，`
-        + `占本 AP 统计窗口 ${neighbor.sharePct.toFixed(1)}%，与本 AP 频段重叠 ${Math.round(neighbor.overlapPct)}%`;
-      evidence.push(`邻区 ${neighbor.bssid}：累计空口 ${Math.round(neighbor.airtimeMs)}ms / ${neighbor.sharePct.toFixed(1)}%`,
-        `重叠类型 ${neighbor.kind === 'co-channel' ? '同信道' : '相邻/宽信道覆盖'}，重叠 ${Math.round(neighbor.overlapPct)}%`
-        + (neighbor.signalDbm !== undefined ? `，信号 ${neighbor.signalDbm} dBm` : ''));
-    }
-    if (!attribution && hog) {
-      attribution = `受同 AP 其他 STA 抢占：${hog.staMac} 占该 AP 空口 ${hog.sharePct.toFixed(1)}%（${hog.frames} 帧，`
-        + `单帧均 ${Math.round(hog.avgFrameUs)}µs）`;
-      evidence.push(`公平性依据：${hog.staMac} 空口 ${Math.round(hog.airtimeMs)}ms / ${hog.sharePct.toFixed(1)}%`);
-    }
-    if (!attribution && u && e.type === 'medium-saturated' && u.airtimeBudget) {
-      const b = u.airtimeBudget;
-      attribution = `介质已被吃满：本 AP 空口占用 ${u.airtimeUtilPct.toFixed(1)}%，其中重传 ${b.retryPct.toFixed(1)}%、`
-        + `管理帧 ${b.mgmtPct.toFixed(1)}%、有效数据 ${b.dataPct.toFixed(1)}%`;
-      evidence.push(`空口预算四分解（窗口 ${Math.round(b.windowMs)}ms）：数据 ${b.dataPct.toFixed(1)}% / 重传 ${b.retryPct.toFixed(1)}% / 管理 ${b.mgmtPct.toFixed(1)}% / 控制 ${b.ctrlPct.toFixed(1)}%`);
-    }
-    if (!attribution && e.type === 'ampdu-disabled' && framesIn.length) {
+    if (CONTENTION_TYPES.has(e.type)) {
+      const p = narrative?.preemptor;
+      if (narrative && p) {
+        const seg = narrative.segments.find((s) => s.id === p.segmentId);
+        const kind = p.party.kind === 'peer-bss' ? '同信道他方 BSS' : '同 AP 其他 STA';
+        attribution = `${kind}抢占本次空口：${p.party.mac}${p.party.ssid ? `（${p.party.ssid}）` : ''}`
+          + `${p.party.channel !== undefined ? ` ch${p.party.channel}` : ''}，`
+          + `本窗口 ${p.frames} 帧 / 累计 ${Math.round(p.airtimeUs)}µs / 占他方空口 ${p.sharePct}%`;
+        if (seg) {
+          evidence.push(`抢占段 帧 #${seg.firstFrame}–#${seg.lastFrame}（${fmtTime(seg.startMs)} → ${fmtTime(seg.endMs)}），${seg.frames} 帧`);
+          evidence.push(`释放 ${fmtTime(seg.release.atMs)}（帧 #${seg.release.frameIndex}）：${RELEASE_EVIDENCE[seg.release.evidence]}`);
+        }
+        if (narrative.retransmit) {
+          const rt = narrative.retransmit;
+          evidence.push(`本流重传起点 帧 #${rt.frameIndex}`
+            + (rt.firstAttemptFrame !== undefined
+              ? `，首传帧 #${rt.firstAttemptFrame}，等待 ${rt.waitedMs ?? 0}ms`
+              : `（${rt.note ?? '未回溯到首传帧'}）`));
+        }
+        if (narrative.handoff) {
+          const h = narrative.handoff;
+          evidence.push(`接力：${h.fromMac} → ${h.toMac} @ ${fmtTime(h.atMs)}，间隔 ${h.gapMs}ms`);
+        }
+        if (narrative.segments.length > 1) {
+          evidence.push(`本次事件共 ${narrative.segments.length} 段抢占、${narrative.handoffs.length} 次接力（逐段起止见时序视图）`);
+        }
+      } else {
+        evidence.push(`本次事件窗口（帧 #${e.frameStart}–#${e.frameEnd}，${Math.round(e.endMs - e.startMs)}ms）`
+          + '内未采到他方 BSS 或其他 STA 的帧，无法判定这次由谁抢占；不以 AP 级统计顶替');
+        for (const g of narrative?.gaps ?? []) evidence.push(`数据缺口：${g}`);
+      }
+    } else if (e.type === 'ampdu-disabled' && framesIn.length) {
       const data = framesIn.filter((f) => f.fcType === 2);
       const agg = data.filter((f) => f.ampdu).length;
       const small = data.filter((f) => f.originalLen <= 320).length;
@@ -128,11 +175,33 @@ function attributeOne(
         evidence.push(`聚合率 ${((agg / data.length) * 100).toFixed(1)}%（A-MPDU 标记帧 / 数据帧）`);
       }
     }
+    // 弱信号 / 坏 FCS / 截断：按本流 RSSI 判自身原因。
+    // 空口竞争类例外：RSSI 偏弱只能当候选解释写进证据，不能改写「谁在抢」的归因，
+    // 否则又变成用另一套统计顶替本次窗口结论。
     if (!attribution && rssiAvg !== undefined && rssiAvg < -70) {
-      attribution = `自身信号偏弱：该流平均 ${rssiAvg} dBm${rssiMin !== undefined ? `，最低 ${rssiMin} dBm` : ''}，`
-        + `低速率重传概率上升`;
-      evidence.push(`RSSI 采样 ${rssis.length} 帧，均值 ${rssiAvg} dBm / 最低 ${rssiMin} dBm`);
+      if (CONTENTION_TYPES.has(e.type)) {
+        evidence.push(`本流信号偏弱（均值 ${rssiAvg} dBm / 最低 ${rssiMin} dBm），可能是重传的自身原因之一，但不构成「谁在抢」的证据`);
+      } else {
+        attribution = `自身信号偏弱：该流平均 ${rssiAvg} dBm${rssiMin !== undefined ? `，最低 ${rssiMin} dBm` : ''}，`
+          + `低速率重传概率上升`;
+        evidence.push(`RSSI 采样 ${rssis.length} 帧，均值 ${rssiAvg} dBm / 最低 ${rssiMin} dBm`);
+      }
     }
+  }
+
+  // ---------- AP 级背景：全抓包统计，只能当背景，不能当本次事件的直接证据 ----------
+  if (u && (neighbor || hog || u.airtimeBudget)) {
+    const bg: string[] = [];
+    if (neighbor) {
+      bg.push(`同信道邻区 ${neighbor.bssid}（${ssidLabel(neighbor.ssid, false, '未知 SSID')}）`
+        + `本抓包累计占本 AP 空口 ${neighbor.sharePct.toFixed(1)}%、重叠 ${Math.round(neighbor.overlapPct)}%`);
+    }
+    if (hog) bg.push(`${hog.staMac} 全抓包占该 AP 空口 ${hog.sharePct.toFixed(1)}%（${hog.frames} 帧）`);
+    if (u.airtimeBudget) {
+      const b = u.airtimeBudget;
+      bg.push(`本 AP 空口占用 ${u.airtimeUtilPct.toFixed(1)}%（重传 ${b.retryPct.toFixed(1)}% / 管理 ${b.mgmtPct.toFixed(1)}% / 数据 ${b.dataPct.toFixed(1)}%）`);
+    }
+    evidence.push(`AP 级背景（非本次事件直接证据）：${bg.join('；')}`);
   }
 
   // ---------- 归因：管理/认证层看状态码与握手 ----------
@@ -225,7 +294,7 @@ function attributeOne(
     console.log('[event-attribution] 事件缺少归属', e.id, 'ap=' + apMac, 'sta=' + staMac);
   }
 
-  return { apMac, staMac, ssid: u?.ssid ?? flow?.ssid, hiddenSsid: apMac ? hiddenByAp.get(apMac) : undefined, channel, band, attribution, impact, evidence, peak };
+  return { apMac, staMac, ssid: u?.ssid ?? flow?.ssid, hiddenSsid: apMac ? hiddenByAp.get(apMac) : undefined, channel, band, attribution, impact, evidence, peak, contention: narrative };
 }
 
 /** 管理帧状态码/原因码的人类可读说明（只覆盖常用值，其余原样给出数字） */
@@ -360,6 +429,7 @@ export function attributeEvents(events: StreamEvent[], ctx: EventAttributionCont
       channel: a.channel, band: a.band,
       attribution: a.attribution, impact: a.impact, evidence: a.evidence,
       peakMs: a.peak.value, peakUnit: a.peak.unit, peakLabel: a.peak.label, peakAtMs: a.peak.atMs,
+      contention: a.contention,
     };
     return { ...next, summary: eventSentence(next) };
   });

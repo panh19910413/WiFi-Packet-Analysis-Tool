@@ -2,11 +2,15 @@
 // 事件时间线原先是一行一个类型 + 计数，排障时看不出归属，也看不出归因。
 // 事件卡把归属拆成三段：身份（AP/STA/信道/SSID）、归因（谁影响/为什么）、证据（可逐条核对）。
 // 无证据一律显示「未发现直接归因证据」，不写猜测。
-import { useState } from 'react';
+// 展开区顶部接「抢占叙事」四行问答：谁抢、从哪一帧开始重传、何时释放、谁接力；
+// 帧号可点，点击后先选中该事件的异常点、再把上下文帧切到目标帧（ContextInspector 据此换协议树）。
+import { useCallback, useState } from 'react';
 import { ChevronDown, ChevronRight, Clock, Crosshair, Radio, TriangleAlert } from 'lucide-react';
 import type { StreamEvent } from '@/types/pcap';
 import { FRAME_STATUS_META, STATUS_LAYER_META, statusLayer } from '@/types/pcap';
 import { StatusBadge } from '@/components/StatusBadge';
+import { ContentionNarrativeBlock } from '@/components/ContentionNarrativeBlock';
+import { useAnalysis } from '@/lib/analysis-store';
 import { NO_ATTRIBUTION } from '@/lib/event-attribution';
 import { onClickUnlessSelecting } from '@/lib/text-selection';
 
@@ -50,9 +54,24 @@ function fmtDur(ms: number) {
 
 export function EventCard({ e, onGoto }: { e: StreamEvent; onGoto: () => void }) {
   const [open, setOpen] = useState(false);
+  const { state, dispatch } = useAnalysis();
   const layer = STATUS_LAYER_META[statusLayer(e.type)];
   const meta = FRAME_STATUS_META[e.type];
   const evidence = e.evidence ?? [];
+
+  /**
+   * 帧号跳转：ContextInspector 只有在该事件的异常点被选中后才渲染上下文帧，
+   * 所以先补选中（不能依赖用户之前选中的是别的异常点），再切帧。
+   * SELECT_ANOMALY 会把 selectedFrameIndex 归零，两个动作必须按此顺序派发。
+   */
+  const gotoFrame = useCallback((index: number) => {
+    const anomalyId = e.anomalyIds[0];
+    if (anomalyId && state.selectedAnomalyId !== anomalyId) {
+      dispatch({ type: 'SELECT_ANOMALY', id: anomalyId });
+    }
+    dispatch({ type: 'SELECT_FRAME', index });
+    if (import.meta.env.DEV) console.log('[EventCard] 帧号跳转', { event: e.id, anomalyId, index });
+  }, [dispatch, e.anomalyIds, e.id, state.selectedAnomalyId]);
 
   return (
     <article
@@ -135,22 +154,33 @@ export function EventCard({ e, onGoto }: { e: StreamEvent; onGoto: () => void })
       </div>
 
       {open && (
-        <div className="mt-2 rounded border border-border/50 bg-background/60 px-2 py-1.5">
-          {evidence.length ? (
-            <ul className="space-y-0.5">
-              {evidence.map((t, i) => (
-                <li key={i} className="flex gap-1 text-[10.5px] leading-snug text-muted-foreground select-text">
-                  <TriangleAlert size={9} className="mt-0.5 shrink-0 text-amber-400/70" />
-                  <span>{t}</span>
-                </li>
-              ))}
-            </ul>
+        <div className="mt-2 space-y-1.5 rounded border border-border/50 bg-background/60 px-2 py-1.5">
+          {/* 抢占叙事：谁在抢 / 从哪一帧开始重传 / 何时释放 / 谁接力。取不到数据的行显示「未发现」 */}
+          {e.contention ? (
+            <ContentionNarrativeBlock e={e} onGotoFrame={gotoFrame} />
           ) : (
-            <p className="text-[10.5px] text-amber-400/80">未发现可核对证据：该事件只有异常标签，没有可定位的帧或邻区/信号数据。</p>
+            <p className="text-[10.5px] text-amber-400/80">
+              未发现本次事件的抢占叙事证据（该事件不含重传或空口抢占帧）。
+            </p>
           )}
-          <p className="font-hex mt-1 text-[9.5px] text-muted-foreground/80">
-            帧范围 #{e.frameStart}–#{e.frameEnd} · 峰值时刻 {fmtTime(e.peakAtMs)}
-          </p>
+
+          <div className="border-t border-border/40 pt-1.5">
+            {evidence.length ? (
+              <ul className="space-y-0.5">
+                {evidence.map((t, i) => (
+                  <li key={i} className="flex gap-1 text-[10.5px] leading-snug text-muted-foreground select-text">
+                    <TriangleAlert size={9} className="mt-0.5 shrink-0 text-amber-400/70" />
+                    <span>{t}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-[10.5px] text-amber-400/80">未发现可核对证据：该事件只有异常标签，没有可定位的帧或邻区/信号数据。</p>
+            )}
+            <p className="font-hex mt-1 text-[9.5px] text-muted-foreground/80">
+              帧范围 #{e.frameStart}–#{e.frameEnd} · 峰值时刻 {fmtTime(e.peakAtMs)}
+            </p>
+          </div>
         </div>
       )}
     </article>

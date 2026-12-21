@@ -369,6 +369,84 @@ export interface DeltaMetrics {
   excluded: number;
 }
 
+// ==================== 事件级抢占叙事契约（实现见 lib/contention-narrative.ts） ====================
+// 与 AP 级 `contention-anomaly` 的分工：那边回答「这个 BSS 长期被谁分走空口」，
+// 这里回答「这一次卡顿是谁抢的、我这条流从哪一帧开始重传、它什么时候松手、谁接上」。
+// 所有字段都只能来自事件窗口内真实采到的帧；取不到就留空，界面显示「未发现」。
+
+/** 抢占来源：他方 BSS（外部干扰）或同 BSS 其他 STA（内部争抢） */
+export interface ContentionParty {
+  kind: 'peer-bss' | 'same-bss-other-sta';
+  mac: string;
+  ssid?: string;
+  channel?: number;
+  band?: '2.4G' | '5G' | '6G';
+}
+
+/**
+ * 释放判定依据：
+ * target-resumed = 段后静默期内目标流成功发送（最强证据）
+ * busy-ended = 该方确已停发，但窗口内目标流没有成功帧
+ * not-released = 一直发到窗口结束仍未释放
+ * unknown = 窗口内采不到足以判定的帧
+ */
+export type ContentionReleaseEvidence = 'target-resumed' | 'busy-ended' | 'not-released' | 'unknown';
+
+export interface ContentionRelease {
+  /** 释放时刻（epoch ms） */
+  atMs: number;
+  /** 释放判定的锚点帧号 */
+  frameIndex: number;
+  evidence: ContentionReleaseEvidence;
+}
+
+/** 一段连续抢占：谁、起止帧与时刻、累计空口占用 */
+export interface ContentionSegment {
+  id: string;
+  party: ContentionParty;
+  startMs: number;
+  endMs: number;
+  firstFrame: number;
+  lastFrame: number;
+  frames: number;
+  /** 该段累计空口时长（µs，按 frameAirtimeUs 折算） */
+  airtimeUs: number;
+  release: ContentionRelease;
+}
+
+/** 接力交接：A 释放后 B 立刻接上 */
+export interface ContentionHandoff {
+  fromSegmentId: string;
+  fromMac: string;
+  toMac: string;
+  atMs: number;
+  gapMs: number;
+}
+
+/** 目标流的重传起点（含首传回溯，缺 seq 时只给帧号并注明原因） */
+export interface ContentionRetransmit {
+  frameIndex: number;
+  tsMs: number;
+  seq?: number;
+  firstAttemptFrame?: number;
+  waitedMs?: number;
+  note?: string;
+}
+
+export interface ContentionNarrative {
+  segments: ContentionSegment[];
+  handoffs: ContentionHandoff[];
+  preemptor?: { segmentId: string; party: ContentionParty; frames: number; airtimeUs: number; sharePct: number };
+  retransmit?: ContentionRetransmit;
+  release?: ContentionRelease;
+  handoff?: ContentionHandoff;
+  window: { startMs: number; endMs: number };
+  scannedFrames: number;
+  targetChannel?: number;
+  /** 数据缺口与已排除项（跨信道帧、扫描截断…），界面必须原样展示 */
+  gaps: string[];
+}
+
 /** 事件状态机：由异常点/套包证据聚合而成，带生命周期 */
 export interface StreamEvent {
   id: string;
@@ -416,6 +494,8 @@ export interface StreamEvent {
   peakLabel?: string;
   /** 结论摘要（含归属与归因的一句话） */
   summary: string;
+  /** 事件级抢占叙事：谁抢、谁重传、何时释放、谁接力（见 lib/contention-narrative.ts） */
+  contention?: ContentionNarrative;
 }
 
 /** verify 五项门禁结果 */

@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { BookMarked, ChevronDown, ChevronRight, Download, PackageOpen, TreeDeciduous, TriangleAlert } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAnalysis, anomalyById, frameReader, frameReaderMulti, frameReaderAsync, buildContextPcap } from '@/lib/analysis-store';
+import { isStreamingSession } from '@/lib/multi-file';
 import { outputArtifact } from '@/lib/output-store';
 import { ensureDissect } from '@/lib/dissect';
 import { FRAME_STATUS_META, type FrameStatus, type PcapFrame, type DissectInfo } from '@/types/pcap';
@@ -66,8 +67,13 @@ export function ContextInspector() {
       : centerFrame;
   const [treeOpen, setTreeOpen] = useState(false); // 协议树默认收起，点击标题栏再展开
   const [asyncDissect, setAsyncDissect] = useState<DissectInfo | null>(null);
-  const streaming = !!state.fileHandle && !state.source;
+  // 流式判定统一走 isStreamingSession：单文件 fileHandle 与超大文件夹（无内存字节的 File 源）都算，
+  // 否则文件夹流式会话会落进内存分支、用空字节解码协议树
+  const streaming = isStreamingSession(state);
   const multi = state.sourceFiles.length > 0;
+  if (import.meta.env.DEV && streaming && !state.fileHandle) {
+    console.log('[ContextInspector] 文件夹流式会话：协议树按 sourceFileId 切片读取', state.sourceFiles.length, '个源');
+  }
 
   // 排查日志：确认点选上下文帧确实改写了 selectedFrameIndex（该状态此前没有消费方，
   // 点击只改 store、界面无反馈，属「无效点击」；现在它驱动协议树与行高亮）

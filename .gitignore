@@ -118,3 +118,8 @@ obj/
 # 检索临时缓存
 .websearch/
 .todo/
+
+# 平台内部产物（待办/计划快照，非工程内容）
+.todo/
+.plan/
+.websearch/
