@@ -1,15 +1,19 @@
 // ============ 异常点上下文检查器：结论卡 + 帧窗口 + 协议树 + 小 pcap 导出（支持流式按需读盘）============
 import { useEffect, useMemo, useState } from 'react';
-import { BookMarked, ChevronDown, ChevronRight, Download, PackageOpen, TreeDeciduous, TriangleAlert } from 'lucide-react';
+import { BookMarked, ChevronDown, ChevronRight, Download, Maximize2, PackageOpen, TreeDeciduous, TriangleAlert } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAnalysis, anomalyById, frameReader, frameReaderMulti, frameReaderAsync, buildContextPcap } from '@/lib/analysis-store';
 import { isStreamingSession } from '@/lib/multi-file';
 import { outputArtifact } from '@/lib/output-store';
 import { ensureDissect } from '@/lib/dissect';
+import { dot11Start } from '@/lib/pcap-parser';
+import { bytesToHexDump, fmtOffset } from '@/lib/hexdump';
+import { useFrameBytes } from '@/hooks/useFrameBytes';
 import { FRAME_STATUS_META, type FrameStatus, type PcapFrame, type DissectInfo } from '@/types/pcap';
 import { basisOf } from '@/lib/protocol-basis';
 import { InspectorOverview } from './InspectorOverview';
 import { StatusBadge } from './StatusBadge';
+import { FrameDetailDialog } from './FrameDetailDialog';
 
 const SEV_META = {
   critical: { label: '严重', cls: 'bg-red-500/15 text-red-400 ring-red-500/40' },
@@ -41,6 +45,9 @@ function rowClass(f: PcapFrame, centerIdx: number | null): string {
 export function ContextInspector() {
   const { state, dispatch } = useAnalysis();
   const [exporting, setExporting] = useState(false);
+  // 行内展开（固定高度摘要区）与放大详情弹窗各自独立：展开看快速字段，放大看全量 hex
+  const [expandedIdx, setExpandedIdx] = useState<number | null>(null);
+  const [detailIdx, setDetailIdx] = useState<number | null>(null);
   const anomaly = useMemo(
     () => anomalyById(state.summary?.anomalies ?? [], state.selectedAnomalyId),
     [state.summary, state.selectedAnomalyId],
@@ -296,42 +303,159 @@ export function ContextInspector() {
                 <th className="px-1.5 py-1 font-medium">方向</th>
                 <th className="px-1.5 py-1 font-medium">摘要</th>
                 <th className="px-1.5 py-1 font-medium">状态</th>
+                <th className="px-1.5 py-1 text-right font-medium">操作</th>
               </tr>
             </thead>
             <tbody>
               {ctxFrames.map((f) => (
-                <tr
+                <FrameRow
                   key={f.index}
-                  // 再次点击同一行 = 取消选中，回到异常中心帧
-                  onClick={() => selectFrame(state.selectedFrameIndex === f.index ? null : f.index)}
-                  title={`点击查看帧 #${f.index} 的协议解码`}
-                  className={`cursor-pointer border-b border-border/30 transition-colors duration-100 hover:bg-accent/40 ${rowClass(f, activeFrame?.index ?? null)} ${
-                    state.selectedFrameIndex === f.index ? 'shadow-[inset_0_0_0_1px_var(--color-primary)]' : ''
-                  }`}
-                >
-                  <td className="px-1.5 py-1 font-hex text-muted-foreground">{f.index}</td>
-                  <td className="px-1.5 py-1 font-hex whitespace-nowrap text-foreground/80">{fmtTime(f.tsMs)}</td>
-                  <td className="px-1.5 py-1">
-                    <span className={f.dir === 'ul' ? 'text-emerald-400' : f.dir === 'dl' ? 'text-sky-400' : 'text-muted-foreground'}>
-                      {f.dir === 'ul' ? '↑上行' : f.dir === 'dl' ? '↓下行' : '—'}
-                    </span>
-                  </td>
-                  <td className="max-w-[130px] truncate px-1.5 py-1 text-foreground/85" title={f.serviceHint}>
-                    {f.serviceHint ?? (f.ssid ? `Beacon · ${f.ssid}` : '802.11')}
-                  </td>
-                  <td className="px-1.5 py-1">
-                    <span className="flex flex-wrap gap-1">
-                      {f.status.slice(0, 2).map((st) => (
-                        <StatusBadge key={st} status={st} className="!px-1 !py-px !text-[9px]" />
-                      ))}
-                    </span>
-                  </td>
-                </tr>
+                  f={f}
+                  isCenter={(activeFrame?.index ?? null) === f.index}
+                  isSelected={state.selectedFrameIndex === f.index}
+                  expanded={expandedIdx === f.index}
+                  onSelect={() => selectFrame(state.selectedFrameIndex === f.index ? null : f.index)}
+                  onToggleExpand={() => setExpandedIdx((v) => (v === f.index ? null : f.index))}
+                  onZoom={() => setDetailIdx(f.index)}
+                />
               ))}
             </tbody>
           </table>
         )}
       </div>
+      <FrameDetailDialog
+        open={detailIdx !== null}
+        onOpenChange={(v) => { if (!v) setDetailIdx(null); }}
+        frame={detailIdx !== null ? state.byIdx.get(detailIdx) ?? null : null}
+      />
     </div>
+  );
+}
+
+/** 上下文帧行：点击切查看帧；行尾「展开」在下方插入固定高度摘要区，「放大」打开完整详情弹窗 */
+function FrameRow({
+  f, isCenter, isSelected, expanded, onSelect, onToggleExpand, onZoom,
+}: {
+  f: PcapFrame;
+  isCenter: boolean;
+  isSelected: boolean;
+  expanded: boolean;
+  onSelect: () => void;
+  onToggleExpand: () => void;
+  onZoom: () => void;
+}) {
+  return (
+    <>
+      <tr
+        // 再次点击同一行 = 取消选中，回到异常中心帧
+        onClick={onSelect}
+        className={`cursor-pointer border-b border-border/30 transition-colors duration-100 hover:bg-accent/40 ${rowClass(f, isCenter ? f.index : null)} ${
+          isSelected ? 'shadow-[inset_0_0_0_1px_var(--color-primary)]' : ''
+        }`}
+      >
+        <td className="px-1.5 py-1 font-hex text-muted-foreground">{f.index}</td>
+        <td className="px-1.5 py-1 font-hex whitespace-nowrap text-foreground/80">{fmtTime(f.tsMs)}</td>
+        <td className="px-1.5 py-1">
+          <span className={f.dir === 'ul' ? 'text-emerald-400' : f.dir === 'dl' ? 'text-sky-400' : 'text-muted-foreground'}>
+            {f.dir === 'ul' ? '↑上行' : f.dir === 'dl' ? '↓下行' : '—'}
+          </span>
+        </td>
+        <td className="max-w-[120px] truncate px-1.5 py-1 text-foreground/85" title={f.serviceHint}>
+          {f.serviceHint ?? (f.ssid ? `Beacon · ${f.ssid}` : '802.11')}
+        </td>
+        <td className="px-1.5 py-1">
+          <span className="flex flex-wrap gap-1">
+            {f.status.slice(0, 2).map((st) => (
+              <StatusBadge key={st} status={st} className="!px-1 !py-px !text-[9px]" />
+            ))}
+          </span>
+        </td>
+        <td className="whitespace-nowrap px-1 py-1 text-right">
+          <span className="inline-flex items-center gap-0.5">
+            <button
+              onClick={(ev) => { ev.stopPropagation(); onToggleExpand(); }}
+              aria-expanded={expanded}
+              aria-label={expanded ? `收起帧 #${f.index} 摘要` : `展开帧 #${f.index} 摘要`}
+              title={expanded ? '收起原始数据摘要' : '展开头字段与 hex 摘要'}
+              className={`rounded px-1 py-px font-hex text-[9.5px] transition-colors ${
+                expanded ? 'bg-primary/20 text-primary ring-1 ring-primary/40' : 'text-muted-foreground hover:bg-secondary hover:text-foreground'
+              }`}
+            >
+              {expanded ? '收起' : '展开'}
+            </button>
+            <button
+              onClick={(ev) => { ev.stopPropagation(); onZoom(); }}
+              aria-label={`放大查看帧 #${f.index} 详情`}
+              title="放大查看协议树、头部字段明细与全量 hex dump"
+              className="rounded p-0.5 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+            >
+              <Maximize2 size={11} />
+            </button>
+          </span>
+        </td>
+      </tr>
+      {expanded && <FrameSummaryRow f={f} />}
+    </>
+  );
+}
+
+/** 行内摘要：固定高度（max-h + overflow），避免撑破表格布局；只放最关键的头字段与前 64 字节 */
+function FrameSummaryRow({ f }: { f: PcapFrame }) {
+  const { status, bytes } = useFrameBytes(f.index);
+  const d11 = bytes ? dot11Start(bytes, f.linktype) : -1;
+  const dump = useMemo(() => bytesToHexDump(bytes, { maxBytes: 64 }), [bytes]);
+  const fields: Array<[string, string]> = [];
+  if (f.channel !== undefined) fields.push(['信道', `ch${f.channel}${f.channelFreqMHz ? ` / ${f.channelFreqMHz}MHz` : ''}`]);
+  if (f.signalDbmHint !== undefined) fields.push(['信号', `${f.signalDbmHint} dBm`]);
+  if (f.rateKbps) fields.push(['速率', `${f.rateKbps} kbps`]);
+  if (f.chanWidthMHz) fields.push(['带宽', `${f.chanWidthMHz} MHz`]);
+  if (f.addr2) fields.push(['TA', f.addr2]);
+  if (f.addr1) fields.push(['RA', f.addr1]);
+  if (f.seq !== undefined) fields.push(['seq', String(f.seq)]);
+  if (f.qosTid !== undefined) fields.push(['TID', String(f.qosTid)]);
+  fields.push(['retry', f.retry ? '1' : '0']);
+  if (f.ampdu) fields.push(['A-MPDU', '聚合']);
+  if (f.fcsError) fields.push(['FCS', '错误']);
+  return (
+    <tr className="border-b border-border/30 bg-background/60">
+      <td colSpan={6} className="px-2 py-1.5">
+        <div className="grid gap-2 md:grid-cols-[minmax(0,220px)_minmax(0,1fr)]">
+          <div className="thin-scroll max-h-24 overflow-y-auto">
+            <table className="w-full border-collapse text-[10px]">
+              <tbody>
+                {fields.map(([k, v]) => (
+                  <tr key={k}>
+                    <td className="whitespace-nowrap py-px pr-2 align-top text-muted-foreground">{k}</td>
+                    <td className="break-all py-px align-top font-hex text-foreground/90">{v}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="thin-scroll max-h-24 overflow-auto rounded border border-border/40 bg-background/70 p-1.5">
+            {status === 'loading' ? (
+              <p className="font-hex text-[10px] text-muted-foreground">正在从磁盘读取该帧原始字节…</p>
+            ) : dump.rows.length ? (
+              <table className="border-collapse font-hex text-[10px] leading-relaxed">
+                <tbody>
+                  {dump.rows.map((r) => (
+                    <tr key={r.offset}>
+                      <td className="pr-2 align-top text-muted-foreground/70">{fmtOffset(r.offset)}</td>
+                      <td className="whitespace-pre pr-3 align-top text-foreground/90">{r.hex}</td>
+                      <td className="whitespace-pre align-top text-emerald-400/80">|{r.ascii}|</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : (
+              <p className="text-[10px] text-amber-400/85">原始字节不可用（源文件已释放或该帧未入索引）。</p>
+            )}
+            {d11 > 0 && (
+              <p className="mt-1 text-[9px] text-muted-foreground/70">802.11 帧头起于第 {d11} 字节（Radiotap/Prism 头之后）</p>
+            )}
+          </div>
+        </div>
+      </td>
+    </tr>
   );
 }

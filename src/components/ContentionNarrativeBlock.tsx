@@ -7,6 +7,7 @@
 // 结论一律来自事件窗口内真实采到的帧；取不到就写「未发现」并给出原因，
 // 绝不用 AP 邻区统计或 TCP 端点信息顶替。所有帧号都可点击跳到协议解码。
 import { useAnalysis } from '@/lib/analysis-store';
+import { FramePeek } from './FramePeekCard';
 import type { ContentionNarrative, ContentionParty, ContentionRelease, StreamEvent } from '@/types/pcap';
 import { ArrowRight, Crosshair, Info, Radio, Repeat2, TimerOff, Unplug } from 'lucide-react';
 
@@ -52,19 +53,21 @@ function partyLabel(p: ContentionParty): string {
   return p.ssid ? `${who} ${p.ssid}（${p.mac}）` : `${who} ${p.mac}`;
 }
 
-/** 帧号按钮：点一下把右列协议树切到该帧（无选中异常点时先选中本事件锚点） */
+/** 帧号按钮：悬停浮出该帧原始 pcap 速览；点一下把右列协议树切到该帧（无选中异常点时先选中本事件锚点） */
 function FrameChip({ index, label, onClick }: { index?: number; label?: string; onClick: (i: number) => void }) {
   if (index === undefined) return null;
   return (
-    <button
-      type="button"
-      onClick={(ev) => { ev.stopPropagation(); onClick(index); }}
-      title={`跳到协议解码 · 帧 #${index}`}
-      className="font-hex inline-flex items-center gap-0.5 rounded bg-primary/10 px-1 py-px text-[9.5px] font-semibold text-primary ring-1 ring-primary/30 transition-colors hover:bg-primary/20"
-    >
-      #{index}
-      {label && <span className="font-normal text-primary/70">{label}</span>}
-    </button>
+    // 原生 title 去掉：速览卡已经给出更完整的帧数据，两层提示叠加反而互相遮挡
+    <FramePeek index={index}>
+      <button
+        type="button"
+        onClick={(ev) => { ev.stopPropagation(); onClick(index); }}
+        className="font-hex inline-flex items-center gap-0.5 rounded bg-primary/10 px-1 py-px text-[9.5px] font-semibold text-primary ring-1 ring-primary/30 transition-colors hover:bg-primary/20"
+      >
+        #{index}
+        {label && <span className="font-normal text-primary/70">{label}</span>}
+      </button>
+    </FramePeek>
   );
 }
 
@@ -121,19 +124,19 @@ function NarrativeStrip({
           const width = Math.max(0.8, pct(s.endMs) - left);
           const color = colorOf(s.party.mac);
           return (
-            <button
-              key={s.id}
-              type="button"
-              onClick={(ev) => { ev.stopPropagation(); onGotoFrame(s.firstFrame); }}
-              title={`${partyLabel(s.party)} · ${fmtClock(s.startMs)}–${fmtClock(s.endMs)} · ${s.frames} 帧 / ${fmtUs(s.airtimeUs)} · 释放：${RELEASE_LABEL[s.release.evidence]}`}
-              className="absolute top-2 h-3.5 rounded-sm transition-opacity hover:opacity-100"
-              style={{
-                left: `${left}%`, width: `${width}%`, color,
-                background: `color-mix(in srgb, ${color} 32%, transparent)`,
-                border: `1px solid color-mix(in srgb, ${color} 70%, transparent)`,
-                opacity: 0.9,
-              }}
-            />
+            <FramePeek key={s.id} index={s.firstFrame}>
+              <button
+                type="button"
+                onClick={(ev) => { ev.stopPropagation(); onGotoFrame(s.firstFrame); }}
+                className="absolute top-2 h-3.5 rounded-sm transition-opacity hover:opacity-100"
+                style={{
+                  left: `${left}%`, width: `${width}%`, color,
+                  background: `color-mix(in srgb, ${color} 32%, transparent)`,
+                  border: `1px solid color-mix(in srgb, ${color} 70%, transparent)`,
+                  opacity: 0.9,
+                }}
+              />
+            </FramePeek>
           );
         })}
         {/* 释放端点：段右侧的竖线 */}
@@ -155,15 +158,16 @@ function NarrativeStrip({
             ▼
           </span>
         ))}
-        {/* 重传点：目标流的重传起始帧 */}
+        {/* 重传点：目标流的重传起始帧（悬停速览见 FramePeek） */}
         {n.retransmit && (
-          <button
-            type="button"
-            onClick={(ev) => { ev.stopPropagation(); onGotoFrame(n.retransmit!.frameIndex); }}
-            title={`本流重传起点 · 帧 #${n.retransmit.frameIndex} · ${fmtClock(n.retransmit.tsMs)}`}
-            className="absolute top-1.5 h-4.5 w-0.5 -translate-x-1/2 bg-red-400"
-            style={{ left: `${pct(n.retransmit.tsMs)}%` }}
-          />
+          <FramePeek index={n.retransmit.frameIndex}>
+            <button
+              type="button"
+              onClick={(ev) => { ev.stopPropagation(); onGotoFrame(n.retransmit!.frameIndex); }}
+              className="absolute top-1.5 h-4.5 w-0.5 -translate-x-1/2 bg-red-400"
+              style={{ left: `${pct(n.retransmit.tsMs)}%` }}
+            />
+          </FramePeek>
         )}
         <span className="absolute bottom-0.5 left-1 font-hex text-[8.5px] text-muted-foreground/60">
           {fmtClock(n.window.startMs)}

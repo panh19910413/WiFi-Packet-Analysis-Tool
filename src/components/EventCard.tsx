@@ -10,6 +10,7 @@ import type { StreamEvent } from '@/types/pcap';
 import { FRAME_STATUS_META, STATUS_LAYER_META, statusLayer } from '@/types/pcap';
 import { StatusBadge } from '@/components/StatusBadge';
 import { ContentionNarrativeBlock } from '@/components/ContentionNarrativeBlock';
+import { FramePeek } from '@/components/FramePeekCard';
 import { useAnalysis } from '@/lib/analysis-store';
 import { NO_ATTRIBUTION } from '@/lib/event-attribution';
 import { onClickUnlessSelecting } from '@/lib/text-selection';
@@ -177,8 +178,28 @@ export function EventCard({ e, onGoto }: { e: StreamEvent; onGoto: () => void })
             ) : (
               <p className="text-[10.5px] text-amber-400/80">未发现可核对证据：该事件只有异常标签，没有可定位的帧或邻区/信号数据。</p>
             )}
-            <p className="font-hex mt-1 text-[9.5px] text-muted-foreground/80">
-              帧范围 #{e.frameStart}–#{e.frameEnd} · 峰值时刻 {fmtTime(e.peakAtMs)}
+            <p className="font-hex mt-1 flex flex-wrap items-center gap-1 text-[9.5px] text-muted-foreground/80">
+              帧范围
+              <FramePeek index={e.frameStart}>
+                <button
+                  type="button"
+                  onClick={(ev) => { ev.stopPropagation(); gotoFrame(e.frameStart); }}
+                  className="rounded bg-secondary/60 px-1 py-px text-[9.5px] text-foreground/85 transition-colors hover:bg-accent"
+                >
+                  #{e.frameStart}
+                </button>
+              </FramePeek>
+              –
+              <FramePeek index={e.frameEnd}>
+                <button
+                  type="button"
+                  onClick={(ev) => { ev.stopPropagation(); gotoFrame(e.frameEnd); }}
+                  className="rounded bg-secondary/60 px-1 py-px text-[9.5px] text-foreground/85 transition-colors hover:bg-accent"
+                >
+                  #{e.frameEnd}
+                </button>
+              </FramePeek>
+              <span className="ml-1">峰值时刻 {fmtTime(e.peakAtMs)}</span>
             </p>
           </div>
         </div>

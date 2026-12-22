@@ -5,6 +5,7 @@
 import type {
   ContentionHandoff, ContentionReleaseEvidence, ContentionRetransmit, ContentionSegment,
 } from '@/types/pcap';
+import { FramePeek } from './FramePeekCard';
 
 /** 释放依据的中文说明：界面上不能只给一个时间点，必须说清凭什么判定为「释放」 */
 const RELEASE_LABEL: Record<ContentionReleaseEvidence, string> = {
@@ -137,28 +138,25 @@ export function ContentionLanes({
           const top = laneOf(s.party.mac) * rowH + 3;
           const label = `${s.party.ssid ?? shortMac(s.party.mac)} · ${s.frames} 帧`;
           return (
-            <button
-              key={s.id}
-              type="button"
-              onClick={() => onGotoFrame?.(s.firstFrame)}
-              aria-label={`${KIND_LABEL[s.party.kind]} ${s.party.mac} 抢占段，帧 #${s.firstFrame}–#${s.lastFrame}`}
-              title={`${KIND_LABEL[s.party.kind]} ${s.party.mac}${s.party.ssid ? ` (${s.party.ssid})` : ''}\n`
-                + `段 ${fmtClock(s.startMs)} → ${fmtClock(s.endMs)}（${Math.round(s.endMs - s.startMs)}ms / ${s.frames} 帧 / ${Math.round(s.airtimeUs)}µs）\n`
-                + `帧 #${s.firstFrame}–#${s.lastFrame}（相对窗口 ${Math.round(s.startMs - windowStart)}ms 起）\n`
-                + `释放 ${fmtClock(s.release.atMs)} · ${RELEASE_LABEL[s.release.evidence]}（帧 #${s.release.frameIndex}）`}
-              className="absolute z-10 flex items-center overflow-hidden rounded-sm px-1 text-[9px] leading-none transition-all duration-100 hover:brightness-125 focus:outline-none focus-visible:ring-1 focus-visible:ring-primary"
-              style={{
-                left: `${left}%`,
-                width: `${width}%`,
-                top,
-                height: rowH - 6,
-                background: `hsl(${hue} 65% 45% / 0.34)`,
-                border: `1px solid hsl(${hue} 75% 58% / 0.75)`,
-                color: `hsl(${hue} 85% 82%)`,
-              }}
-            >
-              <span className="truncate font-hex">{width > 8 ? label : ''}</span>
-            </button>
+            <FramePeek key={s.id} index={s.firstFrame}>
+              <button
+                type="button"
+                onClick={() => onGotoFrame?.(s.firstFrame)}
+                aria-label={`${KIND_LABEL[s.party.kind]} ${s.party.mac} 抢占段，帧 #${s.firstFrame}–#${s.lastFrame}`}
+                className="absolute z-10 flex items-center overflow-hidden rounded-sm px-1 text-[9px] leading-none transition-all duration-100 hover:brightness-125 focus:outline-none focus-visible:ring-1 focus-visible:ring-primary"
+                style={{
+                  left: `${left}%`,
+                  width: `${width}%`,
+                  top,
+                  height: rowH - 6,
+                  background: `hsl(${hue} 65% 45% / 0.34)`,
+                  border: `1px solid hsl(${hue} 75% 58% / 0.75)`,
+                  color: `hsl(${hue} 85% 82%)`,
+                }}
+              >
+                <span className="truncate font-hex">{width > 8 ? label : ''}</span>
+              </button>
+            </FramePeek>
           );
         })}
 
@@ -174,24 +172,21 @@ export function ContentionLanes({
 
         {/* 重传点：目标流从这一帧开始重传，通高竖线保证在任何道都能看到 */}
         {retryList.map((rt, ri) => (
-          <button
-            key={`rt-${rt.frameIndex}-${ri}`}
-            type="button"
-            onClick={() => onGotoFrame?.(rt.frameIndex)}
-            aria-label={`重传起点 帧 #${rt.frameIndex}`}
-            title={`重传起点 帧 #${rt.frameIndex} @ ${fmtClock(rt.tsMs)}`
-              + (rt.firstAttemptFrame !== undefined
-                ? `\n首传帧 #${rt.firstAttemptFrame}${rt.waitedMs !== undefined ? `，等待 ${rt.waitedMs}ms` : ''}`
-                : `\n${rt.note ?? '未回溯到首传帧'}`)}
-            className="absolute z-30 flex w-3 -translate-x-1/2 justify-center focus:outline-none focus-visible:ring-1 focus-visible:ring-red-400"
-            style={{ left: `${pct(rt.tsMs)}%`, top: 0, height: trackH }}
-          >
-            <span className="w-px bg-red-400/90" />
-            <span
-              className="absolute top-0 size-0 border-x-2 border-t-[3px] border-x-transparent border-t-red-400"
-              aria-hidden
-            />
-          </button>
+          <FramePeek key={`rt-${rt.frameIndex}-${ri}`} index={rt.frameIndex}>
+            <button
+              type="button"
+              onClick={() => onGotoFrame?.(rt.frameIndex)}
+              aria-label={`重传起点 帧 #${rt.frameIndex}`}
+              className="absolute z-30 flex w-3 -translate-x-1/2 justify-center focus:outline-none focus-visible:ring-1 focus-visible:ring-red-400"
+              style={{ left: `${pct(rt.tsMs)}%`, top: 0, height: trackH }}
+            >
+              <span className="w-px bg-red-400/90" />
+              <span
+                className="absolute top-0 size-0 border-x-2 border-t-[3px] border-x-transparent border-t-red-400"
+                aria-hidden
+              />
+            </button>
+          </FramePeek>
         ))}
 
         {/* 接力交接：A 释放后 B 立刻接上，标在交接时刻并显示间隔 */}
