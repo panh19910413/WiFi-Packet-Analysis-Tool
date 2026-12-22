@@ -3,6 +3,7 @@ import { useMemo, useRef, useState } from 'react';
 import { Archive, Braces, CheckCircle2, FileSpreadsheet, FileText, Loader2, PackageOpen, Table2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAnalysis, buildContextPcap } from '@/lib/analysis-store';
+import { resolveScope } from '@/lib/scope';
 import { isStreamingSession } from '@/lib/multi-file';
 import { ZipBuilder } from '@/lib/pcap-export';
 import { outputArtifact } from '@/lib/output-store';
@@ -43,7 +44,21 @@ export function BatchExportBar() {
   const [groups, setGroups] = useState<Set<GroupKey>>(new Set(['radio', 'mgmt', 'transport', 'app']));
   const cancelRef = useRef(false);
 
-  const anomalies = state.summary?.anomalies ?? [];
+  // 导出集合必须与中栏列表同口径：统一走 resolveScope（全会话 / 某 AP / 单条流）。
+  // 原先直接取 summary.anomalies 全量，选中 AP 后中栏 4223 个异常点、这里却写「共 5000 个异常点」，
+  // 还把别的 AP 的上下文窗口一起打包进 ZIP。
+  const scope = useMemo(
+    () => resolveScope(
+      state.summary?.flows ?? [],
+      state.summary?.anomalies ?? [],
+      state.targetGroups,
+      state.activeGroupId,
+      state.selectedFlowId,
+      state.summary?.totalFrames,
+    ),
+    [state.summary, state.targetGroups, state.activeGroupId, state.selectedFlowId],
+  );
+  const anomalies = scope.anomalies;
   const selected = useMemo(
     () => anomalies.filter((a) => groups.has(STATUS_LAYER_OF[a.type] ?? 'transport')),
     [anomalies, groups],
@@ -67,6 +82,14 @@ export function BatchExportBar() {
   async function exportAll() {
     if (!state.summary) return;
     if (!state.source && !state.fileHandle && !state.sourceFiles.length) return;
+    if (import.meta.env.DEV) {
+      // 排查口径问题时先看这一行：导出范围与集合大小必须与中栏表头一致
+      console.log('[batch-export] 导出范围', {
+        scope: scope.narrowed ? scope.label : '全会话',
+        anomalies: anomalies.length,
+        selected: selected.length,
+      });
+    }
     cancelRef.current = false;
     setPhase('working');
     setProgress({ done: 0, total: selected.length });
@@ -101,7 +124,8 @@ export function BatchExportBar() {
       }
       const zip = zb.finalize();
       const base = state.summary.fileName.replace(/\.(pcap|pcapng|cap)$/i, '');
-      const zipName = `${base}_anomaly_contexts.zip`;
+      // 文件名带上范围后缀：只导某个 AP 时，产物不该看起来和全会话备份一样
+      const zipName = `${base}${scope.narrowed ? '_scoped' : ''}_anomaly_contexts.zip`;
       // 统一走结果输出出口：已配置目录直写，否则回退浏览器下载
       const out = await outputArtifact(zip, zipName, 'context-zip');
       setSavedTo(out.mode === 'written' ? out.fileName : null);
@@ -121,7 +145,7 @@ export function BatchExportBar() {
     const base = state.summary.fileName.replace(/\.(pcap|pcapng|cap)$/i, '');
     const csv = buildAnomalyCsv(state.summary, selected);
     try {
-      await outputArtifact(csv, `${base}_diagnosis_report.csv`, 'report-csv');
+      await outputArtifact(csv, `${base}${scope.narrowed ? '_scoped' : ''}_diagnosis_report.csv`, 'report-csv');
     } catch (e) {
       console.error('[batch-export] csv failed', e);
       toast.error('诊断报告导出失败', { description: e instanceof Error ? e.message : String(e) });
@@ -187,6 +211,14 @@ export function BatchExportBar() {
           </div>
         ) : (
           <p className="text-[10.5px] leading-tight text-muted-foreground">
+            {/* 范围语义写在数字旁边：全会话 / 当前 AP / 当前流，避免与顶栏的会话总量当成同一口径 */}
+            <span
+              className={scope.narrowed ? 'font-semibold text-primary' : ''}
+              title={scope.narrowed ? `仅导出「${scope.label}」下的异常点` : '未选择 AP/流，导出整个会话的异常点'}
+            >
+              {scope.narrowed ? `当前范围 ${scope.label}` : '全会话'}
+            </span>
+            {' · '}
             共 {anomalies.length} 个异常点 · 已选 {selected.length} 个生成 ±{Math.max(1, windowHalf)} 帧窗口的小 pcap，打包 ZIP
             {isStreamingSession(state) ? '（流式模式：按需读盘）' : ''}
           </p>
@@ -232,7 +264,7 @@ export function BatchExportBar() {
       <button
         onClick={exportCsv}
         disabled={selected.length === 0}
-        title="按当前协议层筛选导出异常点清单 CSV（Excel 可直接打开）"
+        title={`按${scope.narrowed ? '当前 AP/流范围与' : ''}当前协议层筛选导出异常点清单 CSV（Excel 可直接打开）`}
         className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded border border-border/60 px-3 py-1.5 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
       >
         <FileSpreadsheet size={13} /> 诊断报告 CSV

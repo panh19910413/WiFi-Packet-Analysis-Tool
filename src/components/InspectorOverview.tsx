@@ -2,8 +2,13 @@
 // 未选中异常点时右栏仍有 420px 宽的空档，只放一句「请点击列表」等于浪费四分之一屏。
 // 这里补上「当前范围 → 关键指标 → 异常构成 → 下一步」，让人不点也能先掌握全局，
 // 也顺便把「这条会话到底靠不靠得住」用一个健康分直说。
+//
+// 范围口径：与中栏异常表、左栏流列表共用 lib/scope 的 resolveScope（AP ∩ 单流），
+// 不再只按 selectedFlowId 过滤——那样选中 AP 后中栏显示该 AP 的异常点，右栏却报整个会话的数字。
+import { useEffect, useMemo } from 'react';
 import { Activity, ArrowRight, ShieldAlert } from 'lucide-react';
 import { useAnalysis } from '@/lib/analysis-store';
+import { resolveScope } from '@/lib/scope';
 import { FRAME_STATUS_META, type FrameStatus } from '@/types/pcap';
 import { StatusLayerDot } from './StatusBadge';
 
@@ -25,12 +30,36 @@ function Stat({ label, value, tone }: { label: string; value: string; tone?: str
 export function InspectorOverview() {
   const { state } = useAnalysis();
   const sum = state.summary;
-  if (!sum) return null;
 
-  // 与中栏保持同一范围：选中某条流时概览也只统计它，避免「概览说 346、列表只剩 87」的错位
-  const flow = state.selectedFlowId ? sum.flows.find((f) => f.id === state.selectedFlowId) : undefined;
-  const anomalies = flow ? sum.anomalies.filter((a) => a.flowId === flow.id) : sum.anomalies;
+  // 与中栏保持同一范围：选中 AP 时收敛到该 AP 的流，选中单流时再收敛到这条流
+  const scope = useMemo(
+    () => (sum
+      ? resolveScope(
+          sum.flows,
+          sum.anomalies,
+          state.targetGroups,
+          state.activeGroupId,
+          state.selectedFlowId,
+          sum.totalFrames,
+        )
+      : null),
+    [sum, state.targetGroups, state.activeGroupId, state.selectedFlowId],
+  );
 
+  useEffect(() => {
+    if (!import.meta.env.DEV || !scope) return;
+    console.log('[inspector-overview] 范围收敛', {
+      group: state.activeGroupId,
+      flow: state.selectedFlowId,
+      flows: scope.flows.length,
+      anomalies: scope.anomalies.length,
+      frames: scope.frames,
+    });
+  }, [scope, state.activeGroupId, state.selectedFlowId]);
+
+  if (!sum || !scope) return null;
+
+  const anomalies = scope.anomalies;
   const sevCount = { critical: 0, warning: 0, info: 0 };
   const byType = new Map<FrameStatus, number>();
   for (const a of anomalies) {
@@ -40,20 +69,17 @@ export function InspectorOverview() {
   }
   const top = [...byType.entries()].sort((x, y) => y[1] - x[1]).slice(0, 3);
 
-  // 所有统计都收敛到同一范围：选中单流时不能「关联 STA 显 3、流显 1」自相矛盾
-  const scopedFlows = flow ? [flow] : sum.flows;
-  const staCount = new Set(scopedFlows.map((f) => f.staMac)).size;
-  const apCount = new Set(scopedFlows.map((f) => f.apMac)).size;
+  // 所有统计都收敛到同一范围：不能「关联 STA 显 3、流显 1」自相矛盾
+  const staCount = new Set(scope.flows.map((f) => f.staMac)).size;
+  const apCount = new Set(scope.flows.map((f) => f.apMac)).size;
   // 健康分按帧数加权平均：小流不能和大流同权拉低整体
-  const totalFlowFrames = scopedFlows.reduce((n, f) => n + f.frames.length, 0) || 1;
-  const health = Math.round(
-    scopedFlows.reduce((n, f) => n + f.healthScore * f.frames.length, 0) / totalFlowFrames,
-  );
-  const healthTone = health >= 80 ? 'text-emerald-400' : health >= 60 ? 'text-amber-400' : 'text-red-400';
-  // SSID 为空时不要写「未知 SSID」占位，直接给 MAC 链路
-  const scopeLabel = flow
-    ? `${flow.ssid ? `${flow.ssid} · ` : ''}${flow.staMac} → ${flow.apMac}`
-    : `全部 ${sum.flows.length} 条 STA-AP 流`;
+  const totalFlowFrames = scope.flows.reduce((n, f) => n + f.frames.length, 0);
+  const health = totalFlowFrames
+    ? Math.round(scope.flows.reduce((n, f) => n + f.healthScore * f.frames.length, 0) / totalFlowFrames)
+    : null;
+  const healthTone = health === null
+    ? 'text-muted-foreground'
+    : health >= 80 ? 'text-emerald-400' : health >= 60 ? 'text-amber-400' : 'text-red-400';
 
   return (
     <div className="thin-scroll flex h-full min-h-0 flex-col overflow-y-auto">
@@ -62,22 +88,28 @@ export function InspectorOverview() {
           <Activity size={13} className="text-primary" />
           会话概览
         </h2>
-        <p className="font-hex mt-0.5 truncate text-[10.5px] text-muted-foreground" title={scopeLabel}>
-          当前范围：{scopeLabel}
+        <p className="font-hex mt-0.5 truncate text-[10.5px] text-muted-foreground" title={scope.label}>
+          当前范围：{scope.label}
         </p>
+        {/* 收窄时把全会话基数一并写明，避免把范围内数字误当全会话总量 */}
+        {scope.narrowed && (
+          <p className="font-hex mt-0.5 truncate text-[9.5px] text-muted-foreground/70">
+            全会话：{sum.flows.length} 条流 · {sum.totalFrames} 帧 · {sum.anomalies.length} 异常点
+          </p>
+        )}
       </div>
 
       <div className="grid shrink-0 grid-cols-3 gap-1.5 px-3 py-2.5">
-        <Stat label="帧数" value={String(sum.totalFrames)} />
+        <Stat label={scope.narrowed ? '帧数（本范围）' : '帧数'} value={String(scope.frames)} />
         <Stat
           label="异常点"
           value={String(anomalies.length)}
           tone={anomalies.length ? 'text-red-400' : 'text-emerald-400'}
         />
-        <Stat label="健康分" value={String(health)} tone={healthTone} />
+        <Stat label="健康分" value={health === null ? '—' : String(health)} tone={healthTone} />
         <Stat label="关联 STA" value={String(staCount)} />
         <Stat label="AP" value={String(apCount)} />
-        <Stat label="流" value={String(scopedFlows.length)} />
+        <Stat label="流" value={String(scope.flows.length)} />
       </div>
 
       <div className="shrink-0 border-t border-border/60 px-3 py-2.5">

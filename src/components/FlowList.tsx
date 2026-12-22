@@ -1,6 +1,6 @@
 // ============ STA-AP 流列表：健康分环 + 流量统计，点击过滤异常表 ============
 // 支持按 activeGroupId（目标组 / AP 总览选中的 AP）收敛范围，标题显示当前 AP 范围并可一键清除
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, CheckCircle2, Search, Wifi, X } from 'lucide-react';
 import { useAnalysis } from '@/lib/analysis-store';
 import { onClickUnlessSelecting } from '@/lib/text-selection';
@@ -45,7 +45,15 @@ function HealthRing({ score }: { score: number }) {
   );
 }
 
-function FlowCard({ flow, active, onClick }: { flow: StaApFlow; active: boolean; onClick: () => void }) {
+function FlowCard({
+  flow, active, anomalyCount, onClick,
+}: {
+  flow: StaApFlow;
+  active: boolean;
+  /** 异常点条数（与中栏异常表同口径），不是 flow.anomalyCount 的帧级标记数 */
+  anomalyCount: number;
+  onClick: () => void;
+}) {
   const retransRate = flow.frames.length ? (flow.retransmits / flow.frames.length) * 100 : 0;
   const durSec = Math.max(0.1, flow.durationMs / 1000);
   const upRate = flow.bytesUp / durSec;
@@ -68,9 +76,9 @@ function FlowCard({ flow, active, onClick }: { flow: StaApFlow; active: boolean;
             <span className="font-hex truncate text-[11.5px] font-semibold tracking-tight">
               {flow.ssid || flow.apMac}
             </span>
-            {flow.anomalyCount > 0 ? (
+            {anomalyCount > 0 ? (
               <span className="font-hex ml-auto shrink-0 rounded bg-red-500/15 px-1.5 py-0.5 text-[10px] font-bold text-red-400 ring-1 ring-red-500/30">
-                {flow.anomalyCount} 异常
+                {anomalyCount} 异常
               </span>
             ) : (
               <CheckCircle2 size={13} className="ml-auto shrink-0 text-emerald-400/80" />
@@ -136,12 +144,36 @@ export function FlowList() {
   );
 
   // 先按 AP 范围收敛，再按关键字过滤
+  // 直接用 activeGroupId 里的 bssid 匹配，不依赖 targetGroups：会话恢复（结论视图）时
+  // targetGroups 恒为空，只认 activeGroup 会让中栏/右栏按 AP 收窄、左栏却仍列出全部流。
+  const bssid = state.activeGroupId ? state.activeGroupId.replace(/^tg_/, '') : null;
   const scoped = useMemo(() => {
-    if (!activeGroup) return allFlows;
-    return allFlows.filter((f) => f.apMac === activeGroup.bssid);
-  }, [allFlows, activeGroup]);
+    if (!bssid) return allFlows;
+    return allFlows.filter((f) => f.apMac.replace(/:/g, '') === bssid);
+  }, [allFlows, bssid]);
 
-  const totalAnomalies = scoped.reduce((s, f) => s + f.anomalyCount, 0);
+  // 异常数统一按「异常点条数」统计：flow.anomalyCount 是解析阶段带异常标记的帧数，
+  // AP 级结论（介质饱和 / 聚合关闭）挂在单帧上时它仍为 0，会和右侧异常表条数打架。
+  const scopedIds = useMemo(() => new Set(scoped.map((f) => f.id)), [scoped]);
+  const anomalyByFlow = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const a of state.summary?.anomalies ?? []) {
+      if (scopedIds.has(a.flowId)) m.set(a.flowId, (m.get(a.flowId) ?? 0) + 1);
+    }
+    return m;
+  }, [state.summary?.anomalies, scopedIds]);
+  const totalAnomalies = useMemo(
+    () => scoped.reduce((n, f) => n + (anomalyByFlow.get(f.id) ?? 0), 0),
+    [scoped, anomalyByFlow],
+  );
+
+  useEffect(() => {
+    if (import.meta.env.DEV) {
+      console.log(
+        `[flow-list] 范围收敛 bssid=${bssid ?? '全部'} 流=${scoped.length}/${allFlows.length} 异常点=${totalAnomalies} 选中流=${state.selectedFlowId ?? '无'}`,
+      );
+    }
+  }, [bssid, scoped.length, allFlows.length, totalAnomalies, state.selectedFlowId]);
 
   const shown = useMemo(() => {
     const kw = q.trim().toLowerCase();
@@ -165,11 +197,11 @@ export function FlowList() {
         </span>
       </div>
       {/* 当前 AP 范围提示：选中目标组/AP 时显示，可一键清除回到全网 */}
-      {activeGroup && (
+      {bssid && (
         <div className="flex shrink-0 items-center gap-1.5 border-b border-primary/25 bg-primary/[0.07] px-2.5 py-1">
           <span className="shrink-0 text-[10px] text-muted-foreground">范围</span>
           <span className="font-hex min-w-0 flex-1 truncate text-[10.5px] font-semibold text-primary">
-            {activeGroup.ssid || '未知 SSID'} · {activeGroup.bssid}
+            {activeGroup?.ssid || '未知 SSID'} · {scoped[0]?.apMac ?? bssid.replace(/(.{2})(?=.)/g, '$1:')}
           </span>
           <button
             onClick={() => dispatch({ type: 'SELECT_GROUP', id: null })}
@@ -219,6 +251,7 @@ export function FlowList() {
                 <FlowCard
                   flow={f}
                   active={state.selectedFlowId === f.id}
+                  anomalyCount={anomalyByFlow.get(f.id) ?? 0}
                   onClick={() => dispatch({ type: 'SELECT_FLOW', id: state.selectedFlowId === f.id ? null : f.id })}
                 />
               </div>

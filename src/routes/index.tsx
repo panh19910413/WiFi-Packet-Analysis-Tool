@@ -1,7 +1,7 @@
 // ============ pcap 分析工作台首页装配 ============
 import { useEffect, useState } from 'react';
 import { createFileRoute } from '@tanstack/react-router';
-import { Activity, FileDiff, GaugeCircle, GitBranch, GitCommitHorizontal, KeyRound, RadioTower, ShieldAlert, UploadCloud, Waves } from 'lucide-react';
+import { Activity, FileDiff, GaugeCircle, GitBranch, GitCommitHorizontal, Globe, KeyRound, RadioTower, ShieldAlert, UploadCloud, Waves } from 'lucide-react';
 import { AnalysisProvider, useAnalysis, loadDemo, loadDemoScenario, loadGiantVirtual, loadFolder, loadPcapUrl } from '@/lib/analysis-store';
 import { buildSamplePcap } from '@/lib/sample-data';
 import { DropZone } from '@/components/DropZone';
@@ -34,11 +34,20 @@ function fmtBytes(n: number) {
   return `${(n / 1024 / 1024).toFixed(2)} MB`;
 }
 
-function StatChip({ Icon, label, value, tone }: { Icon: typeof Activity; label: string; value: string; tone?: string }) {
+function StatChip({
+  Icon, label, value, tone, hint,
+}: {
+  Icon: typeof Activity;
+  label: string;
+  value: string;
+  tone?: string;
+  /** 口径说明：顶栏数字固定是全会话总量，悬停标签即可确认它不随 AP/流范围变化 */
+  hint?: string;
+}) {
   return (
     <div className="flex items-center gap-2 rounded border border-border/60 bg-card/60 px-3 py-1.5">
       <Icon size={14} className={tone ?? 'text-primary'} />
-      <span className="text-[11px] text-muted-foreground">{label}</span>
+      <span className="cursor-help text-[11px] text-muted-foreground" title={hint}>{label}</span>
       <span className="font-hex max-w-[200px] truncate text-[12px] font-semibold text-foreground xl:max-w-[300px]" title={value}>
         {value}
       </span>
@@ -82,6 +91,8 @@ function WorkbenchInner() {
   );
   const s = state.summary;
   const dec = state.decryption;
+  // 左栏是否已把范围收窄到某台 AP 或单条流：顶栏数字不变，但要让用户知道列表/概览已经换口径
+  const narrowed = !!(state.activeGroupId || state.selectedFlowId);
 
   // 验收辅助：?autoDemo=1 时自动载入演示抓包；?sel=<异常ID> 自动选中该异常点（复现点击行→检查器渲染路径）
   // ?giant=1 走虚拟大文件流式索引链路；?folder=1 走文件夹多 pcap 时间线拼接链路（均为视觉审计入口）
@@ -148,13 +159,32 @@ function WorkbenchInner() {
         </div>
         {s && (
           <div className="ml-4 hidden items-center gap-2 lg:flex">
-            <StatChip Icon={RadioTower} label="文件" value={`${s.fileName} · ${fmtBytes(s.fileSize)}`} />
-            <StatChip Icon={Activity} label="帧数" value={String(s.totalFrames)} />
+            {/* 口径标识：顶栏恒为整份抓包的全局量，左栏选 AP / 流只收窄中栏与右栏 */}
+            <span
+              className="flex shrink-0 items-center gap-1 rounded bg-muted/60 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground ring-1 ring-border/50"
+              title="顶栏数字恒为整份抓包的全会话总量，不随左栏 AP / 流选择变化；当前范围请见右栏「会话概览」"
+            >
+              <Globe size={10} />
+              全会话
+            </span>
+            <StatChip
+              Icon={RadioTower}
+              label="文件"
+              value={`${s.fileName} · ${fmtBytes(s.fileSize)}`}
+              hint="当前抓包文件"
+            />
+            <StatChip
+              Icon={Activity}
+              label="帧数"
+              value={String(s.totalFrames)}
+              hint="全会话帧数：不随 AP / 流范围变化"
+            />
             <StatChip
               Icon={ShieldAlert}
               label="异常点"
               value={String(s.anomalies.length)}
               tone={s.anomalies.length ? 'text-red-400' : 'text-emerald-400'}
+              hint="全会话异常点数：不随 AP / 流范围变化，范围口径见右栏「会话概览」"
             />
             {dec.encryptedTotal > 0 && (
               <StatChip
@@ -162,7 +192,16 @@ function WorkbenchInner() {
                 label="解密"
                 value={`${dec.decryptedCount}/${dec.encryptedTotal}`}
                 tone={dec.installed.length ? 'text-emerald-400' : 'text-amber-400'}
+                hint="全会话解密进度：已解出 / 加密帧总数"
               />
+            )}
+            {narrowed && (
+              <span
+                className="shrink-0 whitespace-nowrap rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary ring-1 ring-primary/30"
+                title="左栏已选中 AP 或单条流，中栏列表与右栏概览已按该范围收窄；顶栏仍是全会话总量"
+              >
+                列表已收窄
+              </span>
             )}
           </div>
         )}

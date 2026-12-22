@@ -102,6 +102,45 @@ function pickDefaultFlow(flows: { id: string }[], anomalies: { flowId: string }[
   return best;
 }
 
+/**
+ * AP 范围切换后把选中态一起收敛：不属于新范围的流 / 异常点 / 帧一律清空。
+ * 原先只改 activeGroupId，中栏按「新 AP ∩ 旧流」过滤后显示空表，
+ * 右栏与概览却仍按旧流、旧异常点统计，同一屏出现两个范围。
+ */
+export function selectionInScope(
+  s: AppState,
+  groupId: string | null,
+): Pick<AppState, 'selectedFlowId' | 'selectedAnomalyId' | 'selectedFrameIndex'> {
+  const sum = s.summary;
+  if (!sum) return { selectedFlowId: null, selectedAnomalyId: null, selectedFrameIndex: null };
+  let flowId = s.selectedFlowId;
+  let anomalyId = s.selectedAnomalyId;
+  if (groupId) {
+    const bssid = groupId.replace(/^tg_/, '');
+    const inScope = (fid: string) => {
+      const fl = sum.flows.find((x) => x.id === fid);
+      return !!fl && fl.apMac.replace(/:/g, '') === bssid;
+    };
+    if (flowId && !inScope(flowId)) flowId = null;
+    if (anomalyId) {
+      const ap = sum.anomalies.find((x) => x.id === anomalyId);
+      if (!ap || !inScope(ap.flowId)) anomalyId = null;
+    }
+  }
+  // 选中项真的变了才清帧定位：帧号属于旧异常点/旧流，留着会让协议树指着无关帧
+  const changed = flowId !== s.selectedFlowId || anomalyId !== s.selectedAnomalyId;
+  if (import.meta.env.DEV && (groupId || changed)) {
+    console.log(
+      `[selection-in-scope] group=${groupId ?? '全部'} 流 ${s.selectedFlowId ?? '无'}→${flowId ?? '无'} 异常 ${s.selectedAnomalyId ?? '无'}→${anomalyId ?? '无'} 帧定位${changed ? '清空' : '保留'}`,
+    );
+  }
+  return {
+    selectedFlowId: flowId,
+    selectedAnomalyId: anomalyId,
+    selectedFrameIndex: changed ? null : s.selectedFrameIndex,
+  };
+}
+
 function reducer(s: AppState, a: Action): AppState {
   switch (a.type) {
     case 'PARSE_START': return { ...s, parsing: true, parseError: null };
@@ -130,13 +169,19 @@ function reducer(s: AppState, a: Action): AppState {
     case 'SELECT_FLOW': return { ...s, selectedFlowId: a.id };
     case 'SELECT_ANOMALY': return { ...s, selectedAnomalyId: a.id, selectedFrameIndex: null };
     case 'SELECT_FRAME': return { ...s, selectedFrameIndex: a.index };
-    case 'SELECT_GROUP': return { ...s, activeGroupId: a.id };
-    case 'PIN_GROUP': return { ...s, targetGroups: pinTargetGroup(s.targetGroups, a.bssid), activeGroupId: `tg_${a.bssid.replace(/:/g, '')}` };
+    case 'SELECT_GROUP': return { ...s, activeGroupId: a.id, ...selectionInScope(s, a.id) };
+    case 'PIN_GROUP': {
+      const groupId = `tg_${a.bssid.replace(/:/g, '')}`;
+      return {
+        ...s, targetGroups: pinTargetGroup(s.targetGroups, a.bssid), activeGroupId: groupId,
+        ...selectionInScope(s, groupId),
+      };
+    }
     case 'MERGE_EVENTS': return { ...s, events: a.events };
     case 'RESTORE_SESSION': {
       // 只还原结论：frames 为空，协议树/解密/导出会走各自的空态分支，
       // 绝不能把空帧数组当成「已解析 0 帧」的正常会话（否则报告里会写出 0 帧结论）
-      return {
+      const restored: AppState = {
         ...s, parsing: false, parseError: null,
         summary: a.summary, frames: a.summary.frames, byIdx: new Map(a.summary.frames.map((f) => [f.index, f])),
         source: null, fileHandle: null, sourceFiles: [],
@@ -145,6 +190,8 @@ function reducer(s: AppState, a: Action): AppState {
         selectedAnomalyId: a.anomalyId, selectedFrameIndex: null,
         activeGroupId: a.groupId, patterns: [], targetGroups: [],
       };
+      // 恢复的选中态同样要落在 AP 范围内：旧流可能已被新会话的不同 BSSID 取代
+      return { ...restored, ...selectionInScope(restored, restored.activeGroupId) };
     }
     case 'MERGE_ANOMALIES': {
       // 流式补检回写：替换 anomalies 并同步各流异常计数
