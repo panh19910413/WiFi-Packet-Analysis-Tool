@@ -4,11 +4,12 @@
 // 元信息（时间戳/长度/linktype）→ Radiotap 字段 → 802.11 头字段 → payload hex 预览。
 // 定位沿用 TimeSequenceView 已有的 hover 范式（容器内 absolute + pointer-events-none +
 // 限幅翻转），不引入 Radix 浮层，避免 portal 与滚动容器错位。
-import { useState } from 'react';
+import { useEffect, useId, useState, useSyncExternalStore } from 'react';
 import { useAnalysis } from '@/lib/analysis-store';
 import { useFrameBytes } from '@/hooks/useFrameBytes';
 import { dot11Start } from '@/lib/pcap-parser';
 import { hexPreview } from '@/lib/hexdump';
+import { peekActiveId, releasePeek, requestPeek, subscribePeek } from '@/lib/hover-peek';
 import type { PcapFrame } from '@/types/pcap';
 
 const LINKTYPE_LABEL: Record<number, string> = {
@@ -159,10 +160,20 @@ export interface FramePeekProps {
 /**
  * 用法：<FramePeek index={24019}><button>#24019 起</button></FramePeek>
  * 悬停 150ms 后在元素旁浮出该帧原始数据；快速划过不会触发（延迟 + 移出即清定时器）。
+ * 显示权由 lib/hover-peek 统一仲裁：同一时刻只允许一张速览卡存活，避免多卡叠压成「重影」。
  */
 export function FramePeek({ children, index, className }: FramePeekProps) {
-  const [show, setShow] = useState(false);
+  const reactId = useId();
+  const peekId = `peek-${reactId}`;
   const [side, setSide] = useState<'right' | 'left'>('right');
+  // 只在「自己拿到显示权」时才渲染浮层，不再各自持有一份 show
+  const show = useSyncExternalStore(subscribePeek, peekActiveId, peekActiveId);
+
+  // 卸载时撤掉自己排队中/已打开的卡，避免宿主卡片被移除后浮层残留在 DOM 里
+  useEffect(() => {
+    if (index === undefined) return;
+    return () => releasePeek(peekId);
+  }, [peekId, index]);
 
   if (index === undefined) return <>{children}</>;
 
@@ -171,9 +182,9 @@ export function FramePeek({ children, index, className }: FramePeekProps) {
     const rect = host.getBoundingClientRect();
     // 右侧放不下（贴近视口右缘）就翻到左侧，避免卡片被裁
     setSide(rect.right + 300 > window.innerWidth ? 'left' : 'right');
-    window.setTimeout(() => setShow(true), 150);
+    requestPeek(peekId);
   };
-  const leave = () => setShow(false);
+  const leave = () => releasePeek(peekId);
 
   return (
     <span
