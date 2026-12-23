@@ -121,7 +121,20 @@ echo "==> 开始推送"
 if [ -n "$TOKEN" ]; then
   echo "==> 凭据: PAT（${CRED_SRC}）"
   CRED_HELPER='!f() { echo username=x-access-token; echo password='"$TOKEN"'; }; f'
-  GIT_TERMINAL_PROMPT=0 git -c http.version=HTTP/1.1 -c credential.helper="$CRED_HELPER" push "$HTTPS_URL" "HEAD:refs/heads/${BRANCH}"
+  # 推送带重试：沙箱网络偶发 GnuTLS recv error (-110)，单次失败不代表无权限
+  PUSH_OK=0
+  for _try in 1 2 3; do
+    if GIT_TERMINAL_PROMPT=0 git -c http.version=HTTP/1.1 -c credential.helper="$CRED_HELPER" push "$HTTPS_URL" "HEAD:refs/heads/${BRANCH}"; then
+      PUSH_OK=1
+      break
+    fi
+    echo "   推送第 ${_try} 次失败（网络抖动），2 秒后重试…"
+    sleep 2
+  done
+  if [ "$PUSH_OK" -ne 1 ]; then
+    echo "!! 推送连续 3 次失败，检查凭据写权限或网络"
+    exit 1
+  fi
   # 回读带重试：沙箱网络偶发 GnuTLS 抖动（push 已成功却让回读失败、脚本误报未生效）
   REMOTE_SHA=""
   for _try in 1 2 3; do
