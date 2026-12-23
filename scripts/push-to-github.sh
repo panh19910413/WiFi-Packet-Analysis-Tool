@@ -59,18 +59,26 @@ if [ -z "$TOKEN" ]; then
 fi
 
 # 2.5 自愈：本地凭据随容器重建一起消失时，从平台素材库取回并落盘
+#   沙箱内普通脚本调用的 meoo-cli 只暴露 cloud/util 域（cdn 域仅对顶层调用开放），
+#   因此主通道是 PUSH_CREDENTIAL_URL：由 Agent 顶层执行 `meoo-cli cdn list`
+#   查到时效 URL 后传入，脚本负责下载、校验、落盘，无需人工提供 token。
 recover_from_asset_library() {
   local url tmp tok
-  # 素材 URL 的 auth_key 有时效，必须每次现查，不能写死
-  url="$(meoo-cli cdn list 2>/dev/null \
-    | awk -F'|' -v n="$ASSET_NAME" '$0 ~ n { gsub(/^[ \t]+|[ \t]+$/, "", $6); print $6; exit }')"
+  url="${PUSH_CREDENTIAL_URL:-}"
   if [ -z "$url" ]; then
-    echo "!! 素材库中未找到 ${ASSET_NAME}"
+    # 兜底：CLI 完整可用时直接自查（当前沙箱会失败，属预期）
+    url="$(meoo-cli cdn list 2>/dev/null \
+      | awk -F'|' -v n="$ASSET_NAME" '$0 ~ n { gsub(/^[ \t]+|[ \t]+$/, "", $6); print $6; exit }')" || true
+  fi
+  if [ -z "$url" ]; then
+    echo "!! 未提供 PUSH_CREDENTIAL_URL，且无法直接查询素材库"
+    echo "   自愈方式：顶层执行 meoo-cli cdn list 取 ${ASSET_NAME} 的完整 URL，"
+    echo "   再以 PUSH_CREDENTIAL_URL='<url>' bash scripts/push-to-github.sh 重跑"
     return 1
   fi
   tmp="$(mktemp)"
   if ! curl -fsSL --max-time 60 "$url" -o "$tmp"; then
-    echo "!! 素材库下载失败"
+    echo "!! 素材库下载失败（URL 的 auth_key 可能已过期，重新 cdn list 取新的）"
     rm -f "$tmp"
     return 1
   fi
