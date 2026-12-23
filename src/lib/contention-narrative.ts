@@ -148,9 +148,11 @@ export function computeContentionNarrative(input: NarrativeInput): ContentionNar
   const firstRetry = retries[0];
   const firstAttempt = firstRetry ? findFirstAttempt(sorted, firstRetry) : undefined;
 
-  // 同 seq 的重传链：从首次重传起，同 seq 连续重发到哪一帧
-  const chainRetries = firstRetry
-    ? retries.filter((f) => f.seq !== undefined && f.seq === firstRetry.seq)
+  // 同 seq 的重传链：从首次重传起，同 seq 连续重发到哪一帧。
+  // 没有序列号时不能按「seq 相等」归链（undefined === undefined 会把所有重传并成一条假链，
+  // 链尾被拉到抓包末帧、因果窗口退化成整段抓包），只能以首次重传为准。
+  const chainRetries = firstRetry && firstRetry.seq !== undefined
+    ? retries.filter((f) => f.seq === firstRetry.seq)
     : [];
   const lastRetry = chainRetries.length ? chainRetries[chainRetries.length - 1] : firstRetry;
   const chainStartMs = firstAttempt?.tsMs ?? firstRetry?.tsMs;
