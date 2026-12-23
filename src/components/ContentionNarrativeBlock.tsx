@@ -44,8 +44,16 @@ function fmtUs(us: number): string {
 const RELEASE_LABEL: Record<ContentionRelease['evidence'], string> = {
   'target-resumed': '目标流恢复成功发送（强证据）',
   'busy-ended': '该方确已停发，但窗口内目标流没有成功帧',
-  'not-released': '一直发到窗口结束仍未释放',
-  unknown: '窗口内采不到足以判定的帧',
+  'still-active': '窗口结束时仍在发送，未观察到释放',
+  unverified: '窗口内采不到足以判定的帧',
+};
+
+/** 重传确认来源的中文口径 */
+const SUCCESS_LABEL: Record<string, string> = {
+  ack: 'ACK 确认',
+  blockack: 'BlockAck 确认',
+  'next-seq': '下一序列号',
+  resumed: '目标流恢复',
 };
 
 function partyLabel(p: ContentionParty): string {
@@ -139,12 +147,19 @@ function NarrativeStrip({
             </FramePeek>
           );
         })}
-        {/* 释放端点：段右侧的竖线 */}
+        {/* 释放端点：已确认释放画实线，未确认画虚线并标明它只是最后观测帧 */}
         {segs.map((s) => (
           <span
             key={`${s.id}_rel`}
-            className="pointer-events-none absolute top-2 h-3.5 w-px"
-            style={{ left: `${pct(s.release.atMs)}%`, background: colorOf(s.party.mac), opacity: 0.8 }}
+            title={s.release.confirmsRelease
+              ? `释放 ${fmtClock(s.release.atMs)} · 帧 #${s.release.frameIndex}`
+              : `未观察到释放 · 最后观测帧 #${s.release.frameIndex} @ ${fmtClock(s.release.atMs)}`}
+            className={s.release.confirmsRelease
+              ? 'pointer-events-none absolute top-2 h-3.5 w-px'
+              : 'pointer-events-none absolute top-2 h-3.5 border-l border-dashed'}
+            style={s.release.confirmsRelease
+              ? { left: `${pct(s.release.atMs)}%`, background: colorOf(s.party.mac), opacity: 0.85 }
+              : { left: `${pct(s.release.atMs)}%`, borderColor: colorOf(s.party.mac), opacity: 0.65 }}
           />
         ))}
         {/* 接力交接：交接时刻的向下箭头 */}
@@ -184,8 +199,16 @@ function NarrativeStrip({
           <i className="inline-block h-2 w-px bg-red-400" /> 重传起点
         </span>
         <span className="flex items-center gap-1">
-          <i className="inline-block h-2 w-px bg-foreground/40" /> 释放时刻
+          <i className="inline-block h-2 w-px bg-foreground/40" /> 释放（已确认）
         </span>
+        <span className="flex items-center gap-1">
+          <i className="inline-block h-2 border-l border-dashed border-foreground/40" /> 未确认（最后观测帧）
+        </span>
+        {n.retransmit?.successFrame !== undefined && (
+          <span className="flex items-center gap-1">
+            <i className="inline-block size-1.5 rounded-full bg-emerald-400" /> 重传确认
+          </span>
+        )}
         <span className="flex items-center gap-1">▼ 接力交接</span>
         {n.targetChannel !== undefined && <span className="font-hex">目标 ch{n.targetChannel}</span>}
       </div>
@@ -293,6 +316,25 @@ export function ContentionNarrativeBlock({
                 <span className="text-[10px] text-amber-400/85">{rt.note ?? '未找到首传帧'}</span>
               )}
               {rt.seq !== undefined && <span className="font-hex text-[9.5px] text-muted-foreground/80">seq {rt.seq}</span>}
+              {rt.retryCount !== undefined && rt.retryCount > 1 && (
+                <span className="font-hex text-[9.5px] text-muted-foreground">重发 {rt.retryCount} 次</span>
+              )}
+              {rt.lastRetryFrame !== undefined && rt.lastRetryFrame !== rt.frameIndex && (
+                <>
+                  <span className="text-[9.5px] text-muted-foreground">链尾</span>
+                  <FrameChip index={rt.lastRetryFrame} onClick={gotoFrame} />
+                </>
+              )}
+              {rt.successFrame !== undefined ? (
+                <>
+                  <span className="rounded bg-emerald-400/15 px-1 py-px text-[9.5px] font-semibold text-emerald-400/90 ring-1 ring-emerald-400/30">
+                    {SUCCESS_LABEL[rt.successKind ?? ''] ?? '已确认'}
+                  </span>
+                  <FrameChip index={rt.successFrame} onClick={gotoFrame} />
+                </>
+              ) : (
+                <span className="text-[9.5px] text-amber-400/85">{rt.successNote ?? '未观察到确认'}</span>
+              )}
             </>
           )}
         </NarrativeRow>
@@ -300,15 +342,26 @@ export function ContentionNarrativeBlock({
         {/* 3. 抢占方何时释放 */}
         <NarrativeRow
           icon={<Unplug size={9} />}
-          question="抢占方何时释放"
+          question={rel && !rel.confirmsRelease ? '抢占方是否释放' : '抢占方何时释放'}
           missing={!rel}
           reason="没有成段的抢占方，谈不上释放"
         >
           {rel && (
             <>
-              <span className="font-hex">{fmtClock(rel.atMs)}</span>
-              <FrameChip index={rel.frameIndex} label="锚点" onClick={gotoFrame} />
-              <span className={rel.evidence === 'unknown' || rel.evidence === 'not-released' ? 'text-amber-400/85' : 'text-emerald-400/85'}>
+              {rel.confirmsRelease ? (
+                <>
+                  <span className="font-hex">{fmtClock(rel.atMs)}</span>
+                  <FrameChip index={rel.frameIndex} label="释放" onClick={gotoFrame} />
+                </>
+              ) : (
+                <>
+                  <span className="text-[10px] font-semibold text-amber-400/90">未观察到释放</span>
+                  <span className="text-muted-foreground">最后观测</span>
+                  <FrameChip index={rel.frameIndex} label="最后观测帧" onClick={gotoFrame} />
+                  <span className="font-hex text-muted-foreground">{fmtClock(rel.atMs)}</span>
+                </>
+              )}
+              <span className={rel.confirmsRelease ? 'text-emerald-400/85' : 'text-amber-400/85'}>
                 {RELEASE_LABEL[rel.evidence]}
               </span>
             </>
@@ -351,8 +404,8 @@ export function ContentionNarrativeBlock({
               <span>→</span>
               <FrameChip index={s.lastFrame} onClick={gotoFrame} />
               <span>{s.frames} 帧 / {fmtUs(s.airtimeUs)}</span>
-              <span className={s.release.evidence === 'target-resumed' ? 'text-emerald-400/80' : 'text-amber-400/80'}>
-                {RELEASE_LABEL[s.release.evidence]}
+              <span className={s.release.confirmsRelease ? 'text-emerald-400/80' : 'text-amber-400/80'}>
+                {s.release.confirmsRelease ? RELEASE_LABEL[s.release.evidence] : `未观察到释放 · ${RELEASE_LABEL[s.release.evidence]}`}
               </span>
             </div>
           ))}

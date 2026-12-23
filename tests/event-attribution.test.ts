@@ -55,14 +55,16 @@ const frames = [1, 2, 3, 4, 5, 6].map((i) => frame(i, 1000 + i * 80, {
 
 /**
  * 密集帧集：目标流与同信道邻区交织，用于验证「窗口内确有他方帧时点名到具体来源」。
- * 每 5ms 一帧；index 2 是 seq=100 的首传，index 3 是同一 seq 的重传；
- * index 8–13 是邻区 BSS 连续 6 帧（间隔 5ms，能成一整段抢占）。
+ * 每 5ms 一帧；index 2 是 seq=100 的首传（1005ms），index 3 是同一 seq 的重传（1010ms）；
+ * index 8–13 是邻区 BSS 连续 6 帧（975–1000ms，间隔 5ms，能成一整段抢占）。
+ * 邻区帧必须排在首传之前：抢占要先于重传发生，才谈得上「它导致我重传」；
+ * 排在首传之后会被因果过滤排除，抢占段直接归零。
  */
 const denseFrames: PcapFrame[] = Array.from({ length: 40 }, (_, k) => {
   const i = k + 1;
   const peer = i >= 8 && i <= 13;
   const common: Partial<PcapFrame> = { channel: 36, band: '5G', originalLen: 400, capturedLen: 400 };
-  if (peer) return frame(i, 1000 + (i - 1) * 5, { ...common, apMac: NB, staMac: NB_STA, dir: 'dl' });
+  if (peer) return frame(i, 975 + (i - 8) * 5, { ...common, apMac: NB, staMac: NB_STA, dir: 'dl' });
   return frame(i, 1000 + (i - 1) * 5, {
     ...common,
     seq: i === 2 || i === 3 ? 100 : 400 + i,

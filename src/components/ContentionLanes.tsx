@@ -9,11 +9,19 @@ import { FramePeek } from './FramePeekCard';
 
 /** 释放依据的中文说明：界面上不能只给一个时间点，必须说清凭什么判定为「释放」 */
 const RELEASE_LABEL: Record<ContentionReleaseEvidence, string> = {
-  'target-resumed': '目标流恢复发送',
-  'busy-ended': '抢占方停发',
-  'not-released': '窗口结束仍未释放',
-  unknown: '不可判定',
+  'target-resumed': '目标流恢复发送，已确认释放',
+  'busy-ended': '抢占方确已停发，已确认释放',
+  'still-active': '窗口结束时仍在发送，未观察到释放',
+  unverified: '样本不足以判定，未观察到释放',
 };
+
+/** 释放端点 tooltip：已确认给释放时刻，未确认只能说「最后观测帧」 */
+function releaseTitle(s: ContentionSegment): string {
+  const r = s.release;
+  return r.confirmsRelease
+    ? `释放 ${fmtClock(r.atMs)} · 帧 #${r.frameIndex} · ${RELEASE_LABEL[r.evidence]}`
+    : `未观察到释放 · 最后观测帧 #${r.frameIndex} @ ${fmtClock(r.atMs)} · ${RELEASE_LABEL[r.evidence]}`;
+}
 
 const KIND_LABEL: Record<ContentionSegment['party']['kind'], string> = {
   'peer-bss': '邻区 BSS',
@@ -164,9 +172,11 @@ export function ContentionLanes({
         {segs.map((s) => (
           <span
             key={`rel-${s.id}`}
-            className="pointer-events-none absolute z-20 w-px bg-amber-400/80"
+            className={s.release.confirmsRelease
+              ? 'pointer-events-none absolute z-20 w-px bg-amber-400/80'
+              : 'pointer-events-none absolute z-20 border-l border-dashed border-amber-400/50'}
             style={{ left: `${pct(s.release.atMs)}%`, top: laneOf(s.party.mac) * rowH + 1, height: rowH - 2 }}
-            title={`释放 ${fmtClock(s.release.atMs)} · ${RELEASE_LABEL[s.release.evidence]}`}
+            title={releaseTitle(s)}
           />
         ))}
 

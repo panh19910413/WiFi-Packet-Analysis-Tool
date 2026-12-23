@@ -385,19 +385,25 @@ export interface ContentionParty {
 
 /**
  * 释放判定依据：
- * target-resumed = 段后静默期内目标流成功发送（最强证据）
- * busy-ended = 该方确已停发，但窗口内目标流没有成功帧
- * not-released = 一直发到窗口结束仍未释放
- * unknown = 窗口内采不到足以判定的帧
+ * target-resumed = 段后静默期内目标流恢复成功发送，或本次重传被 ACK/BlockAck 确认（最强证据）
+ * busy-ended = 该方确已停发且段后静默超过其自身发包节奏，但窗口内目标流没有成功帧
+ * still-active = 观测窗口结束时该方仍在发送，本次未观察到释放（只记最后观测帧）
+ * unverified = 样本不足以判定
  */
-export type ContentionReleaseEvidence = 'target-resumed' | 'busy-ended' | 'not-released' | 'unknown';
+export type ContentionReleaseEvidence = 'target-resumed' | 'busy-ended' | 'still-active' | 'unverified';
 
 export interface ContentionRelease {
-  /** 释放时刻（epoch ms） */
+  /** 释放时刻（epoch ms）；未确认释放时是最后观测帧的时刻，不是释放时刻 */
   atMs: number;
-  /** 释放判定的锚点帧号 */
+  /** 释放判定的锚点帧号；未确认释放时是最后观测帧号 */
   frameIndex: number;
   evidence: ContentionReleaseEvidence;
+  /**
+   * 是否真的观察到释放。
+   * 只有 target-resumed / busy-ended 为 true；
+   * still-active / unverified 为 false，界面必须显示「未观察到释放」而不是给一个释放时刻。
+   */
+  confirmsRelease: boolean;
 }
 
 /** 一段连续抢占：谁、起止帧与时刻、累计空口占用 */
@@ -423,7 +429,7 @@ export interface ContentionHandoff {
   gapMs: number;
 }
 
-/** 目标流的重传起点（含首传回溯，缺 seq 时只给帧号并注明原因） */
+/** 目标流的重传起点（含首传回溯与重传成功证据，缺 seq 时只给帧号并注明原因） */
 export interface ContentionRetransmit {
   frameIndex: number;
   tsMs: number;
@@ -431,6 +437,17 @@ export interface ContentionRetransmit {
   firstAttemptFrame?: number;
   waitedMs?: number;
   note?: string;
+  /** 同 seq 连续重发了几次（含首次重传本身）；缺 seq 时为 1 */
+  retryCount?: number;
+  /** 重传链尾帧号（最后一次重发） */
+  lastRetryFrame?: number;
+  /** 能证明重传送达的确认帧 */
+  successFrame?: number;
+  successMs?: number;
+  /** ack = 802.11 ACK 控制帧；blockack = BlockAck；next-seq = 同流随后出现下一序列号 */
+  successKind?: 'ack' | 'blockack' | 'next-seq' | 'resumed';
+  /** 取不到确认时写明原因，界面原样展示 */
+  successNote?: string;
 }
 
 export interface ContentionNarrative {

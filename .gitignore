@@ -11,6 +11,9 @@ dist-ssr/
 .env
 .env.*
 !.env.example
+# 推送凭据（本机落盘，禁止提交）
+.github-token
+.github/pat
 
 # 临时文件
 tmp/

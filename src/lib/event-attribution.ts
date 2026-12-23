@@ -5,7 +5,8 @@
 //
 // 硬口径：所有归因结论必须有可核对的数据来源；取不到数据就写「未发现」，绝不用猜测填空。
 import type {
-  AnomalyPoint, ApUtilization, ContentionNarrative, FrameStatus, PcapFrame, StaApFlow, StreamEvent,
+  AnomalyPoint, ApUtilization, ContentionNarrative, ContentionReleaseEvidence,
+  FrameStatus, PcapFrame, StaApFlow, StreamEvent,
 } from '@/types/pcap';
 import { FRAME_STATUS_META, STATUS_LAYER_OF } from '@/types/pcap';
 import { computeContentionNarrative } from './contention-narrative';
@@ -57,11 +58,19 @@ const SEV_RANK = { info: 0, warning: 1, critical: 2 } as const;
 const CONTENTION_TYPES = new Set<FrameStatus>(['retry-bit', 'co-channel-contention', 'medium-saturated']);
 
 /** 释放判定依据的中文说明：结论必须能落到「凭什么说它释放了」 */
-const RELEASE_EVIDENCE: Record<string, string> = {
+const RELEASE_EVIDENCE: Record<ContentionReleaseEvidence, string> = {
   'target-resumed': '目标流随后成功发送，视为已释放',
   'busy-ended': '该方确已停发，但窗口内未见目标流成功帧',
-  'not-released': '一直发送到窗口结束仍未释放',
-  unknown: '窗口内帧不足以判定释放时刻',
+  'still-active': '观测窗口结束时该方仍在发送，本次未观察到释放',
+  unverified: '窗口内帧不足以判定释放时刻',
+};
+
+/** 重传成功证据的中文说明：必须点名是哪种确认 */
+const SUCCESS_KIND_LABEL: Record<string, string> = {
+  ack: 'ACK 确认',
+  blockack: 'BlockAck 确认',
+  'next-seq': '同流出现下一序列号',
+  resumed: '目标流恢复发送',
 };
 
 function macs(flowId: string): { staMac?: string; apMac?: string } {
@@ -144,7 +153,10 @@ function attributeOne(
           + `本窗口 ${p.frames} 帧 / 累计 ${Math.round(p.airtimeUs)}µs / 占他方空口 ${p.sharePct}%`;
         if (seg) {
           evidence.push(`抢占段 帧 #${seg.firstFrame}–#${seg.lastFrame}（${fmtTime(seg.startMs)} → ${fmtTime(seg.endMs)}），${seg.frames} 帧`);
-          evidence.push(`释放 ${fmtTime(seg.release.atMs)}（帧 #${seg.release.frameIndex}）：${RELEASE_EVIDENCE[seg.release.evidence]}`);
+          const rel = seg.release;
+          evidence.push(rel.confirmsRelease
+            ? `释放 ${fmtTime(rel.atMs)}（帧 #${rel.frameIndex}）：${RELEASE_EVIDENCE[rel.evidence]}`
+            : `未观察到释放，最后观测帧 #${rel.frameIndex}（${fmtTime(rel.atMs)}）：${RELEASE_EVIDENCE[rel.evidence]}`);
         }
         if (narrative.retransmit) {
           const rt = narrative.retransmit;
@@ -152,6 +164,14 @@ function attributeOne(
             + (rt.firstAttemptFrame !== undefined
               ? `，首传帧 #${rt.firstAttemptFrame}，等待 ${rt.waitedMs ?? 0}ms`
               : `（${rt.note ?? '未回溯到首传帧'}）`));
+          const chain = [
+            rt.retryCount !== undefined ? `同 seq 连续重发 ${rt.retryCount} 次` : '',
+            rt.lastRetryFrame !== undefined ? `链尾帧 #${rt.lastRetryFrame}` : '',
+          ].filter(Boolean).join('，');
+          if (chain) evidence.push(`重传链：${chain}`);
+          evidence.push(rt.successFrame !== undefined && rt.successKind
+            ? `重传成功：${SUCCESS_KIND_LABEL[rt.successKind] ?? rt.successKind} 帧 #${rt.successFrame}`
+            : `重传成功：未观察到确认（${rt.successNote ?? '窗口内没有 ACK/BlockAck 或下一序列号帧'}）`);
         }
         if (narrative.handoff) {
           const h = narrative.handoff;
