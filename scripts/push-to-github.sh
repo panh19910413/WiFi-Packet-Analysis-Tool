@@ -7,8 +7,8 @@
 #
 # 凭据来源（按优先级自动探测，无需改脚本）：
 #   1. 环境变量 GITHUB_TOKEN
-#   2. 持久化凭据文件（沙箱重建后仍保留，首次由 Agent 写入）：
-#        /home/user-files/.github/pat   ← 跨重建保留，首选
+#   2. 凭据文件（首次由 Agent 写入；沙箱重建后必须重新写入）：
+#        /home/user-files/.github/pat   ← 首选
 #        $HOME/.github/pat
 #        /home/project/.github-token    ← 已 gitignore，兜底
 #   3. SSH 私钥 ~/.ssh/id_ed25519 / id_rsa
@@ -17,7 +17,12 @@
 # 安全约定：
 #   token 只存沙箱文件系统，绝不写入 git 跟踪的源码；
 #   推送用 credential.helper 注入，远端 URL 与日志均不含 token。
-#   /home/user-files 跨沙箱重建保留，故重建后本脚本仍能自动取到凭据。
+#
+# 关于「沙箱重建后凭据消失」：
+#   /home/user-files 在沙箱内只是普通目录（与项目目录同属一个新容器），
+#   重建会把它连同内容一起清空；平台未提供跨重建的密钥托管，所以
+#   「重建后自动免输」并不存在——重建后需重新写入一次 token。
+#   重建后自检：bash scripts/push-to-github.sh 会明确报告「未检测到 token」。
 # ============================================================
 set -euo pipefail
 
@@ -62,7 +67,13 @@ if [ -n "$TOKEN" ]; then
   echo "==> 凭据: PAT（${CRED_SRC}）"
   CRED_HELPER='!f() { echo username=x-access-token; echo password='"$TOKEN"'; }; f'
   GIT_TERMINAL_PROMPT=0 git -c http.version=HTTP/1.1 -c credential.helper="$CRED_HELPER" push "$HTTPS_URL" "HEAD:refs/heads/${BRANCH}"
-  REMOTE_SHA="$(GIT_TERMINAL_PROMPT=0 git -c http.version=HTTP/1.1 -c credential.helper="$CRED_HELPER" ls-remote "$HTTPS_URL" "refs/heads/${BRANCH}" | cut -f1)"
+  # 回读带重试：沙箱网络偶发 GnuTLS 抖动（push 已成功却让回读失败、脚本误报未生效）
+  REMOTE_SHA=""
+  for _try in 1 2 3; do
+    REMOTE_SHA="$(GIT_TERMINAL_PROMPT=0 git -c http.version=HTTP/1.1 -c credential.helper="$CRED_HELPER" ls-remote "$HTTPS_URL" "refs/heads/${BRANCH}" 2>/dev/null | cut -f1)" || true
+    [ -n "$REMOTE_SHA" ] && break
+    sleep 2
+  done
 elif [ -f "$HOME/.ssh/id_ed25519" ] || [ -f "$HOME/.ssh/id_rsa" ]; then
   echo "==> 凭据: SSH 私钥"
   GIT_TERMINAL_PROMPT=0 git push "$SSH_URL" "HEAD:refs/heads/${BRANCH}"
