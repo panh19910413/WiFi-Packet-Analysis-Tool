@@ -349,7 +349,7 @@ export function normalTraffic(n: number, base: number, dt = 0.2): FSeq {
 const f6 = (ch: number) => 5950 + ch * 5;
 
 /** 按频点/带宽写 radiotap 头：邻区场景要精确控制各 AP 的占频区间，不能只给信道号 */
-function rtWrapAt(freq: number, widthMHz: number, sigDbm: number, body: Uint8Array, fcsBad = false, ampdu = false): Uint8Array {
+function rtWrapAt(freq: number, widthMHz: number, sigDbm: number, body: Uint8Array, fcsBad = false, ampdu = false, rateOverride?: number): Uint8Array {
   const it = new Uint8Array(16);
   const iv = new DataView(it.buffer);
   iv.setUint8(0, 0);
@@ -362,7 +362,7 @@ function rtWrapAt(freq: number, widthMHz: number, sigDbm: number, body: Uint8Arr
   // 补 Rate 字段（500kbps 单位）：没有它，空口利用率精算只能走回退模型，
   // 演示场景就看不到「低速小包吃空口」的真实占比。管理帧按 6.5Mbps，数据帧按帧长给 24/65/144Mbps。
   const ftype = body.length >= 2 ? (body[0] >> 2) & 0x3 : 2;
-  const rateMbps = ftype === 0 ? 6.5 : body.length < 220 ? 24 : body.length < 700 ? 65 : 144;
+  const rateMbps = rateOverride ?? (ftype === 0 ? 6.5 : body.length < 220 ? 24 : body.length < 700 ? 65 : 144);
   iv.setUint8(9, Math.round(rateMbps * 2));
   iv.setUint16(10, freq & 0xffff, true);
   // flags 低 4 位是带宽编码：0=20MHz 1=40 3=80 4=160（解析侧据此推算占频半宽）
@@ -416,6 +416,8 @@ export interface FSeqAt {
   fcsBad?: boolean;
   /** Radiotap flags bit0：标记该帧属于 A-MPDU 聚合（聚合率统计依据） */
   ampdu?: boolean;
+  /** 该帧 radiotap 实测速率（Mbps，500kbps 精度）：邻区低速大包场景必须显式给，否则按帧长启发式会高估 */
+  rateMbps?: number;
 }
 
 /**
@@ -469,13 +471,13 @@ function retryPenaltyUs(f: DemoFrameInput): number {
 export function assembleRadiotap(frames: FSeqAt[], base: { freq: number; width?: number; sig?: number }): ArrayBuffer {
   const parts: Uint8Array[] = [];
   let t = Date.now() / 1000 - 90;
-  for (const { f, dt, freq, width, sig, fcsBad, ampdu } of frames) {
+  for (const { f, dt, freq, width, sig, fcsBad, ampdu, rateMbps } of frames) {
     // 802.11 重传时序：原帧发完 → 等 SIFS+ACK 超时 → DIFS + 随机退避（CW 翻倍）→ 重发。
     // 重传帧的到达时间因此比正常帧晚「一次完整发送 + 退避窗口」，且退避是随机的。
     // 这是小包场景抖动的物理来源：固定开销放大信道占用 → 竞争加剧 → ACK 丢失 → 重传。
     // 不建模这一步，retry 帧会和正常帧一样准时到达，RTP 抖动永远算不出来。
     t += dt + (f.retry ? retryPenaltyUs(f) / 1e6 : 0);
-    const data = rtWrapAt(freq ?? base.freq, width ?? base.width ?? 20, sig ?? base.sig ?? -48, buildFrame(f), fcsBad, ampdu);
+    const data = rtWrapAt(freq ?? base.freq, width ?? base.width ?? 20, sig ?? base.sig ?? -48, buildFrame(f), fcsBad, ampdu, rateMbps);
     const h = new Uint8Array(16);
     const hv = new DataView(h.buffer);
     hv.setUint32(0, Math.floor(t), true);

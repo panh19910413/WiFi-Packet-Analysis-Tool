@@ -29,24 +29,34 @@ export const builders: ScenarioBuilders = {
     return assemble(fr);
   },
   // 多 STA-单 AP 音频房间被隔壁 AP 分走空口的典型工况：
-  // 只看本 AP 利用率会觉得「还有余量」，把邻区占用加起来才知道介质早就排满了。
+  // 只看本 AP 利用率会觉得「还有余量」，把邻区占用加起来才知道介质早已被分走一大块。
+  //
+  // 数值必须按真实 PHY 速率给：邻区那台终端在会议室隔墙后面，RSSI 只有 -74dBm，
+  // 只能协商到 MCS0/20MHz(6.5Mbps)——1500B 大包单帧就吃掉约 1.97ms 空口。
+  // 每 20ms 周期发 2 帧 ≈ 3.9ms，占周期约三成；若沿用帧长启发式（1500B 填 144Mbps），
+  // 邻区占用会被算成 0.x%，「邻区抢走空口」这个结论永远不会出现（阈值 12%）。
   'co-channel-interference': () => {
     const fr: FSeqAt[] = [];
-    for (let i = 0; i < 70; i++) {
-      // 主 AP：两台音频终端 20ms 周期的 UDP 小包（160B 载荷 ≈ Opus 32kbps@20ms）
+    for (let i = 0; i < 100; i++) {
+      // 主 AP：两台音频终端 20ms 周期交替发 160B 小包（Opus 32kbps@20ms）
       fr.push({
-        dt: 0.04,
+        dt: 0.008,
         f: {
           dir: i % 2 ? 'ul' : 'dl', sta: i % 2 ? STA1 : STA2, ap: AP, udp: true, dport: 5004,
           srcIP: i % 2 ? '192.168.1.51' : GW, dstIP: i % 2 ? GW : '192.168.1.51',
           sport: 5004, payload: 160, retry: i % 11 === 0,
         },
       });
-      // 邻区 AP：同信道大流量下行，抢占介质
-      fr.push({
-        dt: 0.01, freq: 5180, sig: -44,
-        f: { dir: 'dl', sta: NEI_STA, ap: NEI_AP, dstIP: '192.168.2.30', srcIP: GW, sport: 443, dport: 51000 + i, payload: 700 },
-      });
+      // 邻区 AP：同信道下行视频流，远距离低速率，每周期 2 个 1500B 大包
+      for (let j = 0; j < 2; j++) {
+        fr.push({
+          dt: 0.002, freq: 5180, sig: -74, rateMbps: 6.5,
+          f: {
+            dir: 'dl', sta: NEI_STA, ap: NEI_AP, dstIP: '192.168.2.30', srcIP: GW,
+            sport: 443, dport: 51000 + i * 2 + j, payload: 1500,
+          },
+        });
+      }
       // 对照 AP：44 信道，仅少量帧，验证「不同信道不进邻区列表」
       if (i % 4 === 0) {
         fr.push({
@@ -54,6 +64,11 @@ export const builders: ScenarioBuilders = {
           f: { dir: 'dl', sta: FAR_STA, ap: FAR_AP, dstIP: '192.168.3.11', srcIP: GW, sport: 80, dport: 52000 + i, payload: 120 },
         });
       }
+    }
+    if (import.meta.env.DEV) {
+      console.log(
+        `[demo:co-channel-interference] 帧=${fr.length} 周期=100 邻区=2×1500B@6.5Mbps/周期（约 3.9ms 空口）`,
+      );
     }
     return assembleRadiotap(fr, { freq: 5180, width: 20, sig: -52 });
   },

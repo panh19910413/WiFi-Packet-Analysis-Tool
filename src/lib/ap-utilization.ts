@@ -90,6 +90,9 @@ export function analyzeApUtilization(frames: PcapFrame[], apFilter?: Set<string>
     firstTs: number; lastTs: number;
   }
   const map = new Map<string, Acc>();
+  // 抓包自带独立 ACK/BA 控制帧时，数据帧不再补计一次 SIFS+ACK：
+  // 否则同一段响应时间会被「数据帧补计 + ACK 帧自身」重复入账（真实抓包里 ACK 常占半数帧）
+  const hasExplicitAck = frames.some((f) => f.fcType === 1 && (f.subtype === 13 || f.subtype === 9));
 
   for (const f of frames) {
     const isData = f.fcType === 2;
@@ -109,7 +112,7 @@ export function analyzeApUtilization(frames: PcapFrame[], apFilter?: Set<string>
       };
       map.set(ap, a);
     }
-    const us = frameAirtimeUs(f);
+    const us = frameAirtimeUs(f, { hasExplicitAck });
     a.airtime += us;
     a.total++;
     a.bytes += f.originalLen || f.capturedLen;
@@ -302,6 +305,13 @@ export function analyzeApUtilization(frames: PcapFrame[], apFilter?: Set<string>
       channelSegments: channelSegments.length > 1 ? channelSegments : undefined,
       windowReliable: rawSpanMs >= MIN_WINDOW_MS,
     });
+  }
+  if (import.meta.env.DEV) {
+    // 排查用：利用率失真的第一现场（字段错位 / 速率单位 / ACK 缺失）都从这里暴露
+    console.log(
+      `[ap-utilization] BSS=${out.length} 帧=${frames.length} 显式ACK=${hasExplicitAck} ` +
+      out.map((u) => `${u.apMac} ch${u.channel ?? '?'} util=${u.airtimeUtilPct}% 邻区=${u.interferencePct ?? 0}% 重传=${u.retryPct}% ${u.grade}`).join(' | '),
+    );
   }
   return out.sort((x, y) => y.airtimeUtilPct - x.airtimeUtilPct);
 }

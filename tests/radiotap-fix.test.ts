@@ -60,8 +60,9 @@ describe('Radiotap 字段解析修复', () => {
     expect(f.noiseDbm).toBe(-95);
   });
 
-  it('Rate 按 500kbps 单位换算', () => {
-    expect(f.rateKbps).toBe(54);
+  it('Rate 按 500kbps 单位换算为 kbps', () => {
+    // 原始字节 108 = 54Mbps = 54000kbps；旧实现写成 raw/2，空口时长会放大 1000 倍
+    expect(f.rateKbps).toBe(54000);
   });
 
   it('RX flags bit6 标记 FCS 错误', () => {

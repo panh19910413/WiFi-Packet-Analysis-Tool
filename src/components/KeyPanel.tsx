@@ -46,16 +46,22 @@ export function KeyPanel() {
 
   // 验收辅助：?ssid=<SSID>&pass=<密码> 时自动应用一次口令（仅首轮、去重）
   const autoApplied = useRef(false);
+  const hasSummary = !!state.summary;
   useEffect(() => {
-    // 等 source 就绪再应用：避免口令先于 pcap 载入导致 MIC 链路不重跑
-    if (autoApplied.current || state.decryption.keys.length || !state.summary) return;
+    // 等 source 就绪再应用：避免口令先于 pcap 载入导致 MIC 链路不重跑。
+    // 依赖里必须带 hasSummary——旧版只依赖 keys.length，首屏 summary 为空时直接 return，
+    // 解析完成后 effect 不会重跑，URL 口令永远不生效（界面表现为「未配置 / 暂无解密钥」）。
+    if (autoApplied.current || !hasSummary) return;
     const q = new URLSearchParams(window.location.search);
     const s = q.get('ssid'); const p = q.get('pass');
-    if (s && p && p.length >= 8) {
-      autoApplied.current = true;
-      dispatch({ type: 'ADD_KEY', key: { kind: 'passphrase', ssid: s, value: p } });
-    }
-  }, [state.decryption.keys.length, dispatch]);
+    if (!s || !p || p.length < 8) return;
+    // 本机持久化恢复可能在同一次提交里先到，内容相同时不再重复追加
+    const exists = state.decryption.keys.some((k) => k.kind === 'passphrase' && k.ssid === s && k.value === p);
+    autoApplied.current = true;
+    if (exists) return;
+    if (import.meta.env.DEV) console.info('[key-panel] URL 口令自动应用', { ssid: s });
+    dispatch({ type: 'ADD_KEY', key: { kind: 'passphrase', ssid: s, value: p } });
+  }, [hasSummary, state.decryption.keys, dispatch]);
 
   // 点击面板外部或按 Esc 收起
   useEffect(() => {

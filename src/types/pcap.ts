@@ -73,6 +73,8 @@ export interface PcapFrame {
   preamble?: number;        // 前导码长度
   mcsKnown?: boolean;       // 携带 MCS 字段
   mcsIndex?: number;        // MCS 索引
+  vht?: boolean;            // 携带 VHT 字段（11ac/11ax 5G/6G 常见）
+  sgi?: boolean;            // 短保护间隔（短 GI）：速率折算需 ×1.11
   channelFreqMHz?: number;  // 中心频点 MHz
   /** 管理帧细节 */
   statusReason?: number;

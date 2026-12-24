@@ -1,5 +1,5 @@
 // ============ 已解密帧明文查看器（摘要 / hex / ascii 可折叠）============
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, Download, EyeOff, LockKeyholeOpen, ShieldQuestion } from 'lucide-react';
 import type { PcapFrame } from '@/types/pcap';
 import { useAnalysis } from '@/lib/analysis-store';
@@ -95,9 +95,12 @@ export function DecryptedViewer() {
   const [exporting, setExporting] = useState(false);
   const [exportMsg, setExportMsg] = useState<string | null>(null);
 
+  // 解密是就地标注帧对象（ccmp-run 直接写 f.decrypted / decAscii），frames 数组引用不变；
+  // 只依赖 state.frames 时解密完成后这里永远算出 0 帧，界面表现为「已解密 6/6 但列表为空」。
+  // decryptedCount 每批都会变，用它当变更信号，避免为几百 MB 的 frames 做整份拷贝。
   const decrypted = useMemo(
     () => state.frames.filter((f) => f.decrypted).sort((a, b) => a.index - b.index),
-    [state.frames],
+    [state.frames, state.decryption.decryptedCount],
   );
 
   // 覆盖面上的「暂不支持」必须显式说出来，否则用户只会看到「0 帧」并误以为是解密失败
@@ -111,7 +114,16 @@ export function DecryptedViewer() {
       if (f.decKeySource === 'gtk') gtk++;
     }
     return { wpa3Bss, tkip, gtk, ptk: decrypted.length - tkip - gtk };
-  }, [state.frames, decrypted.length]);
+  }, [state.frames, decrypted.length, state.decryption.decryptedCount]);
+
+  // 排查用：列表条数应与顶栏「已解密 N/M」和已装密钥对数自洽，三者不一致即为取数口径问题
+  useEffect(() => {
+    if (import.meta.env.DEV) {
+      console.info(
+        `[decrypted-viewer] 明文帧=${decrypted.length} 密钥对=${state.decryption.installed.length} 计数=${state.decryption.decryptedCount}/${state.decryption.encryptedTotal}`,
+      );
+    }
+  }, [decrypted.length, state.decryption.installed.length, state.decryption.decryptedCount, state.decryption.encryptedTotal]);
 
   async function onExport() {
     if (exporting) return;

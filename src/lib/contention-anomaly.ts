@@ -65,10 +65,12 @@ export function annotateContention(frames: Ext[]): Map<number, ContentionHit> {
     return hits;
   }
   // AP → 单帧空口时间最长的那一帧：它最能代表这个 BSS 抢介质付出的实际代价
+  // 与利用率面板同口径：抓包自带 ACK 帧时数据帧不再补计 ACK，避免重复入账
+  const hasExplicitAck = frames.some((f) => f.fcType === 1 && (f.subtype === 13 || f.subtype === 9));
   const busiest = new Map<string, { f: Ext; us: number }>();
   for (const f of frames) {
     if (!f.apMac) continue;
-    const us = frameAirtimeUs(f);
+    const us = frameAirtimeUs(f, { hasExplicitAck });
     const cur = busiest.get(f.apMac);
     if (!cur || us > cur.us) busiest.set(f.apMac, { f, us });
   }

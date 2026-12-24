@@ -79,30 +79,55 @@ export const builders: ScenarioBuilders = {
   'multi-sta-audio-saturated': () => {
     const fr: FSeqAt[] = [];
     const N = 150; // 150 个 20ms 周期 ≈ 3s 音频
+    // 拥塞窗口：第 70 周期起邻区视频流把介质长期占住，一直到抓包结束。
+    // 为什么必须「持续到末尾」而不是「突发几拍后恢复」：RFC 3550 的 J 是 1/16 平滑值，
+    // α=1/16 下每拍只向真实排队幅度靠拢 6%，尖峰过去后还会继续衰减——
+    // 若拥塞结束后再录十几拍，J 会从 45ms 掉回 28ms（低于 30ms 告警线），
+    // 这份抓包就看不到抖动结论。真实场景也常常是「用户还在卡的时候就停止抓包了」。
+    const CONGEST_FROM = 70;
     for (let i = 0; i < N; i++) {
-      for (let k = 0; k < STREAMS.length; k++) {
-        const s = STREAMS[k];
-        // 丢包：第 50~56 包与第 100~105 包整段缺失，模拟介质排队超时被丢弃
-        const dropped = (i >= 50 && i <= 56) || (i >= 100 && i <= 105);
-        if (dropped) continue;
-        // 抖动：第 70~85 包到达间隔被拉长（排队），造成 RTP 抖动累积
-        const late = i >= 70 && i <= 85 ? 70 : 0;
-        fr.push({
-          dt: 0.005 + k * 0.004 + late / 1000,
-          freq: 5180, sig: -52,
-          f: rtpFrame(s, 1000 + i, 160000 + i * 160, i % 17 === 0),
-        });
-      }
-      // 隔壁 AP：同信道大流量下行，持续抢介质（每周期 8 个满帧，把空口推到饱和线以上）
-      for (let j = 0; j < 8; j++) {
-        fr.push({
-          dt: 0.003, freq: 5180, sig: -44,
-          f: {
-            dir: 'dl', sta: NEI_STA, ap: NEI_AP, dstIP: '192.168.2.30', srcIP: GW,
-            sport: 443, dport: 51000 + i * 8 + j, payload: 1500,
-          },
-        });
-      }
+      const congested = i >= CONGEST_FROM;
+      // 邻区：MCS0/20MHz(6.5Mbps) 的 1500B 大包单帧约 1.97ms 空口。
+      // 常态 8 帧/周期（16ms）留出空口给音频；拥塞窗口 30 帧（约 59ms）——
+      // 介质被打满后音频帧只能排在邻区后面，每拍稳定多等约 40ms，
+      // 于是「带宽够、时延却涨上去」，这正是 RTP 抖动的物理来源。
+      // rateMbps 必须显式给：否则合成侧按帧长启发式填 144Mbps，利用率凭空缩水二十倍。
+      const neighCount = congested ? 30 : 8;
+      const pushNeighbor = () => {
+        for (let j = 0; j < neighCount; j++) {
+          fr.push({
+            dt: 0.002, freq: 5180, sig: -72, rateMbps: 6.5,
+            f: {
+              dir: 'dl', sta: NEI_STA, ap: NEI_AP, dstIP: '192.168.2.30', srcIP: GW,
+              sport: 443, dport: 51000 + i * 40 + j, payload: 1500,
+            },
+          });
+        }
+      };
+      const pushAudio = () => {
+        for (let k = 0; k < STREAMS.length; k++) {
+          const s = STREAMS[k];
+          // 丢包：第 50~56 包与第 100~105 包整段缺失，模拟介质排队超时被丢弃
+          const dropped = (i >= 50 && i <= 56) || (i >= 100 && i <= 105);
+          if (dropped) continue;
+          // 4 台终端在一个 20ms 周期里各有 1 包，间隔 0.5ms（同 STA 相邻包 ≈ 周期长度 20ms，
+          // 与 RTP 时间戳 160 采样一一对应）
+          fr.push({
+            dt: 0.0005, freq: 5180, sig: -52,
+            f: rtpFrame(s, 1000 + i, 160000 + i * 160, i % 17 === 0),
+          });
+        }
+      };
+      // 音频先发、邻区随后占满：本拍音频发完后介质被邻区接管，
+      // 下一拍音频要等邻区 59ms 发完才能上介质 → 到达间隔稳定多出约 40ms。
+      pushAudio();
+      pushNeighbor();
+    }
+    if (import.meta.env.DEV) {
+      console.log(
+        `[demo:multi-sta-audio-saturated] 帧=${fr.length} 周期=${N} 拥塞起始=${CONGEST_FROM} ` +
+          `（拥塞期邻区 ${30} 帧/周期 @6.5Mbps，常态 8 帧/周期）`,
+      );
     }
     return assembleRadiotap(fr, { freq: 5180, width: 20, sig: -52 });
   },

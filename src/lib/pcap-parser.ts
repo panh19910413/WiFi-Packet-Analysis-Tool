@@ -266,24 +266,37 @@ export function decodeFrame(data: Uint8Array, origLen: number, index: number, ts
   let payload = data;
   let lt = linktype;
 
-  // Radiotap：按 IEEE 802.11 官方字段表顺序解析全部 present flags
+  // Radiotap：present 是可变长链（bit31=Ext），必须先把整条链读完才能定位字段起点。
+  // 旧实现固定 p=8 且只看第一个 present word：真实设备抓包常带 2~3 个 word，
+  // 字段起点因此落进扩展 present word 里，信道/RSSI/速率整体错位（实测 -54dBm 被读成 -1 或 -100）。
   if (lt === 127) {
     if (data.length >= 8) {
       const itLen = data[2] | (data[3] << 8);
-      let present = data[4] | (data[5] << 8) | (data[6] << 16) | (data[7] << 24);
-      let p = 8;
-      const ext = !!((present & (1 << 31))); // Ext 位：present 链继续
+      const limit = itLen > 0 && itLen <= data.length ? itLen : data.length;
+      const words: number[] = [];
+      for (let wp = 4; wp + 4 <= limit; wp += 4) {
+        const w = (data[wp] | (data[wp + 1] << 8) | (data[wp + 2] << 16) | (data[wp + 3] << 24)) >>> 0;
+        words.push(w);
+        if (!(w & (1 << 31))) break; // Ext 位清零即链结束
+        if (words.length >= 8) break; // 防御畸形/自引用链
+      }
+      let p = 4 + words.length * 4;
       const align = (a: number) => { while (p % a) p++; };
       const toI8 = (v: number) => (v > 127 ? v - 256 : v); // radiotap 的 dBm 字段是有符号 i8
-      const rd8 = () => (p < data.length ? data[p++] : 0);
-      const rd16 = () => { align(2); const v = data[p] | (data[p + 1] << 8); p += 2; return v; };
-      const rd32 = () => { align(4); const v = data[p] | (data[p + 1] << 8) | (data[p + 2] << 16) | (data[p + 3] << 24); p += 4; return v; };
-      for (let bit = 0; bit < 32 && p < itLen; bit++) {
-        if (!(present & (1 << bit))) continue;
+      const rd8 = () => (p < limit ? data[p++] : 0);
+      const rd16 = () => { align(2); const v = p + 1 < limit ? data[p] | (data[p + 1] << 8) : 0; p += 2; return v; };
+      const skip = (n: number, a = 1) => { align(a); p += n; };
+      // 字段按「全局 bit 号」递增排列：word0 的 bit0..30，随后 word1 的 bit32.. 依次接续
+      const bits: number[] = [];
+      words.forEach((w, wi) => {
+        for (let b = 0; b < 31; b++) if (w & (1 << b)) bits.push(wi * 32 + b);
+      });
+      for (const bit of bits) {
+        if (p >= limit) break;
         switch (bit) {
-          case 0: p += 4; break;                 // TSFT(u64)
+          case 0: skip(8, 8); break;             // TSFT(u64)：旧实现只跳 4 字节，后续字段全部错位
           case 1: f.flags = rd8(); if (f.flags & 0x04) f.fcsError = true; f.ampdu = !!(f.flags & 0x01); break; // Flags（bit0=F_AGGREGATE 聚合帧，bit2=FCS bad）
-          case 2: f.rateKbps = rd8() / 2; break; // Rate(500kbps 单位)
+          case 2: f.rateKbps = rd8() * 500; break; // Rate(500kbps 单位) → kbps；旧实现写成 /2，少算 1000 倍
           case 3: {
             // Channel 字段是 u16 频点 + u16 flags（共 4 字节）：只读 2 字节会让后续字段整体错位
             const freq = rd16();
@@ -294,20 +307,56 @@ export function decodeFrame(data: Uint8Array, origLen: number, index: number, ts
             f.chanWidthMHz = bw === 1 ? 40 : bw === 3 ? 80 : bw === 4 ? 160 : bw === 5 ? 80 : 20;
             break;
           }
-          case 4: rd8(); break;                  // FHSS
+          case 4: skip(2, 2); break;             // FHSS
           case 5: f.signalDbmHint = toI8(rd8()); break;// dBMAntSignal(i8)
           case 6: f.noiseDbm = toI8(rd8()); break;     // AntNoise(i8)
           case 7: f.ssiQuality = rd16(); break;  // LockQuality
           case 8: f.ssiLevel = rd16(); break;    // RSSI
-          case 9: f.fcsError = (rd8() & 0x40) !== 0; break; // TX flags(bit6=FCS bad)
-          case 11: rd8(); break;                 // Antenna
+          case 9: f.fcsError = (rd16() & 0x40) !== 0; break; // TX flags(u16, bit6=FCS bad)
+          case 10: skip(1); break;               // dBm TX Power(i8)
+          case 11: skip(1); break;               // Antenna
           case 12: f.preamble = rd8(); break;    // Preamble
+          case 13: skip(1); break;               // dB AntNoise
           case 14: f.fcsError = (rd16() & 0x40) !== 0; break; // RX flags(u16, bit6=FCS bad)
-          case 19: f.mcsKnown = true; f.mcsIndex = rd8(); break; // MCS（规范 bit19）
-          case 21: rd16(); break;                // VHT(u16)
+          case 15: skip(2, 2); break;            // TX flags(u16)
+          case 16: case 17: skip(1); break;      // RTS retries / Data retries
+          case 18: skip(8, 4); break;            // XChannel
+          case 19: {                             // MCS：3 字节（known / flags / index）
+            const known = p < limit ? data[p] : 0;
+            const fl = p + 1 < limit ? data[p + 1] : 0;
+            const idx = p + 2 < limit ? data[p + 2] : 0;
+            p += 3;
+            if (known & 0x02) { f.mcsKnown = true; f.mcsIndex = idx & 0x1f; }
+            if (known & 0x04) f.sgi = !!(fl & 0x04);
+            if (known & 0x01) f.chanWidthMHz = (fl & 0x03) === 1 ? 40 : 20;
+            break;
+          }
+          case 20: skip(8, 4); break;            // A-MPDU status
+          case 21: {                             // VHT：12 字节（known u16 + flags u8 + bw u8 + mcs_nss[4] + ...）
+            const known = p + 1 < limit ? data[p] | (data[p + 1] << 8) : 0;
+            const vfl = p + 2 < limit ? data[p + 2] : 0;
+            const bwv = p + 3 < limit ? data[p + 3] : 0;
+            const m0 = p + 4 < limit ? data[p + 4] : 0;
+            p += 12;
+            f.vht = true;
+            if (known & 0x0040) f.chanWidthMHz = [20, 40, 80, 160, 80][bwv] ?? 20;
+            if (known & 0x0004) f.sgi = !!(vfl & 0x04);
+            const mcs = m0 & 0x0f;
+            if (mcs <= 9) { f.mcsKnown = true; f.mcsIndex = mcs; }
+            break;
+          }
+          case 22: skip(12, 8); break;           // HE
+          case 23: skip(12, 8); break;           // HE-MU
+          case 24: skip(6); break;               // HE-MU-other
+          case 25: skip(1); break;               // Zero-length PSDU report
+          case 26: skip(4); break;               // L-SIG
+          default:
+            // 27+ 是 TLV / radiotap、vendor namespace 等变长字段：无法继续定位，停止解析
+            p = limit;
+            break;
         }
+        if (p >= limit) break;
       }
-      void ext;
       // Radiotap 的 Channel 字段存的是中心频点(MHz)，2.4G 的 2412 同样 >= 5000 之外的合法频点。
       // 旧判断只认 >=5000，2.4G 抓包会把 2412 当成信道号去反查频点，频点/频段恒为空。
       if (f.channel && f.channel >= 2400) f.channelFreqMHz = f.channel, f.channel = channelToFreq(f.channel);
@@ -392,7 +441,9 @@ function parsePrismMeta(f: FrameExt, d: Uint8Array, hdrLen: number) {
 }
 
 function parse80211(f: FrameExt, d: Uint8Array) {
-  if (d.length < 24) return;
+  // 控制帧（ACK/CTS 头只有 10 字节）此前被 `d.length < 24 → return` 整块丢弃。
+  // 真实抓包里 ACK 常占一半以上帧数，全丢掉会让空口利用率严重偏低（实测应用 18.3% / 真实 63.9%）。
+  if (d.length < 10) return;
   const fc = d[0] | (d[1] << 8);
   const type = (fc >> 2) & 0x3;
   const subtype = (fc >> 4) & 0xf;
@@ -405,12 +456,19 @@ function parse80211(f: FrameExt, d: Uint8Array) {
   if (type === 2) f.order = !!(fc & 0x8000); // QoS order 位 = A-MSDU 携带
   if (f.retry && type === 2) f.status.push('retry-bit');
   const toDS = !!(fc & 0x0100), fromDS = !!(fc & 0x0200);
-  f.addr1 = MAC(d, 4); f.addr2 = MAC(d, 10); f.addr3 = MAC(d, 16);
+  // 控制帧只有 A1(RA)：A2/A3 不保证存在（ACK 只有 10 字节），越界读会拿到垃圾地址
+  f.addr1 = MAC(d, 4);
+  if (d.length >= 16) f.addr2 = MAC(d, 10);
+  if (d.length >= 22) f.addr3 = MAC(d, 16);
   // Sequence Control 固定位于 offset 22..23（四地址帧的 A4 也在其后），序号 = 高 12 位。
   // 伪 AP 常用极低/跳变的序列号，BSS 扫描判定需要它，与数据流无关，因此在这里统一取。
-  f.seq = ((d[22] | (d[23] << 8)) >> 4) & 0x0fff;
+  if (d.length >= 24) f.seq = ((d[22] | (d[23] << 8)) >> 4) & 0x0fff;
   let hdr = 24;
-  if (toDS && !fromDS) {
+  if (type === 1) {
+    // 控制帧不参与 DS 方向判定：ACK 的 RA 可能是 AP 也可能是 STA，
+    // 硬套数据帧地址图会造出「以 STA MAC 为 BSSID」的伪 AP。PS-Poll/BlockAck 在下方单独补地址对。
+    f.dir = 'unknown';
+  } else if (toDS && !fromDS) {
     // 上行：addr1=BSSID addr2=SA(STA) addr3=DA(目的地址)
     // DA 为广播/组播时（如 ARP 广播、mDNS）它不是 BSSID，AP 归属应取 addr1。
     f.dir = 'ul';
@@ -674,6 +732,11 @@ function parseDnsName(p: Uint8Array): string | undefined {
 /** 主入口：解析 + 聚合 STA-AP 流 + 异常检测（可运行于 Web Worker） */
 export function analyzePcap(buf: ArrayBuffer, fileName: string, fileSize: number): AnalysisSummary {
   const { frames, linktype, warnings } = parsePcap(buf);
+  if (import.meta.env.DEV) {
+    const ctl = frames.filter((f) => f.fcType === 1).length;
+    const withSig = frames.filter((f) => f.signalDbmHint !== undefined).length;
+    console.log(`[pcap-parser] 解析完成 frames=${frames.length} 控制帧=${ctl} 有效RSSI帧=${withSig} linktype=${linktype}`);
+  }
   // 逐帧容错：单帧统计/检测异常不中断整体分析，错误按类型聚合上报
   let skipped = 0;
   const errAgg = new Map<string, number>();
